@@ -272,12 +272,16 @@ async function cameras(id) {
     const name = input(config, 'Camera name', camera.name);
     const group = input(config, 'Group', camera.group_name);
     const mode = labeled(config, 'Recording mode', element('select'));
-    for (const value of ['off', 'continuous', 'motion']) mode.append(element('option', value));
+    for (const value of ['off', 'continuous', 'motion', 'object', 'scheduled']) mode.append(element('option', value));
     mode.value = camera.mode;
+    const start = input(config, 'Schedule opens at hour (UTC)', camera.schedule_start);
+    start.type = 'number';
+    const end = input(config, 'Schedule closes at hour (UTC)', camera.schedule_end);
+    end.type = 'number';
     const masks = input(config, 'Privacy rectangles (JSON, 0–1000)', camera.masks, 'textarea');
     const zones = input(config, 'Motion zones (JSON)', camera.zones, 'textarea');
     config.append(action('Save camera settings', async () => {
-      await request('cameras', {id: camera.id, name: name.value, group: group.value, mode: mode.value, masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
+      await request('cameras', {id: camera.id, name: name.value, group: group.value, mode: mode.value, schedule_start: Number(start.value), schedule_end: Number(end.value), masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
       await openPanel('cameras');
     }));
     card.append(config);
@@ -289,8 +293,7 @@ async function recordings(id) {
   heading('Timeline');
   const filter = element('div', undefined, 'row');
   const camera = labeled(filter, 'Camera', element('select'));
-  camera.append(element('option', 'All cameras'));
-  camera.firstChild.value = '';
+
   const since = input(filter, 'From');
   since.type = 'datetime-local';
   const list = element('div', undefined, 'stack');
@@ -314,7 +317,8 @@ async function recordings(id) {
   speed.value = '1';
   const evidence = element('output');
   let rows = [];
-  const stopPlayback = () => clearTimeout(playbackTimer);
+  let playing = 0;
+  const stopPlayback = () => { playing++; clearTimeout(playbackTimer); };
   async function show(index) {
     const serial = ++playbackRequest;
     evidence.textContent = '';
@@ -330,18 +334,18 @@ async function recordings(id) {
       if (current(id) && serial === playbackRequest) { clearImage(img); time.textContent = 'Historical frame unavailable'; message(error.message); }
     }
   }
-  async function play(index) {
-    if (!current(id) || index >= rows.length - 1) return;
+  async function play(index, run) {
+    if (playing !== run || !current(id) || index >= rows.length - 1) return;
     const delay = rows[index + 1].received_at - rows[index].received_at;
     if (delay > 5000) {
       message('Recording gap. Select a later frame to continue.');
       return;
     }
     await show(index + 1);
-    if (current(id)) playbackTimer = setTimeout(() => play(index + 1), Math.max(100, delay / Number(speed.value)));
+    if (playing === run && current(id)) playbackTimer = setTimeout(() => play(index + 1, run), Math.max(100, delay / Number(speed.value)));
   }
   slider.addEventListener('input', () => { stopPlayback(); void show(Number(slider.value)); });
-  controls.append(action('Play', () => { stopPlayback(); return play(Number(slider.value)); }),
+  controls.append(action('Play', () => { stopPlayback(); return play(Number(slider.value), playing); }),
     action('Pause', stopPlayback), slider, speed, action('Verify evidence', async () => {
       const frame = rows[Number(slider.value)];
       if (!frame) return;
@@ -392,12 +396,26 @@ async function events(id) {
   workspace.append(element('p', summary.motion.reduce((sum, row) => sum + row.events, 0) + ' observed motion events in the last 24 hours.', 'metrics'));
   const list = element('div', undefined, 'stack');
   workspace.append(list);
-  if (!observations.events.length) list.append(element('p', 'No motion events.'));
+  if (!observations.events.length) list.append(element('p', 'No events.'));
+  for (const finding of summary.findings) {
+    const card = element('article', undefined, 'setting');
+    card.append(element('h2', 'Elevated motion · ' + (names.get(finding.camera_id) || finding.camera_id)),
+      element('p', finding.baseline.similar_window_events + ' events against a same-hour median of ' + finding.baseline.median + ' across ' + finding.baseline.sample_count + ' observed days.'),
+      element('small', finding.limitation));
+    list.append(card);
+  }
   for (const observation of observations.events) {
     const detail = JSON.parse(observation.detail);
     const row = element('article', undefined, 'record');
-    row.append(element('h2', detail.zone), element('span', names.get(observation.camera_id) || observation.camera_id),
-      element('small', localTime(observation.time)), element('span', Math.round(detail.changed_fraction * 100) + '% of samples changed'));
+    const labels = {object: 'Object observations', camera_stale: 'Camera stopped sending frames', camera_restored: 'Camera resumed'};
+    const title = observation.kind === 'motion' ? detail.zone : (labels[observation.kind] || observation.kind);
+    row.append(element('h2', title), element('span', names.get(observation.camera_id) || observation.camera_id),
+      element('small', localTime(observation.time)));
+    if (observation.kind === 'motion') row.append(element('span', Math.round(detail.changed_fraction * 100) + '% of samples changed'));
+    if (observation.kind === 'object') for (const observed of detail.objects) {
+      row.append(element('span', observed.label + ' ' + Math.round(observed.confidence * 100) + '%' +
+        (observed.zones.length ? ' · ' + observed.zones.join(', ') : '')));
+    }
     if (observation.footage_available) row.append(action('Show frame', async () => {
       const blob = await request('recordings/frame?id=' + observation.frame_id, undefined, true);
       if (!current(id)) return;
@@ -474,12 +492,20 @@ async function storage(id) {
   motion.type = 'checkbox';
   motion.checked = data.settings.motion_enabled === 1;
   labeled(config, 'Motion processing', motion);
+  const objects = element('input');
+  objects.type = 'checkbox';
+  objects.checked = data.settings.object_enabled === 1;
+  objects.disabled = !data.vision_available;
+  labeled(config, 'On-device person and animal detection', objects);
+  if (!data.vision_available) config.append(element('small', 'Local Vision adapter is unavailable.'));
   config.append(action('Apply storage policy', async () => {
-    const result = await request('storage', {retention_hours: Number(hours.value), quota_bytes: Number(quota.value), motion_enabled: Number(motion.checked)});
+    const result = await request('storage', {retention_hours: Number(hours.value), quota_bytes: Number(quota.value), motion_enabled: Number(motion.checked), object_enabled: Number(objects.checked)});
     await openPanel('storage');
     if (!result.within_quota) message('Protected footage prevents reaching the quota.');
   }));
   const counts = element('ul');
   for (const cameras of data.camera_states) counts.append(element('li', cameras.source + ' · ' + cameras.state + ' · ' + cameras.count));
+  for (const job of data.maintenance) counts.append(element('li', job.job + ' · Last run ' + localTime(job.last_run) + ' · ' + job.runs + ' runs'));
+  counts.append(element('li', data.pending_media_removals + ' pending file removals'));
   workspace.append(config, counts);
 }

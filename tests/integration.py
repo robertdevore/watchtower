@@ -1,4 +1,5 @@
 """Watchtower loopback and TLS integration using generated JPEGs."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -90,8 +91,19 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/device/claim", 413, b"x" * 4097, lan=True)
     ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
     payload = {"name": "Synthetic evaluation", "ticket": ticket, "source": "fixture"}
-    device = request("/v1/device/claim", 201, payload, lan=True)
-    request("/v1/device/claim", 403, payload, lan=True)
+    from threading import Barrier
+    race = Barrier(2)
+    def concurrent_claim():
+        race.wait()
+        try:
+            return request("/v1/device/claim", 201, payload, lan=True)
+        except AssertionError as error:
+            assert error.args[0][2] == 403, error
+            return None
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        devices = [device for device in workers.map(lambda _: concurrent_claim(), range(2)) if device]
+    assert len(devices) == 1
+    device = devices[0]
     camera, key = device["camera_id"], device["credential"]
     assert request("/v1/device/status", 200, {}, key, True)["state"] == "pending"
     request("/v1/recordings", 401, key=key)
@@ -146,14 +158,44 @@ def run(service, root, core, gateway, env, black, motion):
     assert len(request("/v1/properties", 200, key=admin)["properties"]) == 1
     status = command("./watchtower", "status", env=env, capture_output=True, text=True)
     assert json.loads(status.stdout)["recorded_frames"] == 3
+    exports = root / "exports"
+    exports.mkdir(mode=0o700)
+    exported = command("./watchtower", "export", frame, str(exports), env=env, capture_output=True, text=True)
+    assert json.loads(exported.stdout)["verified"] and (exports / (frame + ".jpg")).read_bytes() == stored
+    clip = exports / "clip.mp4"
+    start_at = str(recordings[-1]["received_at"])
+    end_at = str(recordings[0]["received_at"] + 1)
+    rendered = command("./watchtower", "clip", camera, start_at, end_at, str(clip), env=env, capture_output=True, text=True)
+    assert json.loads(rendered.stdout)["kind"] == "transcoded_derivative" and clip.stat().st_size > 500
+    codec = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(clip), capture_output=True, text=True)
+    assert codec.stdout.strip() == "h264"
+    if env.get("WATCHTOWER_PLAYWRIGHT"):
+        command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin, WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}"))
+    module_status = request("/v1/modules", 200, key=admin)["modules"]
+    if any(module.get("available") for module in module_status):
+        request("/v1/storage", 200, {"object_enabled": 1}, admin)
+        time.sleep(.2)
+        submit(4, black)
+        request("/v1/storage", 200, {"object_enabled": 0}, admin)
+        assert not request("/v1/intelligence", 200, key=admin)["detections"]
     time.sleep(4.1)
     request("/v1/live?camera=" + camera, 404, key=admin)
-    submit(4, black)
+    submit(5, black)
     request("/v1/live?camera=" + camera, 200, key=admin)
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
-    submit(5, black, 403)
+    submit(6, black, 403)
     request("/v1/recordings/frame?id=" + frame, 200, key=admin)
+    sample = root / "synthetic.mp4"
+    command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-t", "2", "-c:v", "mpeg4", str(sample))
+    config = root / "fixture-source.json"
+    enrolled = command("./watchtower", "adapter-enroll", "file", str(sample), "File fixture", str(config), env=env, capture_output=True, text=True)
+    adapter_id = json.loads(enrolled.stdout)["camera_id"]
+    request("/v1/cameras", 200, {"id": adapter_id, "action": "approve"}, admin)
+    request("/v1/cameras", 200, {"id": adapter_id, "mode": "continuous"}, admin)
+    command("./watchtower", "adapter", str(config), env=env, timeout=12)
+    adapter_frames = request("/v1/recordings?camera=" + adapter_id, 200, key=admin)["frames"]
+    assert len(adapter_frames) >= 3, adapter_frames
     print(json.dumps({"fixture": "synthetic", "single_lan_loopback_frame_ms": round(duration * 1000, 1), "result": "passed"}))
 
 if __name__ == "__main__":

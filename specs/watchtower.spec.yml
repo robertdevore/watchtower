@@ -1,0 +1,23 @@
+name: "Watchtower local camera system"
+goal: "Run a Kujo camera station with authenticated local devices, verifiable footage and a physical Android acceptance run."
+version: "0.1.0"
+scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
+priority: "high"
+acceptance_criteria:
+  - "The Kujo server enrolls one-use devices and an administrator explicitly approves capture."
+  - "Frames can be received, viewed live, recorded, played from history, redacted, verified and exported."
+  - "Motion and object observations remain distinguishable from findings and fixture footage."
+  - "The device credential and management interface stay separate."
+  - "A physical Android phone completes every scenario in specs/android-acceptance.md before release."
+human_approval_points:
+  - "Authorize USB debugging and install the APK on the operator's available device."
+  - "Review verified hardware compatibility before any public release."
+risks:
+  - risk: "An interruption can strand transient raw upload bytes until private spool reconciliation."
+    severity: "medium"
+  - risk: "Unverified Android and IP camera combinations may fail initialization or reconnect."
+    severity: "high"
+tags:
+  - "watchtower"
+  - "android"
+  - "local-first"
