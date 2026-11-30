@@ -1,6 +1,6 @@
 {
   "name": "watchtower-synthetic",
-  "description": "Deterministic motion and baseline checks, plus isolated synthetic capture integration",
+  "description": "Deterministic motion, baseline and alert policies plus synthetic capture and restore integration",
   "version": "1.0.0",
   "tests": [
     {
@@ -20,11 +20,19 @@
       }
     },
     {
+      "name": "Alert policy evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read --allow-random tests/alerts.kujo",
+        "timeout_seconds": 10
+      }
+    },
+    {
       "name": "Offline capture integration",
       "check": "command_succeeds",
       "params": {
         "command": "python3 tests/integration.py",
-        "timeout_seconds": 60
+        "timeout_seconds": 90
       }
     },
     {

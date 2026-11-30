@@ -37,6 +37,18 @@ Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET
 
 `GET /v1/viewer-sessions` lists active grants for administrators without returning token material. The same POST accepts `{"action":"rotate","id":"<session-id>"}` or `{"action":"revoke","id":"<session-id>"}`. Creation and rotation disclose the replacement token only in that response. Exports through the administrator CLI retain their existing local evidence verification behavior.
 
+## Alert API
+
+Administrator access is required. `GET /v1/alerts?state=active|resolved|all` returns up to 100 incidents, newest first. `GET /v1/alerts/count` returns unread count and latest notice metadata. To change an active incident, POST `{"id":"...","action":"acknowledge"}`, `resolve`, or `false_positive` to `/v1/alerts`.
+
+`GET /v1/alert-rules` returns rules and supported observation keys. Create a rule with a JSON POST:
+
+```json
+{"label":"Workshop low battery","kind":"battery","camera_id":"<camera-id>","severity":"warning","threshold":20,"cooldown_seconds":300,"start_hour":0,"end_hour":24}
+```
+
+Battery thresholds use percentages and thermal thresholds use Android severity levels from 1 through 6. Use `camera_id: null` for all eligible cameras. Optional `selector` matches an exact object class, zone, finding key, or storage group. Change an existing rule by sending its current fields and `action: "update"` with its ID. Its observation, camera, and selector identify its fixed scope. Enable or disable a rule with `{"action":"set_enabled","id":"...","enabled":1}` or `0`. Create a maintenance window with a POST to `/v1/alert-windows`, supplying `camera_id`, `starts_at`, `ends_at` in Unix milliseconds and `reason`. GET lists upcoming or active windows, and POST `{"action":"remove","id":"..."}` removes one. The CLI exposes these routes through `alerts`, `alert JSON`, `alert-rules`, `alert-rule JSON`, `alert-windows`, and `alert-window JSON`.
+
 ## Camera adapter contract
 
 1. Obtain an administrator-issued five-minute ticket.

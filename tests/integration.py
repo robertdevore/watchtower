@@ -100,6 +100,7 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
+        assert database.execute("SELECT resolution FROM alerts WHERE resolution='false_positive'").fetchone() == ("false_positive",)
         assert database.execute("SELECT name FROM properties WHERE id=?", ("Q" * 22,)).fetchone() == ("Crash committed fixture",)
 
     restored_port = port()
@@ -209,14 +210,29 @@ def run(service, root, core, gateway, env, black, motion):
     assert request("/v1/device/status", 200, {}, key, True)["state"] == "pending"
     request("/v1/recordings", 401, key=key)
 
-    def submit(seq, jpg, code=201):
+    def submit(seq, jpg, code=201, health=None):
         return request("/v1/device/frame", code, jpg, key, True, {
             "Content-Type": "image/jpeg", "X-Watchtower-Sequence": str(seq),
             "X-Watchtower-Captured-At": str(round(time.time() * 1000)),
+            **(health or {}),
         })
 
     submit(1, black, 403)
     request("/v1/cameras", 200, {"id": camera, "action": "approve"}, admin)
+
+    def rule(kind, label, **options):
+        return request("/v1/alert-rules", 201, {"kind": kind, "label": label, **options}, admin)["id"]
+
+    def alerts(kind=None, state="active"):
+        rows = request("/v1/alerts?state=" + state, 200, key=admin)["alerts"]
+        return [row for row in rows if kind is None or row["kind"] == kind]
+
+    motion_rule = rule("motion", "Motion notice", camera_id=camera, cooldown_seconds=300)
+    rule("motion", "Browser notification", severity="info")
+    zone_rule = rule("zone", "Near-wall activity notice", camera_id=camera, selector="Near wall")
+    rule("zone", "Other area notice", selector="Separate room")
+    request("/v1/alert-rules", 400, {"kind": "thermal", "label": "Invalid threshold", "threshold": 7}, admin)
+    request("/v1/alerts", 401, key=key)
     request("/v1/cameras", 400, {"id": camera, "masks": [[0, 0, 1001, 400]]}, admin)
     zone = {"name": "Near wall", "rect": [0, 0, 800, 1000], "threshold": 25, "minimum": .08}
     request("/v1/cameras", 200, {"id": camera, "mode": "motion", "zones": [zone]}, admin)
@@ -238,6 +254,16 @@ def run(service, root, core, gateway, env, black, motion):
     assert json.loads(events[0]["detail"])["zone"] == "Near wall"
     request("/v1/events/ack", 200, {"id": events[0]["id"]}, admin)
     assert request("/v1/intelligence", 200, key=admin)["motion"][0]["events"] == 1
+    motion_alert, = [row for row in alerts("motion") if row["rule_id"] == motion_rule]
+    zone_alert, = alerts("zone")
+    assert motion_alert["rule_id"] == motion_rule and motion_alert["event_id"] == events[0]["id"]
+    assert zone_alert["rule_id"] == zone_rule and zone_alert["group_key"] == "Near wall"
+    assert request("/v1/alerts/count", 200, key=admin)["unread"] == 3
+    request("/v1/alerts", 200, {"id": motion_alert["id"], "action": "acknowledge"}, admin)
+    assert request("/v1/alerts/count", 200, key=admin)["unread"] == 2
+    request("/v1/alerts", 200, {"id": zone_alert["id"], "action": "false_positive"}, admin)
+    assert alerts("zone", "resolved")[0]["resolution"] == "false_positive"
+    assert request("/v1/alerts/count", 200, key=admin)["notice"]["label"] == "Browser notification"
 
     frame = moving["id"]
     stored = request("/v1/recordings/frame?id=" + frame, 200, key=admin)
@@ -289,6 +315,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/events", 403, key=live["token"])
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
+    request("/v1/alerts", 401, key=review["token"])
     request("/v1/pairing", 401, {}, review["token"])
     request("/v1/viewer-sessions", 401, {}, review["token"])
     assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
@@ -329,9 +356,67 @@ def run(service, root, core, gateway, env, black, motion):
     promoted = submit(7, motion)
     assert promoted["recorded"]
     request("/v1/recordings/frame?id=" + display_only["id"], 404, key=admin)
+    # Health, maintenance windows, grouping and recovery are driven by camera input.
+    rule("battery", "Battery threshold", camera_id=camera, threshold=20, cooldown_seconds=300)
+    rule("thermal", "Thermal threshold", camera_id=camera, threshold=3, severity="critical")
+    rule("camera_offline", "Camera availability", camera_id=camera)
+    rule("storage", "Storage health")
+    rule("recording_failure", "Recording writes", camera_id=camera)
+    rule("summary", "Daily summary", severity="info")
+    now = int(time.time() * 1000)
+    mute = request("/v1/alert-windows", 201, {
+        "camera_id": camera, "starts_at": now - 100, "ends_at": now + 60000, "reason": "Camera service",
+    }, admin)["id"]
+    health = {"X-Watchtower-Battery": "12", "X-Watchtower-Thermal": "4", "X-Watchtower-Charging": "0"}
+    time.sleep(.2)
+    submit(8, motion, health=health)
+    assert not alerts("battery") and not alerts("thermal")
+    request("/v1/alert-windows", 200, {"action": "remove", "id": mute}, admin)
+    time.sleep(.2)
+    submit(9, motion, health=health)
+    battery, = alerts("battery")
+    thermal, = alerts("thermal")
+    assert int(json.loads(battery["detail"])["value"]) == 12 and thermal["severity"] == "critical"
+    time.sleep(.2)
+    submit(10, motion, health=health)
+    refreshed, = alerts("battery")
+    assert refreshed["id"] == battery["id"] and refreshed["occurrences"] == 2
+    assert refreshed["last_notice"] == battery["last_notice"]
+    request("/v1/alerts", 200, {"id": battery["id"], "action": "resolve"}, admin)
+    time.sleep(.2)
+    submit(11, motion, health=health)
+    assert not alerts("battery"), "cooldown after manual resolution"
+    time.sleep(.2)
+    submit(12, motion, health={**health, "X-Watchtower-Thermal": "1"})
+    assert alerts("thermal", "resolved")[0]["resolution"] == "condition_cleared"
+
+    # Move the synthetic clock observation back without slowing the integration suite.
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("UPDATE cameras SET last_at=? WHERE id=?", (int(time.time() * 1000) - 13000, camera))
+    request("/v1/maintenance", 200, {}, admin)
+    assert len(alerts("camera_offline")) == 1
+    request("/v1/maintenance", 200, {}, admin)
+    assert len(alerts("summary", "all")) == 1
+    submit(13, black)
+    assert alerts("camera_offline", "resolved")[0]["resolution"] == "camera_recovered"
+
+    request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
+    media = root / "media"
+    disconnected_media = root / "disconnected-media"
+    time.sleep(.2)
+    media.rename(disconnected_media)
+    try:
+        assert submit(14, motion, 507)["error"] == "frame_write_failed"
+        assert len(alerts("recording_failure")) == 1
+        assert any(row["group_key"] == "write" for row in alerts("storage"))
+    finally:
+        disconnected_media.rename(media)
+    submit(14, motion)
+    assert alerts("recording_failure", "resolved")[0]["resolution"] == "write_recovered"
+    assert not alerts("storage")
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
-    submit(8, black, 403)
+    submit(15, black, 403)
     request("/v1/recordings/frame?id=" + frame, 200, key=admin)
     sample = root / "synthetic.mp4"
     command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-t", "2", "-c:v", "mpeg4", str(sample))

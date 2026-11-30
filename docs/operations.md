@@ -40,6 +40,14 @@ On macOS with Command Line Tools, run `scripts/build-vision`, restart Watchtower
 
 The activity briefing reports observed motion and object event counts. Candidate elevated-motion findings use the median of seven or more sufficiently sampled same-hour UTC buckets in the previous 28 days. Review cited events and competing explanations before interpreting a finding. Samples with reduced coverage can change the comparison.
 
+## Alerts and notifications
+
+In **Alerts**, open **Alert policies and maintenance** to create a notification rule. Choose the observation, optional camera, severity, cooldown, and daily UTC window. For zone and object observations, the optional selector matches an exact zone name or class label. Storage rules can optionally match `quota` or `write`. The start hour is inclusive. The end hour is exclusive. A start later than the end wraps past midnight. Use start 0 and end 24 for all day.
+
+Related observations share an incident for a rule, camera, and category or zone. Command displays unread incidents and the latest eligible notice. More observations update the grouped incident count during cooldown. Acknowledgment clears its unread notice. Resolution or false-positive feedback closes the incident and applies the rule's cooldown before an identical observation can reopen it. Camera recovery, healthy telemetry, available quota, or successful writes can resolve the corresponding incident automatically. Disable a rule to close its active incidents while retaining their history.
+
+A maintenance window suppresses new notices at the station or for the selected camera. A daily summary can run in an assigned UTC window and contains counts for the preceding UTC day. Summary state survives restart, with at most one summary per rule per UTC day. Resolved incidents are retained for 90 days. Motion, configured zone activity, objects, camera outage, write failure, quota, battery, thermal, and elevated-activity findings use on-station observations. Package alert routing requires an observed package or parcel class. The built-in Vision adapter emits person and animal classes. A package-capable detector and physical handset telemetry remain open. Notices contain labels and counts. Footage stays behind its existing access boundaries.
+
 ## Storage and backup
 
 Set `WATCHTOWER_DATA` to an absolute path owned by the service user. Default is `.watchtower` beside the launcher. Initialize the directory before starting. The default retained-media quota is 1 GiB and retention is seven days. Media is kept separately from the SQLite index. Consider byte quota, metadata, recent-frame storage, SQLite growth, disk free space and export scratch space when planning capacity. Protected footage survives expiration. A 15-second local maintenance task expires media incrementally and emits observed outages for previously active cameras. Physical file removals are queued after the SQLite commit and retried if storage is unavailable.

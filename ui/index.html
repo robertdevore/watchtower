@@ -20,8 +20,9 @@
     </section>
     <section id="command" hidden>
       <nav aria-label="Workspaces" id="navigation">
-        <button data-panel="live" aria-pressed="true">Live view</button><button data-panel="cameras" aria-pressed="false">Cameras</button><button data-panel="recordings" aria-pressed="false">Timeline</button><button data-panel="events" aria-pressed="false">Events</button><button data-panel="properties" aria-pressed="false">Properties</button><button data-panel="storage" aria-pressed="false">Storage &amp; diagnostics</button><button data-panel="viewers" aria-pressed="false">Viewer sessions</button>
+        <button data-panel="live" aria-pressed="true">Live view</button><button data-panel="cameras" aria-pressed="false">Cameras</button><button data-panel="recordings" aria-pressed="false">Timeline</button><button data-panel="events" aria-pressed="false">Events</button><button data-panel="alerts" aria-pressed="false">Alerts</button><button data-panel="properties" aria-pressed="false">Properties</button><button data-panel="storage" aria-pressed="false">Storage &amp; diagnostics</button><button data-panel="viewers" aria-pressed="false">Viewer sessions</button>
       </nav>
+      <p id="alert-notice" class="muted" role="status" aria-live="polite" hidden></p>
       <div id="workspace"></div>
     </section>
     <p id="message" role="status" aria-live="polite"></p>

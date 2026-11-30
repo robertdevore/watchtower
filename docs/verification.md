@@ -11,11 +11,12 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Backup, restore and reconciliation | Passed an offline database and media round trip, WAL recovery, storage discrepancy reporting, concurrent station exclusion, and tamper refusal on macOS fixtures. |
 | Evidence and playback | Passed historical frame delivery, digest check, protection flag, JPEG plus manifest export, and H.264 clip conversion verified with ffprobe. |
 | Command | Passed a Chrome workflow covering unlock, live workspace, historical playback, evidence verification, event review, property display and sign-out. |
+| Alerts | Passed synthetic motion and zone routing, cooldowns, maintenance suppression, severity, health recovery, outage, write fault and daily summary, scope enforcement, and Chrome rule creation. Object and package routing passed deterministic fixture checks. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
 | Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
-| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its four synthetic and procedure checks. |
+| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its five synthetic and procedure checks. |
 
 The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9f5da53a4d77cc5d12e370b2d8531504`. A rebuild may use a different development signing key or zip timestamps.
 
@@ -34,5 +35,5 @@ Kujo owns data and application policy. Go supplies TLS and media adapters, Java 
 - Supply the existing command center path to finish the reuse audit. Run the [physical Android procedure](../specs/android-acceptance.md) and record all results.
 - Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Complete authenticated legacy camera discovery and interoperability, iOS and WebRTC if those platforms remain in release scope.
 - Complete administrator credential lifecycle, broader storage and external-volume recovery testing, process isolation, and longer-duration security, privacy and performance testing.
-- Complete advanced workspace and property tooling, calibrated zones, broader inference models, baseline policies, event correlation, reporting, alert delivery and authorized integration workflows. The optional conversational Analyst and remote Relay remain open.
+- Complete advanced workspace and property tooling, calibrated zones, broader inference models, baseline policies, event correlation, reporting, broader alert delivery integrations and authorized workflows. The optional conversational Analyst and remote Relay remain open.
 - Confirm recipient-side Overwatch and Citadel handling and review third-party licenses, production signing and distribution.

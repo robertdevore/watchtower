@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "Command can configure local alert policy, display notifications, group observations, and acknowledge or resolve incidents."
   - "The Kujo server enrolls one-use devices and an administrator explicitly approves capture."
   - "Frames can be received, viewed live, recorded, played from history, redacted, verified and exported."
   - "Motion and object observations remain distinguishable from findings and fixture footage."

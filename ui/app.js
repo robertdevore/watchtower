@@ -8,6 +8,8 @@ let panel = 'live';
 let generation = 0;
 let refreshTimer = null;
 let sessionTimer = null;
+let alertTimer = null;
+let noticeKey = null;
 let playbackTimer = null;
 let playbackRequest = 0;
 let liveGroup = '';
@@ -85,6 +87,9 @@ function signOut(reason = '') {
   credential = '';
   profile = null;
   clearInterval(sessionTimer);
+  clearInterval(alertTimer);
+  setAlertCount(0);
+  setAlertNotice(null);
   $('#token').value = '';
   retire();
   $('#command').hidden = true;
@@ -119,6 +124,10 @@ $('#auth').addEventListener('submit', async (event) => {
         try { await request('session'); } catch {}
       }, 5000);
     }
+    if (isAdministrator()) {
+      void refreshAlertCount();
+      alertTimer = setInterval(refreshAlertCount, 10000);
+    }
     await openPanel('live');
   } catch (error) { signOut(error.message); }
   finally { submit.disabled = false; }
@@ -143,7 +152,7 @@ async function openPanel(selected) {
   }
   const id = generation;
   try {
-    await ({live, cameras, recordings, events, properties, storage, viewers})[panel](id);
+    await ({live, cameras, recordings, events, alerts, properties, storage, viewers})[panel](id);
   } catch (error) { if (current(id)) message(error.message); }
 }
 
@@ -634,4 +643,200 @@ async function viewers(id) {
   }), element('p', 'Copy the issued token for the viewer. It is shown once.'), issued);
   workspace.append(panel, list);
   draw(sessions);
+}
+
+const alertKinds = {
+  motion: 'Motion', object: 'Object', zone: 'Zone activity', package: 'Package classification',
+  camera_offline: 'Camera offline', recording_failure: 'Recording failure', storage: 'Storage',
+  battery: 'Low battery', thermal: 'Thermal level', finding: 'Intelligence finding', summary: 'Daily summary',
+};
+
+function setAlertCount(count) {
+  $('[data-panel="alerts"]').textContent = count > 0 ? 'Alerts (' + count + ')' : 'Alerts';
+}
+
+function setAlertNotice(notice) {
+  const key = notice ? notice.id + ':' + notice.last_notice : null;
+  if (key === noticeKey) return;
+  noticeKey = key;
+  const banner = $('#alert-notice');
+  banner.hidden = !notice;
+  banner.textContent = notice ? notice.label + ' · ' + notice.severity : '';
+}
+
+async function refreshAlertCount() {
+  const issued = credential;
+  try {
+    const result = await request('alerts/count');
+    if (issued === credential && isAdministrator()) {
+      setAlertCount(result.unread);
+      setAlertNotice(result.notice);
+    }
+  } catch {}
+}
+
+function selectControl(section, label, options) {
+  const control = labeled(section, label, element('select'));
+  for (const [value, text] of options) {
+    const option = element('option', text);
+    option.value = value;
+    control.append(option);
+  }
+  return control;
+}
+
+function numberControl(section, label, value, minimum, maximum) {
+  const control = input(section, label, String(value));
+  control.type = 'number';
+  control.min = String(minimum);
+  control.max = String(maximum);
+  return control;
+}
+
+async function alerts(id) {
+  heading('Alerts');
+  const filter = element('div', undefined, 'row');
+  const state = selectControl(filter, 'Show alerts', [['active', 'Active'], ['resolved', 'Resolved'], ['all', 'All']]);
+  const list = element('div', undefined, 'stack');
+  const settings = element('details');
+  settings.append(element('summary', 'Alert policies and maintenance'));
+  workspace.append(filter, list, settings);
+  let refresh = 0;
+
+  async function load() {
+    const serial = ++refresh;
+    const {alerts: incidents, unread} = await request('alerts?state=' + state.value);
+    if (!current(id) || refresh !== serial) return;
+    setAlertCount(unread);
+    list.replaceChildren();
+    if (!incidents.length) list.append(element('p', 'No ' + (state.value === 'all' ? '' : state.value + ' ') + 'alerts.'));
+    for (const incident of incidents) {
+      const card = element('article', undefined, 'setting');
+      const status = incident.resolved_at ? String(incident.resolution).replaceAll('_', ' ') : (incident.acknowledged_at ? 'Acknowledged' : 'New');
+      card.append(element('h2', incident.label),
+        element('p', [incident.severity, incident.camera_name || 'Station', status].join(' · ')),
+        element('small', incident.occurrences + ' observations · Last seen ' + localTime(incident.last_seen)));
+      const detail = JSON.parse(incident.detail);
+      if (incident.kind === 'summary') card.append(element('p', detail.alerts + ' alerts opened during the prior UTC day. ' + detail.unacknowledged + ' are unacknowledged.'));
+      else {
+        const description = detail.zone || detail.category || (detail.value === undefined ? detail.reason : detail.value + ' · Threshold ' + detail.threshold);
+        if (description) card.append(element('p', String(description).replaceAll('_', ' ')));
+      }
+      if (!incident.resolved_at) {
+        const buttons = element('div', undefined, 'row');
+        for (const [label, operation] of [['Acknowledge', 'acknowledge'], ['Resolve', 'resolve'], ['False positive', 'false_positive']]) {
+          if (operation === 'acknowledge' && incident.acknowledged_at) continue;
+          buttons.append(action(label, async () => {
+            await request('alerts', {id: incident.id, action: operation});
+            await Promise.all([load(), refreshAlertCount()]);
+          }));
+        }
+        card.append(buttons);
+      }
+      list.append(card);
+    }
+  }
+
+  state.addEventListener('change', () => { void load().catch((error) => message(error.message)); });
+  filter.append(action('Refresh alerts', load));
+  const [{rules, kinds, detector_labels: detectorLabels}, {windows}, {cameras: registry}] = await Promise.all([
+    request('alert-rules'), request('alert-windows'), request('cameras'), load(),
+  ]);
+  if (!current(id)) return;
+  const cameras = [['', 'All eligible cameras'], ...registry.map((camera) => [camera.id, camera.name])];
+  const names = new Map(cameras);
+  settings.append(element('h2', 'Rules'));
+  const ruleOptions = (preferences) => {
+    const form = element('section', undefined, 'setting');
+    const label = input(form, 'Rule label', preferences?.label || '');
+    const observations = kinds.filter((value) => {
+      if (preferences?.kind === value) return true;
+      if (value === 'object') return detectorLabels.length > 0;
+      if (value === 'package') return detectorLabels.includes('package') || detectorLabels.includes('parcel');
+      return true;
+    });
+    const kind = selectControl(form, 'Observation', observations.map((value) => [value, alertKinds[value]]));
+    const camera = selectControl(form, 'Rule camera', cameras);
+    const selector = input(form, 'Exact category, zone, finding or storage key', preferences?.selector || '');
+    const severity = selectControl(form, 'Severity', [['info', 'Info'], ['warning', 'Warning'], ['critical', 'Critical']]);
+    const cooldown = numberControl(form, 'Cooldown in seconds', preferences?.cooldown_seconds ?? 300, 0, 86400);
+    const from = numberControl(form, 'Start hour (UTC)', preferences?.start_hour ?? 0, 0, 23);
+    const until = numberControl(form, 'End hour (UTC)', preferences?.end_hour ?? 24, 0, 24);
+    const threshold = numberControl(form, 'Battery percent or thermal level', preferences?.threshold ?? 0, 0, 100);
+    severity.value = preferences?.severity || 'warning';
+    if (preferences) {
+      kind.value = preferences.kind;
+      camera.value = preferences.camera_id || '';
+      for (const field of [kind, camera, selector]) field.disabled = true;
+    }
+    function fields(setThreshold) {
+      const hasSelector = ['object', 'zone', 'finding', 'storage'].includes(kind.value);
+      const hasThreshold = ['battery', 'thermal'].includes(kind.value);
+      selector.parentElement.hidden = !hasSelector;
+      threshold.parentElement.hidden = !hasThreshold;
+      camera.parentElement.hidden = ['storage', 'summary'].includes(kind.value);
+      if (setThreshold && hasThreshold) threshold.value = kind.value === 'battery' ? '20' : '3';
+    }
+    kind.addEventListener('change', () => fields(true));
+    fields(false);
+    form.append(action(preferences ? 'Save rule' : 'Create alert rule', async () => {
+      await request('alert-rules', {
+        action: preferences ? 'update' : 'create', ...(preferences ? {id: preferences.id} : {}),
+        label: label.value, kind: kind.value, camera_id: camera.parentElement.hidden ? null : (camera.value || null),
+        selector: selector.parentElement.hidden ? '' : selector.value, severity: severity.value,
+        cooldown_seconds: Number(cooldown.value), start_hour: Number(from.value), end_hour: Number(until.value),
+        ...(threshold.parentElement.hidden ? {} : {threshold: Number(threshold.value)}),
+      });
+      await reopenPolicies();
+    }));
+    return form;
+  };
+
+  async function reopenPolicies() {
+    await openPanel('alerts');
+    const policies = workspace.querySelector('details');
+    if (panel === 'alerts' && policies) policies.open = true;
+  }
+
+  for (const rule of rules) {
+    const row = element('details');
+    row.append(element('summary', rule.label + ' · ' + alertKinds[rule.kind] + (rule.enabled ? '' : ' · Off')),
+      ruleOptions(rule), action(rule.enabled ? 'Disable rule' : 'Enable rule', async () => {
+        await request('alert-rules', {action: 'set_enabled', id: rule.id, enabled: rule.enabled ? 0 : 1});
+        await reopenPolicies();
+      }));
+    settings.append(row);
+  }
+  const create = element('details');
+  create.append(element('summary', 'New alert rule'), ruleOptions(null));
+  settings.append(create, element('h2', 'Maintenance windows'));
+  for (const window of windows) {
+    const row = element('section', undefined, 'setting');
+    row.append(element('strong', window.reason), element('p', (names.get(window.camera_id) || 'Station') + ' · ' +
+      localTime(window.starts_at) + ' to ' + localTime(window.ends_at)), action('Remove window', async () => {
+      await request('alert-windows', {action: 'remove', id: window.id});
+      await reopenPolicies();
+    }));
+    settings.append(row);
+  }
+  const maintenance = element('details');
+  maintenance.append(element('summary', 'New maintenance window'));
+  const form = element('section', undefined, 'setting');
+  const reason = input(form, 'Reason');
+  const camera = selectControl(form, 'Window camera', [['', 'Entire station'], ...cameras.slice(1)]);
+  const starts = input(form, 'Starts (local time)');
+  const ends = input(form, 'Ends (local time)');
+  starts.type = ends.type = 'datetime-local';
+  form.append(action('Create maintenance window', async () => {
+    await request('alert-windows', {reason: reason.value, camera_id: camera.value || null, starts_at: Date.parse(starts.value), ends_at: Date.parse(ends.value)});
+    await reopenPolicies();
+  }));
+  maintenance.append(form);
+  settings.append(maintenance);
+  const refreshList = async () => {
+    if (!current(id)) return;
+    try { await load(); } catch (error) { if (current(id)) message(error.message); }
+    if (current(id)) refreshTimer = setTimeout(refreshList, 10000);
+  };
+  refreshTimer = setTimeout(refreshList, 10000);
 }
