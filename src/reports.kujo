@@ -116,6 +116,8 @@ export func build_report(db, root, kind, camera, start, end, at) {
     }
     if kind == "zones" {
         sections = push(sections, section("Observations by zone", "events.zone and events.objects.zones", zone_rows(db, camera, start, end)))
+        let transitions := interval_rows(db, "SELECT camera_id,time,kind,json_extract(detail,'$.zone') AS zone,json_extract(detail,'$.class') AS class,json_extract(detail,'$.transition') AS observation,json_extract(detail,'$.count') AS detections FROM events WHERE kind IN ('object_enter','object_exit','package_presence_changed','equipment_presence_changed') AND time>=? AND time<? AND (? IS NULL OR camera_id=?) ORDER BY time DESC,id LIMIT 200", camera, start, end)
+        sections = push(sections, section("Confirmed class presence changes", "events.zone, events.class and two successful model samples", transitions))
         limitations = push(limitations, "Zone names reflect the configuration at observation time. Object counts include each reported zone association.")
     }
     if kind == "storage" {

@@ -1,0 +1,121 @@
+from regions import valid_rectangle, shape_intersects, shape_contains
+from zone_rules import zone_field, zone_shape
+
+func overlap(a, b) {
+    let width := max(0, min(a[2], b[2])-max(a[0], b[0]))
+    let height := max(0, min(a[3], b[3])-max(a[1], b[1]))
+    let common := width * height
+    let region := (a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-common
+    return common * 1.0 / region
+}
+
+export func scoped_detections(detections, zones, exclusions) {
+    mut observations := []
+    for raw in detections {
+        if len(observations) >= 24 { break }
+        if type_of(raw) != "dict" { continue }
+        let label := zone_field(raw, "label", "")
+        let bounds := zone_field(raw, "rect", [])
+        let prob := zone_field(raw, "confidence", 0)
+        if type_of(label) != "string" || !regex_match(label, "^[a-z0-9][a-z0-9 _-]{0,31}$") ||
+            !valid_rectangle(bounds) || !contains(["float", "int"], type_of(prob)) || prob < 0.3 || prob > 1 { continue }
+        mut excluded := false
+        for shape in exclusions {
+            if shape_intersects(shape, bounds) { excluded = true; break }
+        }
+        if excluded { continue }
+        let x := (bounds[0]+bounds[2])/2.0
+        let y := (bounds[1]+bounds[3])/2.0
+        mut matched := []
+        for zone in zones {
+            let classes := zone_field(zone, "object_classes", [])
+            if prob >= zone_field(zone, "confidence", 0.65) && (len(classes) == 0 || contains(classes, label)) &&
+                shape_contains(zone_shape(zone), x, y) {
+                matched = push(matched, zone["name"])
+            }
+        }
+        if len(matched) == 0 { continue }
+        let detection := {"label":label, "confidence":prob, "rect":bounds, "zones":matched}
+        mut duplicate := false
+        mut i := 0
+        while i < len(observations) {
+            let prior := observations[i]
+            if prior["label"] == label && overlap(prior["rect"], bounds) >= 0.6 {
+                duplicate = true
+                if prob > prior["confidence"] { observations[i] = detection }
+                break
+            }
+            i += 1
+        }
+        if !duplicate { observations = push(observations, detection) }
+    }
+    return observations
+}
+
+func zone_count(detections, name) {
+    mut counts := {}
+    for item in detections {
+        if contains(item["zones"], name) {
+            let category := item["label"]
+            counts[category] = zone_field(counts, category, 0)+1
+        }
+    }
+    return counts
+}
+
+# Transitions describe an aggregate category in one zone, with no track IDs.
+export func presence_sample(zones, detected, earlier, prior_at, now) {
+    mut next := {}
+    mut events := []
+    for zone in zones {
+        let name := zone["name"]
+        mut previous := {}
+        if prior_at > 0 && now-prior_at <= 25000 { previous = zone_field(earlier, name, {}) }
+        let counts := zone_count(detected, name)
+        mut labels := keys(counts)
+        for category in keys(previous) {
+            if !contains(labels, category) { labels = push(labels, category) }
+        }
+        mut states := {}
+        for category in labels {
+            let old := zone_field(previous, category, {"active":false, "seen":0, "missed":0})
+            let count := zone_field(counts, category, 0)
+            mut state := {"active":old["active"], "seen":0, "missed":0}
+            mut change := ""
+            if count > 0 {
+                state["seen"] = min(2, old["seen"]+1)
+                if !old["active"] && state["seen"] == 2 { state["active"] = true; change = "enter" }
+            } else if old["active"] {
+                state["missed"] = old["missed"]+1
+                if state["missed"] >= 2 { state["active"] = false; change = "exit" }
+            }
+            if state["active"] || state["seen"] > 0 { states[category] = state }
+            if change != "" {
+                mut kind := "object_" + change
+                if contains(["package", "parcel"], category) { kind = "package_presence_changed" }
+                else if contains(zone_field(zone, "equipment_classes", []), category) { kind = "equipment_presence_changed" }
+                events = push(events, {"kind":kind, "zone":name, "class":category, "transition":change, "count":count})
+            }
+        }
+        if len(keys(states))>0 { next[name]=states }
+    }
+    return {"state":next, "events":events}
+}
+
+export func retain_active_presence(state, zones) {
+    mut next := {}
+    for zone in zones {
+        let name := zone["name"]
+        if has_key(state, name) != 0 { next[name] = state[name] }
+    }
+    return next
+}
+
+export func object_signature(detections) {
+    mut counts := {}
+    for detection in detections {
+        let token := to_json([detection["label"], sort(detection["zones"])])
+        counts[token] = zone_field(counts, token, 0)+1
+    }
+    return to_json(counts)
+}

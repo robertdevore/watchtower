@@ -1,15 +1,12 @@
-func inside(x, y, rect) {
-    return x >= rect[0] && y >= rect[1] && x < rect[2] && y < rect[3]
-}
+from regions import shape_contains
 
-export func movement(previous, current, zones) {
+export func measure_regions(previous, current, zones, excluded) {
     if len(previous) != 192 || len(current) != 192 { return [] }
-    mut regions := zones
-    if len(regions) == 0 {
-        regions = [{"name": "Entire frame", "rect": [0, 0, 1000, 1000], "threshold": 25, "minimum": 0.08}]
-    }
-    mut findings := []
-    for zone in regions {
+    mut measurements := []
+    for zone in zones {
+        mut shape := null
+        if has_key(zone, "rect") != 0 { shape = zone["rect"] }
+        else { shape = {"points":zone["points"]} }
         mut changed := 0
         mut total := 0
         mut sum := 0
@@ -17,7 +14,7 @@ export func movement(previous, current, zones) {
         while index < 192 {
             let x := ((index % 16) * 2 + 1) * 1000 / 32
             let y := (floor(index / 16) * 2 + 1) * 1000 / 24
-            if inside(x, y, zone["rect"]) {
+            if !contains(excluded, index) && shape_contains(shape, x, y) {
                 let delta := current[index] - previous[index]
                 total += 1
                 sum += delta
@@ -25,9 +22,34 @@ export func movement(previous, current, zones) {
             }
             index += 1
         }
-        if total > 0 && changed * 1.0 / total >= zone["minimum"] && (changed < total * 0.9 || abs(sum * 1.0 / total) < zone["threshold"]) {
-            findings = push(findings, {"zone": zone["name"], "changed_fraction": changed * 1.0 / total, "samples": total, "threshold": zone["threshold"]})
+        mut fraction := 0.0
+        mut exposure := false
+        if total > 0 {
+            fraction = changed * 1.0 / total
+            exposure = changed >= total * 0.9 && abs(sum * 1.0 / total) >= zone["threshold"]
         }
+        measurements = push(measurements, {"zone": zone["name"], "changed_fraction": fraction, "samples": total,
+            "threshold": zone["threshold"], "minimum_fraction": zone["minimum"], "exposure_like": exposure,
+            "qualifies": (total > 0 && fraction >= zone["minimum"] && !exposure)})
+    }
+    return measurements
+}
+
+export func motion_observations(measurements) {
+    mut findings := []
+    for sample in measurements {
+        if sample["qualifies"] { findings = push(findings, sample) }
     }
     return findings
+}
+
+export func motion_in_zones(previous, current, zones, excluded) {
+    return motion_observations(measure_regions(previous, current, zones, excluded))
+}
+
+export func movement(previous, current, zones) {
+    if len(zones) == 0 {
+        return motion_in_zones(previous, current, [{"name":"Entire frame", "rect":[0, 0, 1000, 1000], "threshold":25, "minimum":0.08}], [])
+    }
+    return motion_in_zones(previous, current, zones, [])
 }

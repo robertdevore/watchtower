@@ -1,0 +1,228 @@
+from regions import valid_rectangle, valid_polygon, shape_valid, shape_intersects
+
+export func zone_field(data, name, fallback) {
+    if has_key(data, name) != 0 { return data[name] }
+    return fallback
+}
+
+func integer(value, lo, hi) { return type_of(value) == "int" && value >= lo && value <= hi }
+func fraction(value, lo) { return contains(["int", "float"], type_of(value)) && value >= lo && value <= 1 }
+
+func class_list(values) {
+    if type_of(values) != "array" || len(values) > 12 { return false }
+    mut seen := []
+    for item in values {
+        if type_of(item) != "string" || !regex_match(item, "^[a-z0-9][a-z0-9 _-]{0,31}$") || contains(seen, item) { return false }
+        seen = push(seen, item)
+    }
+    return true
+}
+
+func schedule_valid(window) {
+    if window == null { return true }
+    if type_of(window) != "dict" { return false }
+    let days := zone_field(window, "days", [])
+    let start := zone_field(window, "start_minute", -1)
+    let end := zone_field(window, "end_minute", -1)
+    if !integer(start, 0, 1439) || !integer(end, 0, 1440) || start == end || type_of(days) != "array" || len(days) == 0 || len(days) > 7 { return false }
+    mut seen := []
+    for weekday in days {
+        if !integer(weekday, 0, 6) || contains(seen, weekday) { return false }
+        seen = push(seen, weekday)
+    }
+    return true
+}
+
+export func zone_schedule(window, at) {
+    if window == null { return true }
+    let day := to_int(floor(at / 86400000.0))
+    let weekday := (day + 4) % 7
+    let minute := to_int(floor(at / 60000.0)) % 1440
+    let start := window["start_minute"]
+    let end := window["end_minute"]
+    if start < end { return minute >= start && minute < end && contains(window["days"], weekday) }
+    return (minute >= start && contains(window["days"], weekday)) ||
+        (minute < end && contains(window["days"], (weekday+6)%7))
+}
+
+func decode_shape(zone) {
+    let rect := zone_field(zone, "rect", null)
+    let points := zone_field(zone, "points", null)
+    if rect != null && points == null && valid_rectangle(rect) { return rect }
+    if points != null && rect == null && valid_polygon(points) { return {"points": points} }
+    return null
+}
+
+export func zone_shape(zone) {
+    if has_key(zone, "rect") != 0 { return zone["rect"] }
+    return {"points": zone["points"]}
+}
+
+export func clean_zones(items) {
+    if type_of(items) != "array" || len(items) > 16 { return null }
+    mut names := []
+    mut result := []
+    for item in items {
+        if type_of(item) != "dict" { return null }
+        let name := zone_field(item, "name", "")
+        let shape := decode_shape(item)
+        let threshold := zone_field(item, "threshold", 0)
+        let minimum := zone_field(item, "minimum", 0)
+        let duration := zone_field(item, "duration_ms", 0)
+        let cooldown := zone_field(item, "cooldown_ms", 3000)
+        let confidence := zone_field(item, "confidence", 0.65)
+        let classes := zone_field(item, "object_classes", [])
+        let equipment := zone_field(item, "equipment_classes", [])
+        let retention := zone_field(item, "recording", "inherit")
+        let schedule := zone_field(item, "schedule", null)
+        if type_of(name) != "string" || len(trim(name)) == 0 || len(name) > 80 || contains(names, name) ||
+           shape == null || !integer(threshold, 1, 255) || !fraction(minimum, 0.01) ||
+           !integer(duration, 0, 10000) || !integer(cooldown, 0, 300000) ||
+           !fraction(confidence, 0.3) || !class_list(classes) || !class_list(equipment) ||
+           !contains(["inherit", "observe", "motion", "object", "either"], retention) || !schedule_valid(schedule) { return null }
+        if len(classes) != 0 {
+            for category in equipment {
+                if !contains(classes, category) { return null }
+            }
+        }
+        mut clean := {"name": name, "threshold": threshold, "minimum": minimum, "duration_ms": duration,
+            "cooldown_ms": cooldown, "confidence": confidence, "object_classes": classes, "equipment_classes": equipment,
+            "recording": retention, "schedule": schedule}
+        if type_of(shape) == "array" { clean["rect"] = shape }
+        else { clean["points"] = shape["points"] }
+        names = push(names, name)
+        result = push(result, clean)
+    }
+    return result
+}
+
+export func clean_masks(items) {
+    if type_of(items) != "array" || len(items) > 16 { return null }
+    mut result := []
+    for item in items {
+        if !shape_valid(item) { return null }
+        if type_of(item) == "array" { result = push(result, item) }
+        else { result = push(result, {"points": item["points"]}) }
+    }
+    return result
+}
+
+export func clean_exclusions(items) {
+    if type_of(items) != "array" || len(items) > 16 { return null }
+    mut result := []
+    for item in items {
+        if type_of(item) != "dict" { return null }
+        let shape := decode_shape(item)
+        let mode := zone_field(item, "mode", "analytics")
+        if shape == null || !contains(["analytics", "pixels"], mode) { return null }
+        mut clean := {"mode": mode}
+        if type_of(shape) == "array" { clean["rect"] = shape }
+        else { clean["points"] = shape["points"] }
+        result = push(result, clean)
+    }
+    return result
+}
+
+export func active_zones(zones, at) {
+    if len(zones) == 0 {
+        return [{"name": "Entire frame", "rect": [0, 0, 1000, 1000], "threshold":25, "minimum":0.08,
+            "duration_ms":0, "cooldown_ms":3000, "confidence":0.65, "object_classes":[], "equipment_classes":[], "recording":"inherit"}]
+    }
+    mut active := []
+    for region in zones {
+        if zone_schedule(zone_field(region, "schedule", null), at) { active = push(active, region) }
+    }
+    return active
+}
+
+export func compiled_exclusions(masks, exclusions) {
+    mut pixels := masks
+    mut analytical := []
+    for item in exclusions {
+        if item["mode"] == "pixels" { pixels = push(pixels, zone_shape(item)) }
+        else { analytical = push(analytical, zone_shape(item)) }
+    }
+    return {"pixels": pixels, "analytics": concat(pixels, analytical)}
+}
+
+export func grid_exclusions(shapes) {
+    mut hidden := []
+    if len(shapes) == 0 { return hidden }
+    mut cell := 0
+    while cell < 192 {
+        let x := cell % 16
+        let y := to_int(floor(cell / 16.0))
+        let box := [x*1000.0/16, y*1000.0/12, (x+1)*1000.0/16, (y+1)*1000.0/12]
+        for shape in shapes {
+            if shape_intersects(shape, box) { hidden = push(hidden, cell); break }
+        }
+        cell += 1
+    }
+    return hidden
+}
+
+export func trigger_allowed(zone, mode, source) {
+    if !contains(["motion", "object"], mode) { return false }
+    let policy := zone_field(zone, "recording", "inherit")
+    return policy == "either" || policy == source || (policy == "inherit" && mode == source)
+}
+
+export func motion_reducer(zones, observations, prior, now) {
+    mut next := {}
+    mut events := []
+    mut confirmed := []
+    for zone in zones {
+        let name := zone["name"]
+        let prev := zone_field(prior, name, {})
+        let recent := now - zone_field(prev, "sample_at", 0) < 4000
+        mut start := 0
+        mut emitted := zone_field(prev, "emitted_at", 0)
+        for motion in observations {
+            if motion["zone"] != name { continue }
+            start = now
+            if recent && zone_field(prev, "started_at", 0) > 0 { start = prev["started_at"] }
+            let duration := now - start
+            if duration >= zone_field(zone, "duration_ms", 0) {
+                confirmed = push(confirmed, name)
+                let cooldown := zone_field(zone, "cooldown_ms", 3000)
+                if emitted == 0 || now - emitted >= cooldown {
+                    mut event := motion
+                    event["observed_duration_ms"] = duration
+                    event["required_duration_ms"] = zone_field(zone, "duration_ms", 0)
+                    event["cooldown_ms"] = cooldown
+                    events = push(events, event)
+                    emitted = now
+                }
+            }
+            break
+        }
+        if start != 0 || emitted != 0 { next[name] = {"sample_at":now, "started_at":start, "emitted_at":emitted} }
+    }
+    return {"state":next, "events":events, "confirmed":confirmed}
+}
+
+export func retention_window(zones, mode, motion, objects, earlier, at, motion_enabled, object_enabled, paused) {
+    mut next := {}
+    mut pulse := false
+    mut eligible := false
+    if paused { return {"state":next, "pulse":false, "eligible":false, "retain":false} }
+    for zone in zones {
+        let name := zone["name"]
+        let can_motion := motion_enabled && trigger_allowed(zone, mode, "motion")
+        let can_object := object_enabled && trigger_allowed(zone, mode, "object")
+        if !can_motion && !can_object { continue }
+        eligible = true
+        mut detected := can_motion && contains(motion, name)
+        if can_object {
+            for object in objects {
+                if contains(object["zones"], name) { detected = true; break }
+            }
+        }
+        if detected { next[name] = at; pulse = true }
+        else {
+            let last := zone_field(earlier, name, 0)
+            if last > 0 && at-last < 5000 { next[name] = last }
+        }
+    }
+    return {"state":next, "pulse":pulse, "eligible":eligible, "retain":len(keys(next))>0}
+}

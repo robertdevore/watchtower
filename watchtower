@@ -34,6 +34,7 @@ Watchtower commands
   viewers | viewer JSON   List, create, rotate or revoke scoped viewer sessions
   pair                     Create a five-minute enrollment ticket
   cameras | camera JSON    List or configure cameras
+  zones CAMERA_ID          Read current zone schedule and sample diagnostics
   recordings | events     Read recent recordings or events
   acknowledge JSON         Acknowledge an event
   alerts | alert JSON      List, acknowledge, resolve, or mark alerts as false positives

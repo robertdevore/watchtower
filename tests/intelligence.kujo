@@ -1,10 +1,11 @@
-from src.intelligence import quiet_baseline, associate_detections
+from src.intelligence import quiet_baseline
+from src.presence import scoped_detections
 
 assert(quiet_baseline([1, 2, 1], 100)["state"] == "collecting", "minimum comparable periods")
 let stable := quiet_baseline([1000, 1, 1, 2, 2, 2, 3], 2)
 assert(stable["median"] == 2 && stable["elevated"] == false, "outliers do not define ordinary activity")
 assert(quiet_baseline([1000, 1, 1, 2, 2, 2, 3], 8)["elevated"] == true, "elevated repeated activity")
 let bounds := [{"name": "Drive", "rect": [0, 0, 500, 1000]}, {"name": "Garage", "rect": [500, 0, 1000, 1000]}]
-let objects := associate_detections([{"label": "person", "confidence": 0.68, "rect": [0, 0, 300, 300]}, {"label": "animal", "confidence": 0.2, "rect": [500, 0, 900, 400]}], bounds)
+let objects := scoped_detections([{"label": "person", "confidence": 0.68, "rect": [0, 0, 300, 300]}, {"label": "animal", "confidence": 0.2, "rect": [500, 0, 900, 400]}], bounds, [])
 assert(len(objects) == 1 && objects[0]["zones"] == ["Drive"], "threshold and region membership")
 print("Intelligence evaluation passed")
