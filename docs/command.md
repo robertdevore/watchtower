@@ -1,0 +1,36 @@
+# Command workspaces and charts
+
+Use **Workspace layout** after signing in. Operations opens the dashboard. Live Surveillance opens the multi-camera grid. Playback opens synchronized review with shortcuts to Timeline and events. Intelligence opens findings and activity. Property opens Cartographer. Administration opens camera management with shortcuts to diagnostics, regions, viewer grants and workflows. Minimal shows only Live view and the workspace selector. A viewer's available workspaces follow the saved camera and role grants.
+
+## Dashboard
+
+Operations shows the registered camera count, current receipt of fresh frames, active cameras with stale or no footage, and cameras whose latest fresh frame was retained. Alerts, recent events, health readings and candidate findings come from the local station. Network status identifies the loopback management interface and whether a LAN TLS gateway was configured. Live preview loads an authenticated frame for the selected camera and identifies synthetic sources.
+
+Open **Customize dashboard panels** to enable or hide cards, move them up and down, and choose standard or full width. Use **Save as custom layout** to store the settings on the station. Saved layouts appear in the workspace selector after subsequent administrator sign-ins. Twenty names are supported. A concurrent change can cause a revision conflict. Reload the workspace before making further changes.
+
+## Historical observations
+
+Choose a camera and 24 or 72 UTC hourly buckets. Graphs show units, the source, and a table of values. Empty hours are left unplotted. Measurements accumulated by this build begin after upgrade. The current UTC hour is partial.
+
+| Chart | Measurement |
+| --- | --- |
+| Availability | Fraction of maintenance samples with an active camera's latest frame at most four seconds old. Station totals are weighted by camera samples. |
+| Recording coverage | Number of retained frames, grouped by station receipt hour. |
+| Motion, objects and zones | Counts from retained motion events and sampled object detections. Zone counts refer to the camera's configured zone names. Cartographer provides geographic aggregates for explicitly linked zones. |
+| Indexed media | Storage bytes and configured quota from the most recent maintenance sample in each bucket. |
+| Accepted payload throughput and frame rate | Counts and raw JPEG body bytes for accepted captures, divided by elapsed bucket seconds. Throughput covers payload only. |
+| Ingest processing | Mean milliseconds measured inside the station's accepted upload handler, ending before the telemetry write. One-way network latency requires independent measurement. |
+| Battery and thermal level | Latest available device-reported values in each hourly bucket for the selected camera. |
+| Baseline deviation | Observed motion count, same-UTC-hour median and detection threshold when that hour has sufficient coverage and at least seven earlier comparable samples. Synthetic cameras are excluded. |
+
+Linked incidents show the alert's stored event pointer and the retained frame it references, when available. Evidence lists the normalized JPEG, associated events, station receipt time, device-reported time when supplied, recorded byte count, digest and protection status. Use **Verify selected evidence** to check the stored bytes.
+
+Playback compares two to four authorized cameras on one station-receipt clock. Each track shows its own receipt time and offset from the shared cursor. Track images must be from the preceding two seconds. Playback stops when successive receipt times are more than five seconds apart. Load a narrower window when the standard 250-frame per-camera limit is reached. The synchronization uses station receipt timestamps and does not measure simultaneous camera exposure.
+
+The Zones workspace edits camera-image motion rectangles and privacy masks through the camera API. Cartographer manages the separate property map and its aggregate overlays.
+
+## Local interface
+
+The dashboard, history, layout and evidence-index routes require a local administrator bearer. Use `GET /v1/command`, `GET /v1/command/history?hours=24&camera=ID`, `GET /v1/command/layouts`, and `GET /v1/command/evidence?id=ID`. Omitting the camera shows station-wide chart values and omitting the evidence ID lists the last 50 retained frames. Synchronized playback uses the existing scoped recording API and grants. These endpoints are excluded from the camera gateway.
+
+`./watchtower command` reads current status. `./watchtower command-layouts` lists the panel IDs and saved layouts. `./watchtower command-layout JSON` saves an ordered array of panel objects, each with an `id`, boolean `enabled`, and `width` of `standard` or `wide`. Set `id` and the current `revision` when updating. To delete a layout, supply those fields with `"action": "delete"` and `"approved": true`.

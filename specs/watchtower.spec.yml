@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "Command renders live station status and source-labeled historical charts, persists custom workspaces, and synchronizes playback within authorized camera grants."
   - "Cartographer saves private property layouts with verified floor plans, registered camera geometry, authorized sensor markers, and scoped observations."
   - "Operator-approved local workflows record scoped results, enforce recording windows and pauses, and verify scheduled backups."
   - "Operator-approved exchanges authenticate the recipient and report scope, preserve verified Citadel evidence, and correlate only selected Overwatch observations."

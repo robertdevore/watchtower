@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 
 from cartographer import floor_plan_png, verify_cartographer
+from command_center import verify_command_center
 from exchange import verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
 
@@ -105,6 +106,10 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
+        assert database.execute("SELECT coalesce(sum(frames),0) FROM command_ingest").fetchone()[0] > 2
+        assert database.execute("SELECT count(*) FROM command_availability").fetchone()[0] > 0
+        if env.get("WATCHTOWER_PLAYWRIGHT"):
+            assert database.execute("SELECT name FROM command_layouts WHERE name='Browser command'").fetchone() == ("Browser command",)
         assert database.execute("SELECT status FROM report_runs LIMIT 1").fetchone() == ("complete",)
         assert database.execute("SELECT resolution FROM alerts WHERE resolution='false_positive'").fetchone() == ("false_positive",)
         assert database.execute("SELECT name FROM properties WHERE id=?", ("Q" * 22,)).fetchone() == ("Crash committed fixture",)
@@ -323,6 +328,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
     verify_cartographer(request, root, admin, review["token"], camera, property_id)
+    verify_command_center(request, admin, review["token"], camera, frame, len(black) + 2 * len(motion))
     property_cli = command("./watchtower", "properties", property_id, env=env, capture_output=True, text=True)
     assert json.loads(property_cli.stdout)["schema"] == "watchtower.property/v2"
     request("/v1/alerts", 401, key=review["token"])
@@ -432,6 +438,9 @@ def run(service, root, core, gateway, env, black, motion):
     submit(12, motion, health={**health, "X-Watchtower-Thermal": "1"})
     assert alerts("thermal", "resolved")[0]["resolution"] == "condition_cleared"
 
+    health_history = request("/v1/command/history?camera=" + camera, 200, key=admin)["device_health"]
+    assert (health_history[-1]["battery_percent"], health_history[-1]["thermal_level"]) == (12, 1)
+
     # Move the synthetic clock observation back without slowing the integration suite.
     with sqlite3.connect(root / "state.sqlite") as database:
         database.execute("UPDATE cameras SET last_at=? WHERE id=?", (int(time.time() * 1000) - 13000, camera))
@@ -459,10 +468,6 @@ def run(service, root, core, gateway, env, black, motion):
     assert alerts("recording_failure", "resolved")[0]["resolution"] == "write_recovered"
     assert not alerts("storage")
     verify_workflows(request, submit, root, env, admin, review["token"], camera, frame, black)
-    request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
-    request("/v1/device/status", 401, {}, key, True)
-    submit(21, black, 403)
-    request("/v1/recordings/frame?id=" + frame, 200, key=admin)
     sample = root / "synthetic.mp4"
     command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-t", "2", "-c:v", "mpeg4", str(sample))
     config = root / "fixture-source.json"
@@ -473,6 +478,13 @@ def run(service, root, core, gateway, env, black, motion):
     command("./watchtower", "adapter", str(config), env=env, timeout=12)
     adapter_frames = request("/v1/recordings?camera=" + adapter_id, 200, key=admin)["frames"]
     assert len(adapter_frames) >= 3, adapter_frames
+    if env.get("WATCHTOWER_PLAYWRIGHT"):
+        command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
+            WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1"))
+    request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
+    request("/v1/device/status", 401, {}, key, True)
+    submit(21, black, 403)
+    request("/v1/recordings/frame?id=" + frame, 200, key=admin)
     assert request("/v1/cameras", 200, key=review["token"])["cameras"] == []
     assert request("/v1/recordings", 200, key=review["token"])["frames"] == []
     assert request("/v1/events", 200, key=review["token"])["events"] == []

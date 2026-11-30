@@ -22,6 +22,8 @@ Copy the issued access token once and give it to its intended viewer through a p
 
 Export permission controls Watchtower's dedicated evidence and download operations. Viewers may still copy footage they can see using tools outside Watchtower.
 
+Use the [Command workspace guide](command.md) for dashboard panels, saved layouts, evidence review and synchronized playback.
+
 ## Regions and properties
 
 A rectangle is `[left,top,right,bottom]` in 0–1000 image coordinates, with origin at top left. Masks black out pixels on the workstation before browser display, inference or persistent frame storage. The mask expands outward to JPEG sample boundaries. Apply a prospective privacy setting before starting capture. Previously recorded material follows its own historical setting and retention.

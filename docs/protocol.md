@@ -71,6 +71,10 @@ Trust transport by certificate pin for the Android gateway. The gateway routes o
 
 Use `./watchtower adapter-enroll KIND INPUT NAME /absolute/private-config.json` to enroll a file, snapshot, mjpeg, rtsp, avfoundation or v4l2 adapter. Approve the resulting ID, then run `./watchtower adapter /absolute/private-config.json`. Treat that file as a credential. Before starting a network adapter, confirm the exact authorized private source. Scope RTSP sources to your isolated camera network and treat upstream redirects and media decoders as part of that trust boundary.
 
+## Command Center
+
+See [Command workspaces and charts](command.md#local-interface) for snapshots, hourly telemetry, saved preferences and evidence lineage.
+
 ## Property layouts
 
 See [Cartographer](cartographer.md#local-api) for private map, floor plan, and observation endpoints.
