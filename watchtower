@@ -29,6 +29,7 @@ Watchtower commands
   export ID DIRECTORY      Export a verified JPEG and evidence manifest
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
   status | doctor          Read service diagnostics
+  viewers | viewer JSON   List, create, rotate or revoke scoped viewer sessions
   pair                     Create a five-minute enrollment ticket
   cameras | camera JSON    List or configure cameras
   recordings | events     Read recent recordings or events

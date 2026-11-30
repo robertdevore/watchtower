@@ -8,6 +8,20 @@ Watchtower uses individual timestamped JPEG frames as its first transport and re
 
 Timeline plays one camera at a time, at the measured receive cadence, stepping through an indexed display window of up to 251 frames. Playback stops at gaps longer than five seconds. Use a chosen UTC epoch-millisecond range with `./watchtower clip CAMERA FROM TO /absolute/file.mp4` to render up to 250 contiguous retained frames. The export is a 640 × 480 H.264 derivative. A digest-verified normalized frame plus JSON manifest can be copied with `./watchtower export FRAME /absolute/protected/directory`. Put exported material in storage that meets the camera owner's privacy policy.
 
+## Viewer access
+
+An administrator can create a **Viewer sessions** grant for selected approved cameras. Set a label, expiration from 1 through 168 hours, and one of these roles:
+
+| Role | Access |
+| --- | --- |
+| Live only | Assigned cameras and fresh masked footage |
+| Live and recordings | Live access plus retained footage and camera events |
+| Live, recordings and export | Review access plus evidence verification and a dedicated frame download |
+
+Copy the issued access token once and give it to its intended viewer through a private channel. The viewer pastes it into Command's access-token field. The workstation still serves Command over loopback. Browser tokens stay in memory and expire when the grant does. An administrator can rotate or revoke the token in **Viewer sessions** or use `./watchtower viewers` and `./watchtower viewer JSON`. Rotation keeps the camera scope and expiry. Camera revocation withdraws scoped access to that camera's live and recorded footage. Administrators retain access to historic recordings.
+
+Export permission controls Watchtower's dedicated evidence and download operations. Viewers may still copy footage they can see using tools outside Watchtower.
+
 ## Regions and properties
 
 A rectangle is `[left,top,right,bottom]` in 0–1000 image coordinates, with origin at top left. Masks black out pixels on the workstation before browser display, inference or persistent frame storage. The mask expands outward to JPEG sample boundaries. Apply a prospective privacy setting before starting capture. Previously recorded material follows its own historical setting and retention.

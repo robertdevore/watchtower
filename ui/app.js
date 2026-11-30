@@ -2,10 +2,12 @@
 
 const $ = (selector) => document.querySelector(selector);
 const workspace = $('#workspace');
-let administrator = '';
+let credential = '';
+let profile = null;
 let panel = 'live';
 let generation = 0;
 let refreshTimer = null;
+let sessionTimer = null;
 let playbackTimer = null;
 let playbackRequest = 0;
 let liveGroup = '';
@@ -32,7 +34,8 @@ function message(text = '') { $('#message').textContent = text; }
 function localTime(value) { return value ? new Date(value).toLocaleString() : 'Unavailable'; }
 
 async function request(path, data, binary = false) {
-  const headers = {'Authorization': 'Bearer ' + administrator};
+  const issued = credential;
+  const headers = {'Authorization': 'Bearer ' + issued};
   if (data !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch('/v1/' + path, {
     headers,
@@ -44,7 +47,7 @@ async function request(path, data, binary = false) {
   if (!response.ok) {
     let code = 'request_failed';
     try { code = (await response.json()).error || code; } catch {}
-    if (response.status === 401 && administrator) signOut('Session expired or token rejected.');
+    if (response.status === 401 && issued && issued === credential) signOut('Session expired or token rejected.');
     const error = new Error(code.replaceAll('_', ' ') + ' (' + response.status + ')');
     error.status = response.status;
     throw error;
@@ -52,7 +55,7 @@ async function request(path, data, binary = false) {
   return binary ? response.blob() : response.json();
 }
 
-function current(id) { return administrator && generation === id; }
+function current(id) { return credential && generation === id; }
 function clearImage(img) {
   if (img.src.startsWith('blob:')) {
     URL.revokeObjectURL(img.src);
@@ -79,7 +82,9 @@ function retire() {
 }
 
 function signOut(reason = '') {
-  administrator = '';
+  credential = '';
+  profile = null;
+  clearInterval(sessionTimer);
   $('#token').value = '';
   retire();
   $('#command').hidden = true;
@@ -91,23 +96,45 @@ function signOut(reason = '') {
 $('#signout').addEventListener('click', () => signOut());
 $('#auth').addEventListener('submit', async (event) => {
   event.preventDefault();
-  administrator = $('#token').value.trim();
+  const submit = event.currentTarget.querySelector('button');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  credential = $('#token').value.trim();
   try {
-    await request('diagnostics');
+    profile = await request('session');
     $('#token').value = '';
     $('#unlock').hidden = true;
     $('#signout').hidden = false;
     $('#command').hidden = false;
-    $('#connection').textContent = 'Local administrator';
+    $('#connection').textContent = profile.label;
+    for (const button of document.querySelectorAll('nav button')) {
+      button.hidden = !canOpen(button.dataset.panel);
+    }
+    if (!isAdministrator()) {
+      sessionTimer = setInterval(async () => {
+        if (profile && Date.now() >= profile.expires_at) {
+          signOut('Viewer session expired.');
+          return;
+        }
+        try { await request('session'); } catch {}
+      }, 5000);
+    }
     await openPanel('live');
   } catch (error) { signOut(error.message); }
+  finally { submit.disabled = false; }
 });
 $('#navigation').addEventListener('click', async (event) => {
   const selected = event.target.dataset.panel;
   if (selected) await openPanel(selected);
 });
 
+function isAdministrator() { return profile?.role === 'administrator'; }
+function canOpen(panelName) {
+  return panelName === 'live' || isAdministrator() || (profile?.recordings && ['recordings', 'events'].includes(panelName));
+}
+
 async function openPanel(selected) {
+  if (!canOpen(selected)) return;
   retire();
   panel = selected;
   message();
@@ -116,7 +143,7 @@ async function openPanel(selected) {
   }
   const id = generation;
   try {
-    await ({live, cameras, recordings, events, properties, storage})[panel](id);
+    await ({live, cameras, recordings, events, properties, storage, viewers})[panel](id);
   } catch (error) { if (current(id)) message(error.message); }
 }
 
@@ -137,7 +164,8 @@ function cameraBox(camera) {
   full.disabled = true;
   card.append(head, feed, health);
   const buttons = element('div', undefined, 'row');
-  buttons.append(full, action('Save displayed frame', async () => {
+  buttons.append(full);
+  if (isAdministrator()) buttons.append(action('Save displayed frame', async () => {
     if (img.hidden) throw new Error('Wait for a fresh frame.');
     const a = element('a');
     a.href = img.src;
@@ -346,12 +374,29 @@ async function recordings(id) {
   }
   slider.addEventListener('input', () => { stopPlayback(); void show(Number(slider.value)); });
   controls.append(action('Play', () => { stopPlayback(); return play(Number(slider.value), playing); }),
-    action('Pause', stopPlayback), slider, speed, action('Verify evidence', async () => {
+    action('Pause', stopPlayback), slider, speed);
+  if (profile.exports) controls.append(action('Verify evidence', async () => {
       const frame = rows[Number(slider.value)];
       if (!frame) return;
       const result = await request('evidence?id=' + frame.id);
       evidence.textContent = (result.verified ? 'Verified · ' : 'Digest mismatch · ') + result.frame.digest;
-    }), action('Protect frame', async () => {
+    }), action('Download frame', async () => {
+      const frame = rows[Number(slider.value)];
+      if (!frame) return;
+      const blob = await request('export/frame?id=' + frame.id, undefined, true);
+      if (!current(id)) return;
+      const url = URL.createObjectURL(blob);
+      urls.add(url);
+      const link = element('a');
+      link.href = url;
+      link.download = frame.id + '.jpg';
+      link.click();
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+        urls.delete(url);
+      }, 30000);
+    }));
+  if (isAdministrator()) controls.append(action('Protect frame', async () => {
       const frame = rows[Number(slider.value)];
       if (!frame) return;
       await request('evidence', {id: frame.id, protected: 1});
@@ -390,14 +435,16 @@ async function recordings(id) {
 
 async function events(id) {
   heading('Events');
-  const [observations, summary, registry] = await Promise.all([request('events'), request('intelligence'), request('cameras')]);
+  const [observations, registry, summary] = await Promise.all([
+    request('events'), request('cameras'), isAdministrator() ? request('intelligence') : null,
+  ]);
   if (!current(id)) return;
   const names = new Map(registry.cameras.map((camera) => [camera.id, camera.name]));
-  workspace.append(element('p', summary.motion.reduce((sum, row) => sum + row.events, 0) + ' observed motion events in the last 24 hours.', 'metrics'));
+  if (summary) workspace.append(element('p', summary.motion.reduce((sum, row) => sum + row.events, 0) + ' observed motion events in the last 24 hours.', 'metrics'));
   const list = element('div', undefined, 'stack');
   workspace.append(list);
   if (!observations.events.length) list.append(element('p', 'No events.'));
-  for (const finding of summary.findings) {
+  for (const finding of summary?.findings ?? []) {
     const card = element('article', undefined, 'setting');
     card.append(element('h2', 'Elevated motion · ' + (names.get(finding.camera_id) || finding.camera_id)),
       element('p', finding.baseline.similar_window_events + ' events against a same-hour median of ' + finding.baseline.median + ' across ' + finding.baseline.sample_count + ' observed days.'),
@@ -423,7 +470,7 @@ async function events(id) {
       if (!img) { img = element('img'); img.width = 240; img.alt = 'Historical motion frame'; row.append(img); }
       paint(img, blob);
     }));
-    if (!observation.acknowledged) row.append(action('Acknowledge', async () => {
+    if (isAdministrator() && !observation.acknowledged) row.append(action('Acknowledge', async () => {
       await request('events/ack', {id: observation.id});
       await openPanel('events');
     }));
@@ -508,4 +555,83 @@ async function storage(id) {
   for (const job of data.maintenance) counts.append(element('li', job.job + ' · Last run ' + localTime(job.last_run) + ' · ' + job.runs + ' runs'));
   counts.append(element('li', data.pending_media_removals + ' pending file removals'));
   workspace.append(config, counts);
+}
+
+async function viewers(id) {
+  heading('Viewer sessions');
+  const [{sessions}, {cameras: registry}] = await Promise.all([request('viewer-sessions'), request('cameras')]);
+  if (!current(id)) return;
+  const panel = element('section', undefined, 'setting');
+  const name = input(panel, 'Session label');
+  const role = labeled(panel, 'Permission', element('select'));
+  for (const [value, label] of [['live', 'Live only'], ['review', 'Live and recordings'], ['export', 'Live, recordings and export']]) {
+    const option = element('option', label);
+    option.value = value;
+    role.append(option);
+  }
+  const hours = input(panel, 'Expires after (hours)', '8');
+  hours.type = 'number';
+  hours.min = '1';
+  hours.max = '168';
+
+  const grants = element('fieldset');
+  grants.append(element('legend', 'Cameras'));
+  const controls = registry.filter((camera) => ['active', 'disabled'].includes(camera.state)).map((camera) => {
+    const control = element('input');
+    control.type = 'checkbox';
+    control.value = camera.id;
+    const label = element('label');
+    label.append(control, document.createTextNode(' ' + camera.name));
+    grants.append(label);
+    return control;
+  });
+  if (!controls.length) grants.append(element('p', 'Approve a camera before creating a viewer session.'));
+  panel.append(grants);
+  const issued = element('output');
+  issued.setAttribute('aria-label', 'Issued viewer token');
+  issued.setAttribute('aria-live', 'polite');
+  const list = element('div', undefined, 'stack');
+
+  function showIssued(result) {
+    issued.textContent = result.token + ' · Expires ' + localTime(result.expires_at);
+  }
+
+  async function renderSessions() {
+    const data = await request('viewer-sessions');
+    if (!current(id)) return;
+    draw(data.sessions);
+  }
+
+  function draw(rows) {
+    list.replaceChildren();
+    if (!rows.length) list.append(element('p', 'No active viewer sessions.'));
+    for (const entry of rows) {
+      const row = element('article', undefined, 'setting');
+      row.append(element('h2', entry.label), element('p', entry.role + ' · ' + entry.cameras.length + ' cameras · Expires ' + localTime(entry.expires_at)));
+      const buttons = element('div', undefined, 'row');
+      buttons.append(action('Rotate token', async () => {
+        if (!window.confirm('Replace this viewer token? The current token will stop working.')) return;
+        const result = await request('viewer-sessions', {action: 'rotate', id: entry.id});
+        if (current(id)) showIssued(result);
+      }), action('Revoke session', async () => {
+        if (!window.confirm('Revoke this viewer session?')) return;
+        await request('viewer-sessions', {action: 'revoke', id: entry.id});
+        issued.textContent = '';
+        await renderSessions();
+      }));
+      row.append(buttons);
+      list.append(row);
+    }
+  }
+
+  panel.append(action('Create viewer session', async () => {
+    const cameras = controls.filter((control) => control.checked).map((control) => control.value);
+    if (!cameras.length) throw new Error('Select at least one camera.');
+    const result = await request('viewer-sessions', {action: 'create', label: name.value, role: role.value, hours: Number(hours.value), cameras});
+    if (!current(id)) return;
+    showIssued(result);
+    await renderSessions();
+  }), element('p', 'Copy the issued token for the viewer. It is shown once.'), issued);
+  workspace.append(panel, list);
+  draw(sessions);
 }

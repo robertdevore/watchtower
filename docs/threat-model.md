@@ -13,3 +13,5 @@ The operator owns the workstation, camera endpoints, and LAN address selection. 
 - Parser resource limits reduce impact. Full process sandboxing, deployment rate budgets, device time attestation, independent forensic verification, and secure deletion remain separate requirements.
 
 A transient raw JPEG is staged in Kujo's mode-0600 spool before normalization. A terminated upload can leave bytes behind. The private spool is excluded from backup handling and the local maintenance task removes recognized interrupted-upload artifacts after one minute. File-system snapshots and recoverable disk remnants depend on the host's protection policy.
+
+Local viewer sessions carry explicit camera grants and a live, review, or export role. Requests check expiry and current grants server-side. Revoking a camera removes viewer access to its retained footage, and rotation invalidates the previous viewer bearer. These controls govern future requests. Information already delivered to a viewer remains under the viewer's control.

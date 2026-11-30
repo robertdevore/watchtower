@@ -6,6 +6,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | --- | --- |
 | Kujo VM, SQLite, local HTTP, separated TLS gateway | Passed automated synthetic runs. |
 | Enrollment and authorization | Passed concurrent ticket consumption, pending denial, revocation, separate admin/device permissions and gateway route isolation. |
+| Scoped viewer access | Passed role authorization, cross-camera lookup denial, token rotation, revocation, expiry, and separate bounds for recording playback and export. Chrome exercised administrator issuance and viewer playback. |
 | Capture and storage | Passed FFmpeg MP4 ingestion, authenticated synthetic frame upload, freshness expiry and resumed uploads, recording, pre-event promotion, privacy masking and paused-frame isolation. |
 | Evidence and playback | Passed historical frame delivery, digest check, protection flag, JPEG plus manifest export, and H.264 clip conversion verified with ffprobe. |
 | Command | Passed a Chrome workflow covering unlock, live workspace, historical playback, evidence verification, event review, property display and sign-out. |
@@ -31,6 +32,6 @@ Kujo owns data and application policy. Go supplies TLS and media adapters, Java 
 
 - Supply the existing command center path to finish the reuse audit. Run the [physical Android procedure](../specs/android-acceptance.md) and record all results.
 - Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Complete authenticated legacy camera discovery and interoperability, iOS and WebRTC if those platforms remain in release scope.
-- Complete viewer authorization roles, user-managed session and credential lifecycle, storage recovery and backup validation, process isolation, and longer-duration security, privacy and performance testing.
+- Complete administrator credential lifecycle, storage recovery and backup validation, process isolation, and longer-duration security, privacy and performance testing.
 - Complete advanced workspace and property tooling, calibrated zones, broader inference models, baseline policies, event correlation, reporting, alert delivery and authorized integration workflows. The optional conversational Analyst and remote Relay remain open.
 - Confirm recipient-side Overwatch and Citadel handling and review third-party licenses, production signing and distribution.

@@ -12,3 +12,6 @@ CREATE TABLE IF NOT EXISTS properties (id TEXT PRIMARY KEY, name TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS coverage (camera_id TEXT NOT NULL REFERENCES cameras(id), hour INTEGER NOT NULL, frames INTEGER NOT NULL, motion_events INTEGER NOT NULL, PRIMARY KEY(camera_id,hour));
 CREATE TABLE IF NOT EXISTS automation (job TEXT PRIMARY KEY, last_run INTEGER NOT NULL, runs INTEGER NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS media_purge (id TEXT PRIMARY KEY, queued_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS viewer_sessions (id TEXT PRIMARY KEY, label TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('live','review','export')), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS viewer_sessions_expiration ON viewer_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS viewer_cameras (session_id TEXT NOT NULL REFERENCES viewer_sessions(id) ON DELETE CASCADE, camera_id TEXT NOT NULL REFERENCES cameras(id), PRIMARY KEY(session_id,camera_id));

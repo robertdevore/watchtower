@@ -27,7 +27,7 @@ add_column("cameras", "last_object", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "outage", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "capture_policy_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
-db_execute(setup_db, "PRAGMA user_version=3", [])
+db_execute(setup_db, "PRAGMA user_version=4", [])
 let vision_available := file_exists("build/watchtower-vision")
 
 db_close(setup_db)
@@ -106,6 +106,92 @@ func admin_route(handler, writes) {
     }
 }
 
+func session_profile(role, label, id, expires_at) {
+    return {
+        "role": role, "label": label, "id": id, "expires_at": expires_at,
+        "recordings": contains(["administrator", "review", "export"], role),
+        "exports": contains(["administrator", "export"], role)
+    }
+}
+
+func viewer_route(handler, permission) {
+    return func(req) {
+        if header(req, "host") != host { return problem(401, "session_required") }
+        let secret := bearer(req)
+        if secret == "" { return problem(401, "session_required") }
+        return connected(func(db, request) {
+            if authorized(request) {
+                return handler(db, request, session_profile("administrator", "Local administrator", "", null))
+            }
+            let session := one(db, "SELECT id,label,role,expires_at FROM viewer_sessions WHERE digest=? AND expires_at>?", [sha256(secret), current_timestamp()])
+            if session == null { return problem(401, "session_required") }
+            let profile := session_profile(session["role"], session["label"], session["id"], session["expires_at"])
+            if permission != "" && profile[permission] != true { return problem(403, "permission_required") }
+            return handler(db, request, profile)
+        }, req, false)
+    }
+}
+
+func current_session(db, req, session) { return json(200, session) }
+
+func list_sessions(db, req) {
+    let rows := db_query(db, "SELECT id,label,role,created_at,expires_at FROM viewer_sessions WHERE expires_at>? ORDER BY created_at DESC,id", [current_timestamp()])
+    mut sessions := []
+    for row in rows {
+        let grants := db_query(db, "SELECT camera_id FROM viewer_cameras WHERE session_id=? ORDER BY camera_id", [row["id"]])
+        mut ids := []
+        for grant in grants { ids = push(ids, grant["camera_id"]) }
+        sessions = push(sessions, {"id": row["id"], "label": row["label"], "role": row["role"], "created_at": row["created_at"], "expires_at": row["expires_at"], "cameras": ids})
+    }
+    return json(200, {"sessions": sessions})
+}
+
+func manage_sessions(db, req) {
+    let body := read_json(req)
+    let action := field(body, "action", "")
+    let now := current_timestamp()
+    if action == "revoke" || action == "rotate" {
+        let id := field(body, "id", "")
+        if !valid_id(id) { return problem(400, "invalid_session_id") }
+        let session := one(db, "SELECT expires_at FROM viewer_sessions WHERE id=? AND expires_at>?", [id, now])
+        if session == null { return problem(404, "viewer_session_unavailable") }
+        if action == "revoke" {
+            db_execute(db, "DELETE FROM viewer_sessions WHERE id=?", [id])
+            audit(db, null, "viewer_session_revoked:" + id)
+            return json(200, {"id": id, "revoked": true})
+        }
+        let renewed := token()
+        db_execute(db, "UPDATE viewer_sessions SET digest=? WHERE id=?", [sha256(renewed), id])
+        audit(db, null, "viewer_session_rotated:" + id)
+        return json(200, {"id": id, "token": renewed, "expires_at": session["expires_at"]})
+    }
+    if action != "create" { return problem(400, "invalid_session_action") }
+    let label := field(body, "label", "")
+    let role := field(body, "role", "")
+    let hours := field(body, "hours", 8)
+    let cameras := field(body, "cameras", [])
+    if !valid_string(label, 1, 80) || !contains(["live", "review", "export"], role) || !bounded_int(hours, 1, 168) ||
+       type_of(cameras) != "array" || len(cameras) < 1 || len(cameras) > 32 {
+        return problem(400, "invalid_session_grant")
+    }
+    for id in cameras {
+        if !valid_id(id) || one(db, "SELECT id FROM cameras WHERE id=? AND state IN ('active','disabled')", [id]) == null {
+            return problem(400, "invalid_session_camera")
+        }
+    }
+    db_execute(db, "DELETE FROM viewer_sessions WHERE expires_at<=?", [now])
+    if one(db, "SELECT count(*) AS count FROM viewer_sessions", [])["count"] >= 128 { return problem(409, "viewer_session_limit") }
+    let id := identifier()
+    let credential := token()
+    let expires := now + hours * 3600000
+    db_execute(db, "INSERT INTO viewer_sessions(id,label,digest,role,created_at,expires_at) VALUES(?,?,?,?,?,?)", [id, trim(label), sha256(credential), role, now, expires])
+    for camera in cameras {
+        db_execute(db, "INSERT OR IGNORE INTO viewer_cameras(session_id,camera_id) VALUES(?,?)", [id, camera])
+    }
+    audit(db, null, "viewer_session_created:" + id)
+    return json(201, {"id": id, "token": credential, "expires_at": expires})
+}
+
 func read_json(req) {
     if !starts_with(header(req, "content-type"), "application/json") || len(req["body"]) > 16384 { return {} }
     try {
@@ -176,7 +262,11 @@ func camera_rows(db) {
     return db_query(db, "SELECT id,name,group_name,source,state,mode,masks,zones,schedule_start,schedule_end,last_at,last_motion,health,width,height,outage,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [current_timestamp() - 4000])
 }
 
-func cameras(db, req) { return json(200, {"cameras": camera_rows(db)}) }
+func cameras(db, req, session) {
+    if session["id"] == "" { return json(200, {"cameras": camera_rows(db)}) }
+    let rows := db_query(db, "SELECT c.id,c.name,c.group_name,c.source,c.state,c.mode,c.last_at,c.width,c.height,'{}' AS health,CASE WHEN c.state='active' AND c.last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND c.state<>'revoked' ORDER BY c.group_name,c.name,c.id", [current_timestamp() - 4000, session["id"]])
+    return json(200, {"cameras": rows})
+}
 
 func rect_valid(rect) {
     if type_of(rect) != "array" || len(rect) != 4 { return false }
@@ -416,10 +506,10 @@ func jpeg(id) {
     return headers(set_header(http_response(200, data), "Content-Type", "image/jpeg"))
 }
 
-func live(db, req) {
+func live(db, req, session) {
     let id := field(req["query"], "camera", "")
     if !valid_id(id) { return problem(400, "invalid_camera") }
-    let row := one(db, "SELECT last_frame FROM cameras WHERE id=? AND state='active' AND last_at>=?", [id, current_timestamp() - 4000])
+    let row := one(db, "SELECT last_frame FROM cameras WHERE id=? AND state='active' AND last_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.session_id=? AND v.camera_id=cameras.id))", [id, current_timestamp() - 4000, session["id"], session["id"]])
     if row == null { return problem(404, "frame_stale") }
     return jpeg(row["last_frame"])
 }
@@ -435,24 +525,24 @@ func int_query(query, name, fallback) {
     return to_int(value)
 }
 
-func recordings(db, req) {
+func recordings(db, req, session) {
     let query := req["query"]
     let camera := field(query, "camera", "")
     if camera != "" && !valid_id(camera) { return problem(400, "invalid_camera") }
-    let rows := db_query(db, "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,masks FROM frames WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=? ORDER BY received_at DESC,id LIMIT 251", [camera, camera, page(req), int_query(query, "since", 0)])
+    let rows := db_query(db, "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked')) ORDER BY received_at DESC,id LIMIT 251", [session["id"], camera, camera, page(req), int_query(query, "since", 0), session["id"], session["id"]])
     return json(200, {"frames": rows, "limit": 251})
 }
 
-func historical(db, req) {
+func historical(db, req, session) {
     let id := field(req["query"], "id", "")
-    if !valid_id(id) || one(db, "SELECT id FROM frames WHERE id=? AND recorded=1", [id]) == null {
+    if !valid_id(id) || viewer_frame(db, id, session["id"]) == null {
         return problem(404, "recording_unavailable")
     }
     return jpeg(id)
 }
 
-func event_list(db, req) {
-    let rows := db_query(db, "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available FROM events e LEFT JOIN frames f ON e.frame_id=f.id WHERE e.time<? AND e.time>=? ORDER BY e.time DESC,e.id LIMIT 250", [page(req), int_query(req["query"], "since", 0)])
+func event_list(db, req, session) {
+    let rows := db_query(db, "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available FROM events e LEFT JOIN frames f ON e.frame_id=f.id WHERE e.time<? AND e.time>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=e.camera_id AND c.state<>'revoked')) ORDER BY e.time DESC,e.id LIMIT 250", [page(req), int_query(req["query"], "since", 0), session["id"], session["id"]])
     return json(200, {"events": rows})
 }
 
@@ -463,10 +553,14 @@ func acknowledge(db, req) {
     return json(200, {"id": id, "acknowledged": true})
 }
 
-func evidence(db, req) {
+func viewer_frame(db, id, session_id) {
+    return one(db, "SELECT * FROM frames WHERE id=? AND recorded=1 AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked'))", [id, session_id, session_id])
+}
+
+func evidence(db, req, session) {
     let id := field(req["query"], "id", "")
     if !valid_id(id) { return problem(400, "invalid_frame") }
-    let frame := one(db, "SELECT * FROM frames WHERE id=? AND recorded=1", [id])
+    let frame := viewer_frame(db, id, session["id"])
     if frame == null { return problem(404, "recording_unavailable") }
     if !file_exists(root + "/media/" + id + ".jpg") { return problem(410, "evidence_file_missing") }
     let file := sha256_file_beneath(root + "/media", id + ".jpg", max_frame)
@@ -585,6 +679,7 @@ func maintain(db, req) {
     db_execute(db, "DELETE FROM events WHERE time<? AND NOT EXISTS(SELECT 1 FROM frames f WHERE f.id=events.frame_id AND f.protected=1)", [now - 2592000000])
     db_execute(db, "DELETE FROM audit WHERE time<?", [now - 7776000000])
     db_execute(db, "DELETE FROM tickets WHERE expires_at<=?", [now])
+    db_execute(db, "DELETE FROM viewer_sessions WHERE expires_at<=?", [now])
     let detail := to_json({"newly_stale_cameras": len(stale), "within_quota": within})
     db_execute(db, "INSERT INTO automation VALUES('maintenance',?,1,?) ON CONFLICT(job) DO UPDATE SET last_run=excluded.last_run,runs=runs+1,detail=excluded.detail", [now, detail])
     return json(200, {"newly_stale_cameras": len(stale), "within_quota": within})
@@ -621,15 +716,19 @@ server = server.route("GET", "/v1/health", func(req) {
 server = server.route("POST", "/v1/device/claim", func(req) { return connected(claim, req, true) })
 server = server.route("POST", "/v1/device/status", func(req) { return connected(status, req, false) })
 server = server.route_upload("POST", "/v1/device/frame", root + "/spool", max_frame, approve_upload, accept_frame)
+server = server.route("GET", "/v1/session", viewer_route(current_session, ""))
+server = server.route("GET", "/v1/viewer-sessions", admin_route(list_sessions, false))
+server = server.route("POST", "/v1/viewer-sessions", admin_route(manage_sessions, true))
+server = server.route("GET", "/v1/export/frame", viewer_route(historical, "exports"))
 server = server.route("POST", "/v1/pairing", admin_route(ticket, true))
-server = server.route("GET", "/v1/cameras", admin_route(cameras, false))
+server = server.route("GET", "/v1/cameras", viewer_route(cameras, ""))
 server = server.route("POST", "/v1/cameras", admin_route(configuration, true))
-server = server.route("GET", "/v1/live", admin_route(live, false))
-server = server.route("GET", "/v1/recordings", admin_route(recordings, false))
-server = server.route("GET", "/v1/recordings/frame", admin_route(historical, false))
-server = server.route("GET", "/v1/events", admin_route(event_list, false))
+server = server.route("GET", "/v1/live", viewer_route(live, ""))
+server = server.route("GET", "/v1/recordings", viewer_route(recordings, "recordings"))
+server = server.route("GET", "/v1/recordings/frame", viewer_route(historical, "recordings"))
+server = server.route("GET", "/v1/events", viewer_route(event_list, "recordings"))
 server = server.route("POST", "/v1/events/ack", admin_route(acknowledge, true))
-server = server.route("GET", "/v1/evidence", admin_route(evidence, false))
+server = server.route("GET", "/v1/evidence", viewer_route(evidence, "exports"))
 server = server.route("POST", "/v1/evidence", admin_route(protect, true))
 server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics, false))
 server = server.route("POST", "/v1/storage", admin_route(storage, true))

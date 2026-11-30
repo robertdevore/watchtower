@@ -13,14 +13,14 @@
     <section id="unlock">
       <h1>Unlock Command</h1>
       <form id="auth">
-        <label for="token">Administrator token</label>
+        <label for="token">Access token</label>
         <div class="row"><input id="token" type="password" spellcheck="false" autocomplete="off" required><button>Unlock</button></div>
       </form>
-      <p>On the Watchtower workstation, run <code>./watchtower token</code>.</p>
+      <p>Administrators can run <code>./watchtower token</code> on the workstation. Viewers use a token issued by an administrator.</p>
     </section>
     <section id="command" hidden>
       <nav aria-label="Workspaces" id="navigation">
-        <button data-panel="live" aria-pressed="true">Live view</button><button data-panel="cameras" aria-pressed="false">Cameras</button><button data-panel="recordings" aria-pressed="false">Timeline</button><button data-panel="events" aria-pressed="false">Events</button><button data-panel="properties" aria-pressed="false">Properties</button><button data-panel="storage" aria-pressed="false">Storage &amp; diagnostics</button>
+        <button data-panel="live" aria-pressed="true">Live view</button><button data-panel="cameras" aria-pressed="false">Cameras</button><button data-panel="recordings" aria-pressed="false">Timeline</button><button data-panel="events" aria-pressed="false">Events</button><button data-panel="properties" aria-pressed="false">Properties</button><button data-panel="storage" aria-pressed="false">Storage &amp; diagnostics</button><button data-panel="viewers" aria-pressed="false">Viewer sessions</button>
       </nav>
       <div id="workspace"></div>
     </section>

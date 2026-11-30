@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import ssl
 import subprocess
 import tempfile
@@ -169,6 +170,44 @@ def run(service, root, core, gateway, env, black, motion):
     assert json.loads(rendered.stdout)["kind"] == "transcoded_derivative" and clip.stat().st_size > 500
     codec = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(clip), capture_output=True, text=True)
     assert codec.stdout.strip() == "h264"
+    def viewer(label, role, cameras):
+        return request("/v1/viewer-sessions", 201, {
+            "action": "create", "label": label, "role": role, "hours": 1, "cameras": cameras,
+        }, admin)
+
+    request("/v1/viewer-sessions", 400, {"action": "create", "label": "No grants", "role": "export", "cameras": []}, admin)
+    request("/v1/session", 401, key=key)
+    live = viewer("Live operator", "live", [camera])
+    review = viewer("Review operator", "review", [camera])
+    export = viewer("Evidence operator", "export", [camera])
+    listed = request("/v1/viewer-sessions", 200, key=admin)["sessions"]
+    assert all("token" not in session and "digest" not in session for session in listed)
+    assert {session["role"] for session in listed} == {"live", "review", "export"}
+    assert request("/v1/session", 200, key=live["token"])["label"] == "Live operator"
+    assert request("/v1/live?camera=" + camera, 200, key=live["token"]).startswith(b"\xff\xd8")
+    request("/v1/recordings", 403, key=live["token"])
+    request("/v1/events", 403, key=live["token"])
+    request("/v1/session", 404, {}, live["token"], lan=True)
+    request("/v1/diagnostics", 401, key=review["token"])
+    request("/v1/pairing", 401, {}, review["token"])
+    request("/v1/viewer-sessions", 401, {}, review["token"])
+    assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
+    assert request("/v1/events", 200, key=review["token"])["events"][0]["frame_id"] == frame
+    request("/v1/evidence?id=" + frame, 403, key=review["token"])
+    request("/v1/export/frame?id=" + frame, 403, key=review["token"])
+    assert request("/v1/evidence?id=" + frame, 200, key=export["token"])["verified"]
+    assert request("/v1/export/frame?id=" + frame, 200, key=export["token"]) == stored
+    renewed = request("/v1/viewer-sessions", 200, {"action": "rotate", "id": export["id"]}, admin)
+    assert renewed["expires_at"] == export["expires_at"]
+    request("/v1/session", 401, key=export["token"])
+    export = renewed
+    request("/v1/session", 200, key=export["token"])
+    request("/v1/viewer-sessions", 200, {"action": "revoke", "id": live["id"]}, admin)
+    request("/v1/session", 401, key=live["token"])
+    expiring = viewer("Expiry fixture", "live", [camera])
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("UPDATE viewer_sessions SET expires_at = 1 WHERE id = ?", (expiring["id"],))
+    request("/v1/session", 401, key=expiring["token"])
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin, WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}"))
     module_status = request("/v1/modules", 200, key=admin)["modules"]
@@ -204,6 +243,14 @@ def run(service, root, core, gateway, env, black, motion):
     command("./watchtower", "adapter", str(config), env=env, timeout=12)
     adapter_frames = request("/v1/recordings?camera=" + adapter_id, 200, key=admin)["frames"]
     assert len(adapter_frames) >= 3, adapter_frames
+    assert request("/v1/cameras", 200, key=review["token"])["cameras"] == []
+    assert request("/v1/recordings", 200, key=review["token"])["frames"] == []
+    assert request("/v1/events", 200, key=review["token"])["events"] == []
+    request("/v1/live?camera=" + adapter_id, 404, key=review["token"])
+    request("/v1/recordings/frame?id=" + adapter_frames[0]["id"], 404, key=review["token"])
+    request("/v1/export/frame?id=" + adapter_frames[0]["id"], 404, key=export["token"])
+    request("/v1/evidence?id=" + adapter_frames[0]["id"], 404, key=export["token"])
+    request("/v1/export/frame?id=" + frame, 404, key=export["token"])
     print(json.dumps({"fixture": "synthetic", "single_lan_loopback_frame_ms": round(duration * 1000, 1), "result": "passed"}))
 
 if __name__ == "__main__":

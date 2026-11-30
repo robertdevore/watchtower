@@ -70,7 +70,7 @@ if action == "export" {
     require_success(manifest)
     let evidence := parse_json(manifest["_body"])
     if evidence["verified"] != true { invalid("evidence_digest_mismatch") }
-    let frame := call("GET", "/v1/recordings/frame?id=" + id, "", token)
+    let frame := call("GET", "/v1/export/frame?id=" + id, "", token)
     require_success(frame)
     let bytes := frame["_body_bytes"]
     if sha256(bytes) != evidence["frame"]["digest"] { invalid("evidence_changed_during_export") }
@@ -119,6 +119,8 @@ if action == "clip" {
 
 let routes := {
     "status": ["GET", "/v1/diagnostics"],
+    "viewers": ["GET", "/v1/viewer-sessions"],
+    "viewer": ["POST", "/v1/viewer-sessions"],
     "doctor": ["GET", "/v1/diagnostics"],
     "pair": ["POST", "/v1/pairing"],
     "cameras": ["GET", "/v1/cameras"],

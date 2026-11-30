@@ -23,6 +23,20 @@ Management requests carry the installation's administrator bearer credential and
 
 Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. Lists cap responses at 250 events or 251 recorded frames, newest first. Multi-camera callers should use camera filters to avoid timestamp ties across pages. Camera POST uses `{id, action}` with approve, disable, enable, revoke or rotate, or setting fields such as name, group, mode, masks and zones. Rotation returns a new device credential to the one administrator request and invalidates the previous credential. The Android app currently supports replacement pairing through its enrollment screen. Evidence protection uses `{id, protected: 1}` or `0`. Acknowledgement uses `{id}`.
 
+## Viewer sessions
+
+`GET /v1/session` returns the role, label, expiry and permission booleans for an administrator or viewer bearer. Each viewer token is opaque, random, expiring, and usable only through the local Command and management listener. Its stored representation is a digest. Device credentials remain exclusive to the device endpoints.
+
+An administrator creates a grant with `POST /v1/viewer-sessions`:
+
+```json
+{"action":"create","label":"Workshop review","role":"review","hours":8,"cameras":["<camera-id>"]}
+```
+
+Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET /v1/recordings/frame`, and `GET /v1/events`. Export adds `GET /v1/evidence` and `GET /v1/export/frame?id=ID`. Registry and list responses are scoped to assigned cameras. Direct lookups outside the scope return 404. Missing, expired, replaced, or revoked tokens return 401. Valid viewer tokens with insufficient role for a scoped route return 403. Management routes require administrator credentials.
+
+`GET /v1/viewer-sessions` lists active grants for administrators without returning token material. The same POST accepts `{"action":"rotate","id":"<session-id>"}` or `{"action":"revoke","id":"<session-id>"}`. Creation and rotation disclose the replacement token only in that response. Exports through the administrator CLI retain their existing local evidence verification behavior.
+
 ## Camera adapter contract
 
 1. Obtain an administrator-issued five-minute ticket.
