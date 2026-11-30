@@ -100,6 +100,7 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
+        assert database.execute("SELECT status FROM report_runs LIMIT 1").fetchone() == ("complete",)
         assert database.execute("SELECT resolution FROM alerts WHERE resolution='false_positive'").fetchone() == ("false_positive",)
         assert database.execute("SELECT name FROM properties WHERE id=?", ("Q" * 22,)).fetchone() == ("Crash committed fixture",)
 
@@ -316,6 +317,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
     request("/v1/alerts", 401, key=review["token"])
+    request("/v1/reports", 401, {"kind": "motion"}, key=review["token"])
     request("/v1/pairing", 401, {}, review["token"])
     request("/v1/viewer-sessions", 401, {}, review["token"])
     assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
@@ -335,6 +337,35 @@ def run(service, root, core, gateway, env, black, motion):
     with sqlite3.connect(root / "state.sqlite") as database:
         database.execute("UPDATE viewer_sessions SET expires_at = 1 WHERE id = ?", (expiring["id"],))
     request("/v1/session", 401, key=expiring["token"])
+    # Administrator reports use retained inputs and return format-specific artifacts.
+    for kind in ("daily-activity", "weekly-health", "coverage", "storage", "motion", "objects", "zones", "infrastructure", "evidence", "performance"):
+        report = request("/v1/reports", 200, {"kind": kind, "camera_id": camera}, admin)
+        assert report["schema"] == "watchtower.report/v1" and report["sections"]
+        assert [row["camera_id"] for row in report["camera_scope"]] == [camera]
+        if kind == "motion":
+            assert report["sections"][0]["rows"][0]["observations"] == 1
+        if kind == "evidence":
+            assert any(row["frame_id"] == frame and row["result"] == "verified" for row in report["sections"][0]["rows"])
+    request("/v1/reports", 400, {"kind": "motion", "from": 0, "to": 0}, admin)
+    request("/v1/reports", 400, {"kind": "motion", "format": "pdf"}, admin)
+    for output, marker in [("csv", b"section,source,row,field,value"), ("markdown", b"# Motion Activity Report"), ("html", b"<!doctype html>")]:
+        artifact = request("/v1/reports", 200, {"kind": "motion", "format": output}, admin)
+        assert marker in artifact
+    protected_report = request("/v1/reports", 200, {"kind": "evidence", "camera_id": camera, "redaction": "identifiers"}, admin)
+    assert protected_report["camera_id"] == "Camera 1" and protected_report["camera_scope"][0]["name"] == "Camera 1"
+    assert all("frame_id" not in row and "digest" not in row for row in protected_report["sections"][0]["rows"])
+    brief = request("/v1/reports", 200, {"kind": "motion", "camera_id": camera, "format": "packwrite"}, admin)
+    assert b"# Watchtower investigation brief" in brief and camera.encode() not in brief and b"Synthetic evaluation" not in brief
+    cli_report = command("./watchtower", "report", '{"kind":"storage"}', env=env, capture_output=True, text=True)
+    assert json.loads(cli_report.stdout)["kind"] == "storage"
+    schedule = request("/v1/report-schedules", 201, {"name": "Nightly review", "kind": "daily-activity", "camera_id": camera, "cadence": "daily", "hour": 0}, admin)
+    request("/v1/report-maintenance", 200, {}, admin)
+    request("/v1/report-maintenance", 200, {}, admin)
+    history = [run for run in request("/v1/report-runs", 200, key=admin)["runs"] if run["schedule_id"] == schedule["id"]]
+    assert len(history) == 1 and history[0]["status"] == "complete", history
+    archived = request("/v1/report-runs", 200, {"id": history[0]["id"]}, admin)
+    assert archived["to"] - archived["from"] == 86400000
+    request("/v1/report-schedules", 200, {"action": "set_enabled", "id": schedule["id"], "enabled": 0}, admin)
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin, WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}"))
     module_status = request("/v1/modules", 200, key=admin)["modules"]
@@ -439,6 +470,8 @@ def run(service, root, core, gateway, env, black, motion):
     path = root / "media" / (frame + ".jpg")
     path.write_bytes(b"tampered station frame")
     request("/v1/recordings/frame?id=" + frame, 409, key=admin)
+    corrupted = request("/v1/reports", 200, {"kind": "evidence", "camera_id": camera}, admin)
+    assert any(row["frame_id"] == frame and row["result"] != "verified" for row in corrupted["sections"][0]["rows"])
     path.write_bytes(stored)
     adapter_credential = json.loads(config.read_text())["credential"]
     print(json.dumps({"fixture": "synthetic", "single_lan_loopback_frame_ms": round(duration * 1000, 1), "result": "passed"}))

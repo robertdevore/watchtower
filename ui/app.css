@@ -49,3 +49,6 @@ code, output { font-family: monospace; overflow-wrap: anywhere; }
 .map { display: block; width: min(100%, 560px); height: auto; border: 1px solid var(--line); margin-block: .5rem; background: #101112; }
 .map rect { fill: #30483c; stroke: #a0dfb2; stroke-width: 3; }
 .map text { fill: #eff3ee; font-size: 28px; }
+
+.table { border-collapse: collapse; display: block; overflow-x: auto; margin-top: .75rem; }
+.table th, .table td { border: 1px solid var(--border, #2d3544); padding: .5rem; text-align: left; white-space: nowrap; }

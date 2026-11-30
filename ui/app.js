@@ -152,7 +152,7 @@ async function openPanel(selected) {
   }
   const id = generation;
   try {
-    await ({live, cameras, recordings, events, alerts, properties, storage, viewers})[panel](id);
+    await ({live, cameras, recordings, events, alerts, reports, properties, storage, viewers})[panel](id);
   } catch (error) { if (current(id)) message(error.message); }
 }
 
@@ -677,6 +677,7 @@ async function refreshAlertCount() {
 
 function selectControl(section, label, options) {
   const control = labeled(section, label, element('select'));
+  control.setAttribute('aria-label', label);
   for (const [value, text] of options) {
     const option = element('option', text);
     option.value = value;
@@ -839,4 +840,146 @@ async function alerts(id) {
     if (current(id)) refreshTimer = setTimeout(refreshList, 10000);
   };
   refreshTimer = setTimeout(refreshList, 10000);
+}
+
+function downloadReport(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = element('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function reportTable(rows) {
+  const table = element('table', undefined, 'table');
+  const columns = Object.keys(rows[0]).sort();
+  const titles = element('tr');
+  for (const key of columns) {
+    const th = element('th', key.replaceAll('_', ' '));
+    th.scope = 'col';
+    titles.append(th);
+  }
+  const head = element('thead');
+  head.append(titles);
+  const body = element('tbody');
+  for (const row of rows) {
+    const values = element('tr');
+    for (const key of columns) values.append(element('td', row[key] === null ? '—' : String(row[key])));
+    body.append(values);
+  }
+  table.append(head, body);
+  return table;
+}
+
+function renderWatchtowerReport(target, document) {
+  target.replaceChildren(element('h2', document.title), element('p', localTime(document.from) + ' to ' + localTime(document.to)));
+  const scope = document.camera_scope.map((camera) => camera.name).join(', ');
+  target.append(element('p', scope ? 'Cameras · ' + scope : 'No camera records in scope.', 'muted'));
+  for (const block of document.sections) {
+    const section = element('section', undefined, 'setting');
+    section.append(element('h3', block.name), element('small', 'Source · ' + block.source));
+    section.append(block.rows.length ? reportTable(block.rows) : element('p', 'No retained observations.'));
+    target.append(section);
+  }
+  for (const [title, entries] of [['Limitations', document.limitations], ['Recommendations', document.recommendations]]) {
+    target.append(element('h3', title));
+    const list = element('ul');
+    for (const entry of entries) list.append(element('li', entry));
+    target.append(list);
+  }
+}
+
+async function reports(id) {
+  heading('Reports');
+  const [{types, schedules, cameras: registry}, {runs}] = await Promise.all([
+    request('report-schedules'), request('report-runs'),
+  ]);
+  if (!current(id)) return;
+  const allCameras = [['', 'All cameras'], ...registry.map((camera) => [camera.id, camera.name + (camera.state === 'revoked' ? ' (revoked)' : '')])];
+  const reportTypes = types.map(({kind, title}) => [kind, title]);
+  const formats = [['json', 'JSON'], ['markdown', 'Markdown'], ['csv', 'CSV'], ['html', 'Printable HTML'], ['packwrite', 'PackWrite brief (redacted)']];
+  const controls = element('section', undefined, 'setting');
+  const kind = selectControl(controls, 'Report type', reportTypes);
+  const camera = selectControl(controls, 'Camera scope', allCameras);
+  const from = input(controls, 'From (local time)');
+  const to = input(controls, 'To (local time)');
+  from.type = to.type = 'datetime-local';
+  const format = selectControl(controls, 'Export format', formats);
+  const redaction = selectControl(controls, 'Redaction', [['none', 'Original identifiers'], ['identifiers', 'Redact identifiers']]);
+  const preview = element('section');
+  function parameters() {
+    return {kind: kind.value, camera_id: camera.value || null, redaction: redaction.value,
+      ...(from.value ? {from: Date.parse(from.value)} : {}),
+      ...(to.value ? {to: Date.parse(to.value)} : {})};
+  }
+  controls.append(action('Generate report', async () => {
+    const document = await request('reports', parameters());
+    if (current(id)) renderWatchtowerReport(preview, document);
+  }), action('Download report', async () => {
+    const selected = format.value;
+    const query = {...parameters(), format: selected};
+    const blob = await request('reports', query, true);
+    const extension = selected === 'markdown' ? 'md' : selected;
+    if (current(id)) downloadReport(blob, selected === 'packwrite' ? 'MEGA_PROMPT.md' : 'watchtower-' + query.kind + '.' + extension);
+  }));
+  workspace.append(controls, preview);
+
+  const scheduler = element('details');
+  const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  scheduler.append(element('summary', 'Report schedules'), element('h2', 'Scheduled jobs'));
+  for (const schedule of schedules) {
+    const card = element('article', undefined, 'setting');
+    const timing = schedule.cadence === 'weekly' ? weekdays[schedule.weekday] + 's' : 'Daily';
+    card.append(element('strong', schedule.name),
+      element('p', timing + ' · ' + schedule.hour + ':00 UTC · Last result ' + (schedule.last_status || 'pending')),
+      action(schedule.enabled ? 'Disable schedule' : 'Enable schedule', async () => {
+        await request('report-schedules', {action: 'set_enabled', id: schedule.id, enabled: schedule.enabled ? 0 : 1});
+        await reopenScheduler();
+      }));
+    scheduler.append(card);
+  }
+  const form = element('section', undefined, 'setting');
+  const name = input(form, 'Schedule name');
+  const scheduledType = selectControl(form, 'Scheduled report type', reportTypes);
+  const scheduledCamera = selectControl(form, 'Scheduled camera', allCameras);
+  const cadence = selectControl(form, 'Frequency', [['daily', 'Daily'], ['weekly', 'Weekly']]);
+  const weekday = selectControl(form, 'Weekday (UTC)', weekdays.map((day, index) => [String(index), day]));
+  weekday.value = '1';
+  weekday.parentElement.hidden = true;
+  cadence.addEventListener('change', () => { weekday.parentElement.hidden = cadence.value !== 'weekly'; });
+  const hour = numberControl(form, 'Hour (UTC)', 8, 0, 23);
+  const newJob = element('details');
+  newJob.append(element('summary', 'New report schedule'), form);
+  form.append(action('Create report schedule', async () => {
+    await request('report-schedules', {name: name.value, kind: scheduledType.value, camera_id: scheduledCamera.value || null, cadence: cadence.value, weekday: Number(weekday.value), hour: Number(hour.value)});
+    await reopenScheduler();
+  }));
+  scheduler.append(newJob, action('Run due schedules', async () => {
+    await request('report-maintenance', {});
+    await reopenScheduler();
+  }));
+  scheduler.append(element('h2', 'Report history'));
+  if (!runs.length) scheduler.append(element('p', 'No scheduled reports have run.'));
+  for (const run of runs) {
+    const card = element('article', undefined, 'setting');
+    card.append(element('strong', run.name), element('p', run.status + ' · ' + localTime(run.generated_at)));
+    if (run.status === 'complete') {
+      const fileFormat = selectControl(card, 'Saved report format', formats);
+      const privacy = selectControl(card, 'Saved report redaction', [['none', 'Original identifiers'], ['identifiers', 'Redact identifiers']]);
+      card.append(action('Download saved report', async () => {
+        const selected = fileFormat.value;
+        const blob = await request('report-runs', {id: run.id, format: selected, redaction: privacy.value}, true);
+        const extension = selected === 'markdown' ? 'md' : selected;
+        if (current(id)) downloadReport(blob, selected === 'packwrite' ? 'MEGA_PROMPT.md' : 'watchtower-' + run.kind + '-' + run.id + '.' + extension);
+      }));
+    }
+    scheduler.append(card);
+  }
+  workspace.append(scheduler);
+  async function reopenScheduler() {
+    await openPanel('reports');
+    const refresh = workspace.querySelector('details');
+    if (panel === 'reports' && refresh) refresh.open = true;
+  }
 }

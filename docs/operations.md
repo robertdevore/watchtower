@@ -48,6 +48,25 @@ Related observations share an incident for a rule, camera, and category or zone.
 
 A maintenance window suppresses new notices at the station or for the selected camera. A daily summary can run in an assigned UTC window and contains counts for the preceding UTC day. Summary state survives restart, with at most one summary per rule per UTC day. Resolved incidents are retained for 90 days. Motion, configured zone activity, objects, camera outage, write failure, quota, battery, thermal, and elevated-activity findings use on-station observations. Package alert routing requires an observed package or parcel class. The built-in Vision adapter emits person and animal classes. A package-capable detector and physical handset telemetry remain open. Notices contain labels and counts. Footage stays behind its existing access boundaries.
 
+## Reports and review briefs
+
+Open **Reports** as an administrator. Choose a report, camera scope, and date range. The default is the latest 24 hours, or seven days for Camera Health. A manual report can cover up to 31 days. The available reports cover daily property activity, camera health, coverage, storage, motion, object detections, zones, infrastructure incidents, evidence verification, and camera performance.
+
+Each report states the date range, observation sources, limits and recommendations. A retained recording interval describes the gap between two indexed frames. Event-driven recording and retention can account for intervals with no retained footage. The evidence report verifies up to 50 media files per request with protected recordings first. Use a narrower period to verify a larger archive in parts.
+
+Export as JSON, Markdown, CSV or printable HTML. Open the HTML file in a browser to print or save a PDF. **Redact identifiers** replaces camera IDs and names with report-local aliases and withholds zone names, evidence references and digests. Timing and aggregate data remain private. The PackWrite brief is a bounded, redacted Markdown export for planning a local follow-up investigation. Generating it is a local operation.
+
+Create a daily or weekly job in **Report schedules**. The station checks schedules about every 15 seconds while running and generates at most two due reports per check. Each job selects the latest elapsed UTC schedule boundary and the complete day or week preceding it. Results are written once per schedule and period to local history and are retained for 90 days. The interface records complete and failed results. Automatic jobs save report documents locally.
+
+Example CLI calls:
+
+```sh
+./watchtower report '{"kind":"coverage","format":"markdown"}'
+./watchtower report '{"kind":"weekly-health","format":"json","redaction":"identifiers"}'
+./watchtower report-schedule '{"name":"Monday health","kind":"weekly-health","cadence":"weekly","weekday":1,"hour":8}'
+./watchtower report-runs
+```
+
 ## Storage and backup
 
 Set `WATCHTOWER_DATA` to an absolute path owned by the service user. Default is `.watchtower` beside the launcher. Initialize the directory before starting. The default retained-media quota is 1 GiB and retention is seven days. Media is kept separately from the SQLite index. Consider byte quota, metadata, recent-frame storage, SQLite growth, disk free space and export scratch space when planning capacity. Protected footage survives expiration. A 15-second local maintenance task expires media incrementally and emits observed outages for previously active cameras. Physical file removals are queued after the SQLite commit and retried if storage is unavailable.

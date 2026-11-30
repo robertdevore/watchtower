@@ -49,6 +49,16 @@ Administrator access is required. `GET /v1/alerts?state=active|resolved|all` ret
 
 Battery thresholds use percentages and thermal thresholds use Android severity levels from 1 through 6. Use `camera_id: null` for all eligible cameras. Optional `selector` matches an exact object class, zone, finding key, or storage group. Change an existing rule by sending its current fields and `action: "update"` with its ID. Its observation, camera, and selector identify its fixed scope. Enable or disable a rule with `{"action":"set_enabled","id":"...","enabled":1}` or `0`. Create a maintenance window with a POST to `/v1/alert-windows`, supplying `camera_id`, `starts_at`, `ends_at` in Unix milliseconds and `reason`. GET lists upcoming or active windows, and POST `{"action":"remove","id":"..."}` removes one. The CLI exposes these routes through `alerts`, `alert JSON`, `alert-rules`, `alert-rule JSON`, `alert-windows`, and `alert-window JSON`.
 
+## Reporting API
+
+The reporting routes require administrator access, including for redacted exports. POST `/v1/reports` with `kind`, optional `camera_id`, `from` and `to` in Unix milliseconds, optional `format`, and optional `redaction`. The period is start-inclusive and end-exclusive. JSON uses the versioned `watchtower.report/v1` envelope. Other formats are `markdown`, `csv`, `html`, and `packwrite`. The PackWrite brief always applies identifier redaction and limits each section to 15 rows. JSON, CSV and printable exports support `redaction: "identifiers"`. The original report classification is private.
+
+`GET /v1/report-schedules` returns report types, camera choices and scheduled jobs. POST a new schedule with `name`, `kind`, optional `camera_id`, `cadence` of `daily` or `weekly`, `weekday` (Sunday 0 through Saturday 6 for weekly schedules), and `hour` (UTC 0 through 23). The destination is the local station. POST `{"action":"set_enabled","id":"...","enabled":0}` or `1` to change enabled state.
+
+`GET /v1/report-runs` lists up to 100 recent results. POST there with a completed run's `id` and an optional `format` and `redaction` to download the stored result. The maintenance worker POSTs `/v1/report-maintenance` and stores up to two due results per check. A uniqueness constraint on schedule ID and period end prevents duplicate documents. The CLI uses `report`, `report-schedules`, `report-schedule`, `report-runs`, and `report-run` for the same operations.
+
+For a PackWrite review, export `format: "packwrite"` as `MEGA_PROMPT.md` into a private working directory. Review the brief and choose a local model or the offline fixture seam before invoking PackWrite there. Watchtower prepares the brief. PackWrite is an optional consumer with its own provider and transmission settings.
+
 ## Camera adapter contract
 
 1. Obtain an administrator-issued five-minute ticket.
