@@ -13,12 +13,13 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Command | Passed a Chrome workflow covering unlock, live workspace, historical playback, evidence verification, event review, property display and sign-out. |
 | Alerts | Passed synthetic motion and zone routing, cooldowns, maintenance suppression, severity, health recovery, outage, write fault and daily summary, scope enforcement, and Chrome rule creation. Object and package routing passed deterministic fixture checks. |
 | Reporting | Passed all ten report builders, scoped authorization, daily schedule deduplication and retrieval, checksum mismatch status, export escaping and redaction, archive recovery, and Chrome report generation and CSV download. |
+| Local workflows | Passed approval and role enforcement, UTC cross-midnight calendar checks, scheduled capture and pause behavior, deduplication under concurrent checks, scoped report and diagnostics output, degraded evidence results, and verified private online backups. Chrome exercised workflow creation, approval and disablement. RunLedger accepted the status-only receipt. |
 | Peer exchange | Passed authenticated, recipient-bound report and selected JPEG export, tamper rejection, and extraction. The installed Overwatch CLI (643893a) authenticated a synthetic packet used to find a selected camera outage. The installed Citadel CLI (c7fcb2a) imported the exact bundle, raised its classification to the compartment floor, and verified the encrypted original. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
 | Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
-| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its six synthetic and procedure checks. |
+| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its seven synthetic and procedure checks. |
 
 The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9f5da53a4d77cc5d12e370b2d8531504`. A rebuild may use a different development signing key or zip timestamps.
 

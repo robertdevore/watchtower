@@ -58,6 +58,8 @@ Export as JSON, Markdown, CSV or printable HTML. Open the HTML file in a browser
 
 Create a daily or weekly job in **Report schedules**. The station checks schedules about every 15 seconds while running and generates at most two due reports per check. Each job selects the latest elapsed UTC schedule boundary and the complete day or week preceding it. Results are written once per schedule and period to local history and are retained for 90 days. The interface records complete and failed results. Automatic jobs save report documents locally.
 
+Use [Local workflows](workflows.md) for approved UTC recording and pause windows, scheduled checks, private backups and workflow history.
+
 Use [Authorized peer exchange](exchange.md) to approve a report packet, correlate Overwatch observations, or verify selected evidence in Citadel.
 
 Example CLI calls:
@@ -73,7 +75,7 @@ Example CLI calls:
 
 Set `WATCHTOWER_DATA` to an absolute path owned by the service user. Default is `.watchtower` beside the launcher. Initialize the directory before starting. The default retained-media quota is 1 GiB and retention is seven days. Media is kept separately from the SQLite index. Consider byte quota, metadata, recent-frame storage, SQLite growth, disk free space and export scratch space when planning capacity. Protected footage survives expiration. A 15-second local maintenance task expires media incrementally and emits observed outages for previously active cameras. Physical file removals are queued after the SQLite commit and retried if storage is unavailable.
 
-Stop the station before creating a backup or running the offline storage check. Watchtower locks the data directory so either operation will refuse an active station, even if it is listening on another port. Use absolute paths with an existing parent and a new destination. These commands copy validated state into a private directory before publishing it.
+Stop the station before running manual `backup create` or the offline storage check. Use the [bounded online workflow](workflows.md#scheduled-backup) for scheduled small-station backups. Watchtower locks the data directory so either operation will refuse an active station, even if it is listening on another port. Use absolute paths with an existing parent and a new destination. These commands copy validated state into a private directory before publishing it.
 
 ```sh
 ./watchtower storage-check

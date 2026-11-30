@@ -34,6 +34,7 @@ The APK targets Android 35 and requires API 26 or later. The development signing
 
 - [Operator guide and compatibility](docs/operations.md)
 - [Adapter, API and integration contracts](docs/protocol.md)
+- [Local workflows](docs/workflows.md)
 - [Kujo and existing system audit](docs/audit.md)
 - [Threat model](docs/threat-model.md)
 - [Verification and release status](docs/verification.md)

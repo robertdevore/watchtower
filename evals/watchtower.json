@@ -1,6 +1,6 @@
 {
   "name": "watchtower-synthetic",
-  "description": "Deterministic motion, baseline, alerts and reporting plus synthetic capture and restore integration",
+  "description": "Deterministic motion, baseline, alerts and reporting plus synthetic capture, approved workflows, and restore integration",
   "version": "1.0.0",
   "tests": [
     {
@@ -32,6 +32,14 @@
       "check": "command_succeeds",
       "params": {
         "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read tests/reports.kujo",
+        "timeout_seconds": 10
+      }
+    },
+    {
+      "name": "Workflow calendar evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/workflow-calendar.kujo",
         "timeout_seconds": 10
       }
     },

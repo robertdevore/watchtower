@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 
 from exchange import verify_exchange_exports, verify_overwatch_correlation
+from workflows import verify_workflows
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -450,9 +451,10 @@ def run(service, root, core, gateway, env, black, motion):
     submit(14, motion)
     assert alerts("recording_failure", "resolved")[0]["resolution"] == "write_recovered"
     assert not alerts("storage")
+    verify_workflows(request, submit, root, env, admin, review["token"], camera, frame, black)
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
-    submit(15, black, 403)
+    submit(21, black, 403)
     request("/v1/recordings/frame?id=" + frame, 200, key=admin)
     sample = root / "synthetic.mp4"
     command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-t", "2", "-c:v", "mpeg4", str(sample))

@@ -1,0 +1,21 @@
+from src.workflows import workflow_boundary, workflow_window
+
+func check(condition, label) {
+    if !condition { throw(label) }
+}
+
+let sunday := 1704585600000
+let monday := sunday + 86400000
+let plan := {"cadence": "weekly", "weekday": 0, "hour": 23, "minute": 45, "options": "{\"duration_minutes\":30}", "enabled": 1, "eligible_at": 0}
+let start := monday - 900000
+check(workflow_boundary(start, plan) == start, "weekly window must start at the configured boundary")
+check(workflow_boundary(start - 1, plan) == start - 604800000, "prior weekly boundary")
+check(workflow_window(plan, monday)["to"] == monday + 900000, "Sunday window crosses midnight")
+check(workflow_window(plan, monday + 900000) == null, "window end is exclusive")
+mut later := plan
+later["eligible_at"] = monday + 120000
+check(workflow_window(later, monday) == null, "no permission before the approval time")
+check(workflow_window(later, monday + 120000)["from"] == monday + 120000, "truncate current window to the approval time")
+later["enabled"] = 0
+check(workflow_window(later, monday + 120000) == null, "disabled window")
+print("Workflow calendar checks passed")

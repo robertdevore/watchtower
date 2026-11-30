@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "Operator-approved local workflows record scoped results, enforce recording windows and pauses, and verify scheduled backups."
   - "Operator-approved exchanges authenticate the recipient and report scope, preserve verified Citadel evidence, and correlate only selected Overwatch observations."
   - "Command generates administrator-authorized reports, local scheduled results, and redacted exports with source and period metadata."
   - "Command can configure local alert policy, display notifications, group observations, and acknowledge or resolve incidents."
