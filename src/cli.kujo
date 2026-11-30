@@ -119,6 +119,9 @@ if action == "clip" {
 }
 
 let routes := {
+    "command": ["GET", "/v1/command"],
+    "command-layouts": ["GET", "/v1/command/layouts"],
+    "command-layout": ["POST", "/v1/command/layouts"],
     "status": ["GET", "/v1/diagnostics"],
     "viewers": ["GET", "/v1/viewer-sessions"],
     "viewer": ["POST", "/v1/viewer-sessions"],

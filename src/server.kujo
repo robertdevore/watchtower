@@ -1,3 +1,4 @@
+from command_center import command_panels, layout_panels, observe_ingest, sample_command, dashboard_history
 from cartographer import valid_rectangle, property_geometry, property_cameras, property_sensors, property_observations
 from workflows import workflow_types, workflow_options, workflow_boundary, workflow_window, recording_workflow, recording_calendar
 from motion import movement
@@ -13,7 +14,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 8 { throw("station data requires a newer Watchtower release") }
+if storage_version > 9 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -36,7 +37,7 @@ add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "revision", "INTEGER NOT NULL DEFAULT 1")
-db_execute(setup_db, "PRAGMA user_version=8", [])
+db_execute(setup_db, "PRAGMA user_version=9", [])
 db_execute(setup_db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='station_restarted' WHERE status='running'", [current_timestamp()])
 let vision_available := file_exists("build/watchtower-vision")
 
@@ -545,6 +546,7 @@ func frame(db, req) {
     mut last_motion := until
     if len(motion) > 0 && cooldown { last_motion = now }
     db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=? WHERE id=?", [seq, now, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], row["id"]])
+    observe_ingest(db, row["id"], now, artifact["bytes"], max(0,current_timestamp()-now), health)
     return json(201, {"id": id, "received_at": now, "recorded": recorded == 1})
 }
 
@@ -767,6 +769,97 @@ func update_alert_window(db, req) {
     let id := identifier()
     db_execute(db, "INSERT INTO alert_windows VALUES (?,?,?,?,?)", [id, camera, start, end, trim(reason)])
     return json(201, {"id": id})
+}
+
+func command_layouts(db, req) {
+    let records := db_query(db, "SELECT * FROM command_layouts ORDER BY name,id", [])
+    mut results := []
+    for row in records {
+        mut layout := row
+        layout["panels"] = parse_json(row["panels"])
+        results = push(results, layout)
+    }
+    return json(200, {"schema": "watchtower.command-layouts/v1", "panels": command_panels(), "layouts": results})
+}
+
+func save_command_layout(db, req) {
+    let data := read_json(req)
+    let action := field(data, "action", "save")
+    let id := field(data, "id", null)
+    let version := field(data, "revision", null)
+    mut revision := 1
+    mut key := id
+    if id != null {
+        if !valid_id(id) { return problem(400, "invalid_command_layout_id") }
+        let existing := one(db, "SELECT revision FROM command_layouts WHERE id=?", [id])
+        if existing == null { return problem(404, "command_layout_unavailable") }
+        if type_of(version) != "int" || version != existing["revision"] { return problem(409, "command_layout_changed") }
+        revision = version + 1
+    } else {
+        if action != "save" { return problem(400, "invalid_command_layout_action") }
+        if one(db, "SELECT count(*) AS n FROM command_layouts", [])["n"] >= 20 { return problem(409, "command_layout_limit") }
+        key = identifier()
+    }
+    if action == "delete" {
+        if field(data, "approved", false) != true { return problem(400, "command_layout_removal_approval_required") }
+        db_execute(db, "DELETE FROM command_layouts WHERE id=?", [key])
+        return json(200, {"id": key, "removed": true})
+    }
+    if action != "save" { return problem(400, "invalid_command_layout_action") }
+    let name := field(data, "name", "")
+    let panels := layout_panels(field(data, "panels", []))
+    if !valid_string(name, 1, 60) || panels == null { return problem(400, "invalid_command_layout") }
+    if one(db, "SELECT id FROM command_layouts WHERE name=? AND id<>?", [trim(name), key]) != null {
+        return problem(409, "duplicate_command_layout_name")
+    }
+    db_execute(db, "INSERT INTO command_layouts VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,panels=excluded.panels,revision=excluded.revision,updated_at=excluded.updated_at",
+        [key, trim(name), to_json(panels), revision, current_timestamp()])
+    mut status := 200
+    if id == null { status = 201 }
+    return json(status, {"id": key, "revision": revision})
+}
+
+func command_snapshot(db, req) {
+    let at := current_timestamp()
+    let freshness := at - 4000
+    let counts := one(db, "SELECT count(*) AS registered,coalesce(sum(CASE WHEN c.state='active' AND c.last_at>=? THEN 1 ELSE 0 END),0) AS online,coalesce(sum(CASE WHEN c.state='active' AND c.last_at<? THEN 1 ELSE 0 END),0) AS offline,coalesce(sum(CASE WHEN c.state='disabled' THEN 1 ELSE 0 END),0) AS disabled,coalesce(sum(CASE WHEN c.state='pending' THEN 1 ELSE 0 END),0) AS pending,coalesce(sum(CASE WHEN c.state='active' AND c.last_at>=? AND f.recorded=1 THEN 1 ELSE 0 END),0) AS recording FROM cameras c LEFT JOIN frames f ON f.id=c.last_frame WHERE c.state<>'revoked'",
+        [freshness, freshness, freshness])
+    let rows := db_query(db, "SELECT c.id,c.name,c.state,c.source,c.mode,c.last_at,c.outage,c.health,coalesce(f.recorded,0) AS last_recorded FROM cameras c LEFT JOIN frames f ON f.id=c.last_frame WHERE c.state<>'revoked' ORDER BY c.name,c.id LIMIT 100", [])
+    let recent := db_query(db, "SELECT e.id,e.time,e.kind,e.camera_id,c.name AS camera_name FROM events e JOIN cameras c ON c.id=e.camera_id ORDER BY e.time DESC,e.id LIMIT 12", [])
+    let open_alerts := db_query(db, "SELECT a.id,a.severity,a.opened_at,a.last_seen,a.acknowledged_at,a.camera_id,c.name AS camera_name,r.label,r.kind FROM alerts a JOIN alert_rules r ON r.id=a.rule_id LEFT JOIN cameras c ON c.id=a.camera_id WHERE a.resolved_at IS NULL ORDER BY a.last_seen DESC,a.id LIMIT 12", [])
+    let open_count := one(db, "SELECT count(*) AS n FROM alerts WHERE resolved_at IS NULL", [])["n"]
+    let linked := db_query(db, "SELECT a.id AS alert_id,r.label,e.id AS event_id,e.kind,e.time,c.name AS camera_name,f.id AS frame_id FROM alerts a JOIN alert_rules r ON r.id=a.rule_id JOIN events e ON e.id=a.event_id JOIN cameras c ON c.id=e.camera_id LEFT JOIN frames f ON f.id=e.frame_id AND f.recorded=1 ORDER BY a.last_seen DESC,a.id LIMIT 12", [])
+    let maintenance := one(db, "SELECT last_run,detail FROM automation WHERE job='maintenance'", [])
+    let ingress := one(db, "SELECT coalesce(sum(frames),0) AS accepted_frames FROM command_ingest WHERE hour=?", [to_int(floor(at / 3600000.0))])
+    let gateway := env("WATCHTOWER_LAN")
+    return json(200, {"schema": "watchtower.command/v1", "at": at, "camera_counts": counts, "cameras": rows, "events": recent, "alerts": open_alerts,
+        "open_alerts": open_count, "findings": findings(db, at, null), "links": linked, "storage": {"bytes": stored_bytes(db), "quota_bytes": settings(db)["quota_bytes"]},
+        "network": {"scope": "loopback", "device_tls_configured": (gateway != null && gateway != ""), "last_maintenance": maintenance, "current_hour_accepted_frames": ingress["accepted_frames"]}})
+}
+
+func command_history(db, req) {
+    let selection := field(req["query"], "camera", "")
+    let window := field(req["query"], "hours", "24")
+    if !contains(["24", "72"], window) { return problem(400, "invalid_command_history_period") }
+    mut camera := null
+    if selection != "" {
+        if !valid_id(selection) || one(db, "SELECT id FROM cameras WHERE id=?", [selection]) == null { return problem(404, "command_camera_unavailable") }
+        camera = selection
+    }
+    return json(200, dashboard_history(db, camera, to_int(window), current_timestamp()))
+}
+
+func command_evidence(db, req) {
+    let id := field(req["query"], "id", "")
+    if id == "" {
+        let index := db_query(db, "SELECT f.id,f.received_at,f.protected,c.name AS camera_name FROM frames f JOIN cameras c ON c.id=f.camera_id WHERE f.recorded=1 ORDER BY f.received_at DESC,f.id LIMIT 50", [])
+        return json(200, {"frames": index})
+    }
+    if !valid_id(id) { return problem(400, "invalid_frame") }
+    let row := one(db, "SELECT f.id,f.camera_id,f.captured_at,f.received_at,f.bytes,f.digest,f.protected,c.name AS camera_name FROM frames f JOIN cameras c ON c.id=f.camera_id WHERE f.id=? AND f.recorded=1", [id])
+    if row == null { return problem(404, "recording_unavailable") }
+    let events := db_query(db, "SELECT id,time,kind FROM events WHERE frame_id=? ORDER BY time,id LIMIT 50", [id])
+    return json(200, {"schema": "watchtower.evidence-lineage/v1", "normalized_jpeg": row, "events": events, "source": "Watchtower recording index and explicit event references"})
 }
 
 func diagnostics(db, req) {
@@ -1381,6 +1474,7 @@ func maintain(db, req) {
     db_execute(db, "DELETE FROM audit WHERE time<?", [now - 7776000000])
     db_execute(db, "DELETE FROM tickets WHERE expires_at<=?", [now])
     db_execute(db, "DELETE FROM viewer_sessions WHERE expires_at<=?", [now])
+    sample_command(db, now, stored_bytes(db), limits["quota_bytes"])
     let detail := to_json({"newly_stale_cameras": newly_stale, "within_quota": within})
     db_execute(db, "INSERT INTO automation VALUES('maintenance',?,1,?) ON CONFLICT(job) DO UPDATE SET last_run=excluded.last_run,runs=runs+1,detail=excluded.detail", [now, detail])
     return json(200, {"newly_stale_cameras": newly_stale, "within_quota": within})
@@ -1410,6 +1504,8 @@ mut server := http_listen("127.0.0.1", port)
 server = server.route("GET", "/", func(req) { return asset(req, "ui/index.html", "text/html; charset=utf-8") })
 server = server.route("GET", "/app.js", func(req) { return asset(req, "ui/app.js", "text/javascript; charset=utf-8") })
 server = server.route("GET", "/cartographer.js", func(req) { return asset(req, "ui/cartographer.js", "text/javascript; charset=utf-8") })
+server = server.route("GET", "/command-center.js", func(req) { return asset(req, "ui/command-center.js", "text/javascript; charset=utf-8") })
+server = server.route("GET", "/review.js", func(req) { return asset(req, "ui/review.js", "text/javascript; charset=utf-8") })
 server = server.route("GET", "/app.css", func(req) { return asset(req, "ui/app.css", "text/css; charset=utf-8") })
 server = server.route("GET", "/v1/health", func(req) {
     if header(req, "host") != host { return problem(403, "invalid_host") }
@@ -1439,6 +1535,11 @@ server = server.route("GET", "/v1/alert-rules", admin_route(list_alert_rules, fa
 server = server.route("POST", "/v1/alert-rules", admin_route(update_alert_rule, true))
 server = server.route("GET", "/v1/alert-windows", admin_route(list_alert_windows, false))
 server = server.route("POST", "/v1/alert-windows", admin_route(update_alert_window, true))
+server = server.route("GET", "/v1/command", admin_route(command_snapshot, false))
+server = server.route("GET", "/v1/command/history", admin_route(command_history, false))
+server = server.route("GET", "/v1/command/layouts", admin_route(command_layouts, false))
+server = server.route("POST", "/v1/command/layouts", admin_route(save_command_layout, true))
+server = server.route("GET", "/v1/command/evidence", admin_route(command_evidence, false))
 server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics, false))
 server = server.route("POST", "/v1/storage", admin_route(storage, true))
 server = server.route("GET", "/v1/properties/floor-plan", admin_route(get_floor_plan, false))

@@ -33,3 +33,10 @@ CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id TEXT 
 CREATE INDEX IF NOT EXISTS workflow_run_history ON workflow_runs(started_at DESC,id);
 CREATE TABLE IF NOT EXISTS property_floor_plans (property_id TEXT PRIMARY KEY REFERENCES properties(id) ON DELETE CASCADE, jpeg TEXT NOT NULL, sha256 TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_camera_time ON events(camera_id,time DESC);
+CREATE TABLE IF NOT EXISTS command_layouts (id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, panels TEXT NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS command_ingest (camera_id TEXT NOT NULL REFERENCES cameras(id), hour INTEGER NOT NULL, frames INTEGER NOT NULL, payload_bytes INTEGER NOT NULL, process_ms INTEGER NOT NULL, battery_percent INTEGER, thermal_level INTEGER, sample_at INTEGER NOT NULL, PRIMARY KEY(camera_id,hour));
+CREATE INDEX IF NOT EXISTS command_ingest_hour ON command_ingest(hour);
+CREATE TABLE IF NOT EXISTS command_availability (camera_id TEXT NOT NULL REFERENCES cameras(id), hour INTEGER NOT NULL, samples INTEGER NOT NULL, fresh INTEGER NOT NULL, PRIMARY KEY(camera_id,hour));
+CREATE INDEX IF NOT EXISTS command_availability_hour ON command_availability(hour);
+CREATE TABLE IF NOT EXISTS command_storage (hour INTEGER PRIMARY KEY, sample_at INTEGER NOT NULL, bytes INTEGER NOT NULL, quota_bytes INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS events_frame_time ON events(frame_id,time);

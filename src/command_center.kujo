@@ -1,0 +1,91 @@
+from intelligence import quiet_baseline
+
+let panel_ids := ["status", "camera-health", "live-preview", "event-feed", "alerts", "findings", "coverage", "activity", "ingest", "storage", "correlation"]
+
+export func command_panels() { return panel_ids }
+
+export func layout_panels(input) {
+    if type_of(input) != "array" || len(input) != len(panel_ids) { return null }
+    mut seen := []
+    mut result := []
+    mut enabled := 0
+    for panel in input {
+        if type_of(panel) != "dict" || len(keys(panel)) != 3 || has_key(panel, "id") == 0 || has_key(panel, "width") == 0 || has_key(panel, "enabled") == 0 { return null }
+        let id := panel["id"]
+        let width := panel["width"]
+        if !contains(panel_ids, id) || contains(seen, id) || !contains(["standard", "wide"], width) || type_of(panel["enabled"]) != "bool" {
+            return null
+        }
+        if panel["enabled"] { enabled += 1 }
+        seen = push(seen, id)
+        result = push(result, {"id": id, "enabled": panel["enabled"], "width": width})
+    }
+    if enabled == 0 { return null }
+    return result
+}
+
+func hour_number(at) { return to_int(floor(at / 3600000.0)) }
+
+export func observe_ingest(db, camera, at, bytes, process, health) {
+    mut battery := null
+    mut thermal := null
+    if health["battery_percent"] >= 0 { battery = health["battery_percent"] }
+    if health["thermal"] >= 0 { thermal = health["thermal"] }
+    db_execute(db, "INSERT INTO command_ingest VALUES(?,?,1,?,?,?,?,?) ON CONFLICT(camera_id,hour) DO UPDATE SET frames=frames+1,payload_bytes=payload_bytes+excluded.payload_bytes,process_ms=process_ms+excluded.process_ms,battery_percent=coalesce(excluded.battery_percent,battery_percent),thermal_level=coalesce(excluded.thermal_level,thermal_level),sample_at=excluded.sample_at",
+        [camera, hour_number(at), bytes, process, battery, thermal, at])
+}
+
+export func sample_command(db, at, bytes, quota) {
+    let hour := hour_number(at)
+    db_execute(db, "INSERT INTO command_storage VALUES(?,?,?,?) ON CONFLICT(hour) DO UPDATE SET sample_at=excluded.sample_at,bytes=excluded.bytes,quota_bytes=excluded.quota_bytes", [hour, at, bytes, quota])
+    db_execute(db, "INSERT INTO command_availability SELECT id,?,1,CASE WHEN last_at>=? THEN 1 ELSE 0 END FROM cameras WHERE state='active' ON CONFLICT(camera_id,hour) DO UPDATE SET samples=samples+1,fresh=fresh+excluded.fresh", [hour, at - 4000])
+    db_execute(db, "DELETE FROM command_ingest WHERE hour<?", [hour - 744])
+    db_execute(db, "DELETE FROM command_availability WHERE hour<?", [hour - 744])
+    db_execute(db, "DELETE FROM command_storage WHERE hour<?", [hour - 744])
+}
+
+func baseline_history(db, camera, first, last) {
+    if camera == null { return [] }
+    let rows := db_query(db, "SELECT b.hour,b.motion_events FROM coverage b JOIN cameras c ON c.id=b.camera_id WHERE c.id=? AND c.source<>'fixture' AND b.frames>=120 AND b.hour>=? AND b.hour<=? ORDER BY b.hour", [camera, first - 672, last])
+    mut results := []
+    mut by_hour := {}
+    for row in rows {
+        let hour := row["hour"]
+        let key := to_string(hour % 24)
+        mut peers := []
+        if has_key(by_hour, key) != 0 { peers = by_hour[key] }
+        mut retained := []
+        mut values := []
+        for peer in peers {
+            if peer["hour"] >= hour - 672 {
+                retained = push(retained, peer)
+                values = push(values, peer["motion_events"])
+            }
+        }
+        if hour >= first {
+            let baseline := quiet_baseline(values, row["motion_events"])
+            results = push(results, {"time": hour * 3600000, "actual": row["motion_events"], "comparison": baseline})
+        }
+        by_hour[key] = push(retained, row)
+    }
+    return results
+}
+
+export func dashboard_history(db, camera, hours, at) {
+    let last := hour_number(at)
+    let first := max(0, last - hours + 1)
+    let since := first * 3600000
+    let recording := db_query(db, "SELECT received_at/3600000*3600000 AS time,count(*) AS retained_frames FROM frames WHERE recorded=1 AND received_at>=? AND received_at<? AND (? IS NULL OR camera_id=?) GROUP BY time ORDER BY time", [since, at, camera, camera])
+    let activity := db_query(db, "SELECT time/3600000*3600000 AS bucket,sum(CASE WHEN kind='motion' THEN 1 ELSE 0 END) AS motion_events,sum(CASE WHEN kind='object' THEN coalesce(json_array_length(json_extract(detail,'$.objects')),0) ELSE 0 END) AS object_detections FROM events WHERE time>=? AND time<? AND kind IN ('motion','object') AND (? IS NULL OR camera_id=?) GROUP BY bucket ORDER BY bucket", [since, at, camera, camera])
+    let zones := db_query(db, "SELECT e.camera_id,c.name,json_extract(e.detail,'$.zone') AS zone,count(*) AS observations FROM events e JOIN cameras c ON c.id=e.camera_id WHERE e.time>=? AND e.time<? AND e.kind='motion' AND json_type(e.detail,'$.zone')='text' AND (? IS NULL OR e.camera_id=?) GROUP BY e.camera_id,zone ORDER BY observations DESC,c.name,zone LIMIT 32", [since, at, camera, camera])
+    let ingest := db_query(db, "SELECT hour*3600000 AS time,sum(frames) AS accepted_frames,sum(payload_bytes) AS jpeg_payload_bytes,sum(process_ms)*1.0/sum(frames) AS mean_processing_ms,max(sample_at) AS sample_at FROM command_ingest WHERE hour>=? AND hour<=? AND (? IS NULL OR camera_id=?) GROUP BY hour ORDER BY hour", [first, last, camera, camera])
+    mut device_health := []
+    if camera != null {
+        device_health = db_query(db, "SELECT hour*3600000 AS time,battery_percent,thermal_level,sample_at FROM command_ingest WHERE camera_id=? AND hour>=? AND hour<=? ORDER BY hour", [camera, first, last])
+    }
+    let availability := db_query(db, "SELECT hour*3600000 AS time,sum(samples) AS samples,sum(fresh) AS fresh_samples FROM command_availability WHERE hour>=? AND hour<=? AND (? IS NULL OR camera_id=?) GROUP BY hour ORDER BY hour", [first, last, camera, camera])
+    let storage := db_query(db, "SELECT hour*3600000 AS time,sample_at,bytes,quota_bytes FROM command_storage WHERE hour>=? AND hour<=? ORDER BY hour", [first,last])
+    return {"schema": "watchtower.command-history/v1", "camera_id": camera, "from": since, "to": at, "bucket_ms": 3600000,
+        "recording": recording, "activity": activity, "zones": zones, "ingest": ingest, "device_health": device_health, "availability": availability,
+        "storage": storage, "baseline": baseline_history(db, camera, first, last)}
+}
