@@ -1,0 +1,35 @@
+from src.reports import build_report, render_report, report_catalog, scheduled_period, redact_report, packwrite_report
+
+let ms := 86400000
+let daily := scheduled_period(15 * ms + 7 * 3600000, "daily", 1, 8)
+assert(daily["from"] == 13 * ms && daily["to"] == 14 * ms, "daily rollover before schedule hour")
+let weekly := scheduled_period(12 * ms + 9 * 3600000, "weekly", 1, 8)
+assert(weekly["from"] == 4 * ms && weekly["to"] == 11 * ms, "weekly reports use most recent completed UTC period")
+
+let db := db_connect("sqlite", ":memory:")
+for sql in split(read_file("src/schema.sql"), ";") {
+    if len(trim(sql)) > 0 { db_execute(db, sql, []) }
+}
+db_execute(db, "ALTER TABLE cameras ADD COLUMN outage INTEGER NOT NULL DEFAULT 0", [])
+db_execute(db, "INSERT INTO cameras(id,name,source,credential,state) VALUES('c1','=1+2 <fixture>','fixture','x','active')", [])
+db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES('test','c1',1000,'frame','motion',?)", [to_json({"zone":"Yard"})])
+db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES('object','c1',2000,'frame','object',?)",
+    [to_json({"objects":[{"label":"person","confidence":0.9,"zones":["Yard"]}]})])
+for item in report_catalog() {
+    let report := build_report(db, ".", item["kind"], "c1", 0, ms, ms)
+    assert(report["schema"] == "watchtower.report/v1" && len(report["sections"]) > 0, "each report type builds")
+    if item["kind"] == "zones" { assert(len(report["sections"][0]["rows"]) == 2, "motion and object zone summaries") }
+    if item["kind"] == "objects" { assert(report["sections"][2]["rows"][0]["class"] == "person", "classes are summarized") }
+}
+let report := build_report(db, ".", "motion", "c1", 0, ms, ms)
+assert(report["sections"][0]["rows"][0]["observations"] == 1, "motion count")
+assert(contains(render_report(report, "json"), "watchtower.report/v1"), "JSON envelope")
+assert(contains(render_report(report, "html"), "&lt;fixture&gt;"), "HTML encodes text")
+assert(contains(render_report(report, "markdown"), "# Motion Activity Report"), "Markdown heading")
+assert(contains(render_report(report, "csv"), "'=1+2"), "CSV neutralizes formula-looking camera labels")
+let redacted := redact_report(report, 15)
+assert(redacted["camera_id"] == "Camera 1", "stable report-local alias")
+let brief := packwrite_report(redacted)
+assert(contains(brief, "&lt;fixture&gt;") == 0 && contains(brief, "| c1 |") == 0, "PackWrite omits original names and camera ids")
+db_close(db)
+print("Reporting evaluation passed")

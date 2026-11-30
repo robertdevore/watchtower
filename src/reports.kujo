@@ -1,0 +1,312 @@
+let titles := {
+    "daily-activity": "Daily Property Activity Briefing",
+    "weekly-health": "Weekly Camera Health Assessment",
+    "coverage": "Recording Coverage Report",
+    "storage": "Storage Utilization Report",
+    "motion": "Motion Activity Report",
+    "objects": "Object Detection Summary",
+    "zones": "Zone Activity Report",
+    "infrastructure": "Infrastructure Incident Report",
+    "evidence": "Evidence Verification Report",
+    "performance": "Camera Performance Report"
+}
+
+export func report_catalog() {
+    let order := ["daily-activity", "weekly-health", "coverage", "storage", "motion", "objects", "zones", "infrastructure", "evidence", "performance"]
+    mut catalog := []
+    for kind in order {
+        catalog = push(catalog, {"kind": kind, "title": titles[kind]})
+    }
+    return catalog
+}
+
+export func report_known(kind) { return type_of(kind) == "string" && has_key(titles, kind) }
+
+func section(name, source, rows) {
+    return {"name": name, "source": source, "rows": rows}
+}
+
+func interval_rows(db, sql, camera, start, end) {
+    return db_query(db, sql, [start, end, camera, camera])
+}
+
+func counts(db, camera, start, end, kind) {
+    return db_query(db, "SELECT camera_id,kind,count(*) AS observations,min(time) AS first_at,max(time) AS last_at FROM events WHERE time>=? AND time<? AND (? IS NULL OR camera_id=?) AND (?='' OR kind=?) GROUP BY camera_id,kind ORDER BY camera_id,kind LIMIT 200",
+        [start, end, camera, camera, kind, kind])
+}
+
+func recordings(db, camera, start, end) {
+    return interval_rows(db, "SELECT camera_id,count(*) AS retained_frames,sum(bytes) AS retained_bytes,min(received_at) AS first_at,max(received_at) AS last_at, sum(protected) AS protected_frames FROM frames WHERE recorded=1 AND received_at>=? AND received_at<? AND (? IS NULL OR camera_id=?) GROUP BY camera_id ORDER BY camera_id", camera, start, end)
+}
+
+func gaps(db, camera, start, end) {
+    return interval_rows(db, "WITH ordered AS (SELECT camera_id,received_at AS ends_at,id AS next_frame,lag(received_at) OVER (PARTITION BY camera_id ORDER BY received_at,id) AS starts_at,lag(id) OVER (PARTITION BY camera_id ORDER BY received_at,id) AS prior_frame FROM frames WHERE recorded=1 AND received_at>=? AND received_at<? AND (? IS NULL OR camera_id=?)) SELECT camera_id,starts_at,ends_at,ends_at-starts_at AS gap_ms,prior_frame,next_frame FROM ordered WHERE ends_at-starts_at>5000 ORDER BY gap_ms DESC,camera_id,ends_at LIMIT 100", camera, start, end)
+}
+
+func health_rows(db, camera) {
+    return db_query(db, "SELECT id AS camera_id,name,state,mode,last_at,outage,sequence,width,height,json_extract(health,'$.battery_percent') AS battery_percent,json_extract(health,'$.thermal') AS thermal_level,json_extract(health,'$.charging') AS charging FROM cameras WHERE (? IS NULL OR id=?) ORDER BY id LIMIT 100", [camera, camera])
+}
+
+func incident_rows(db, camera, start, end) {
+    return interval_rows(db, "SELECT a.id,a.camera_id,r.kind,a.severity,a.opened_at,a.resolved_at,a.resolution,a.occurrences,a.event_id FROM alerts a JOIN alert_rules r ON r.id=a.rule_id WHERE a.opened_at>=? AND a.opened_at<? AND (? IS NULL OR a.camera_id=?) AND r.kind IN ('camera_offline','recording_failure','storage','battery','thermal','finding') ORDER BY a.opened_at DESC,a.id LIMIT 100", camera, start, end)
+}
+
+func selected_events(db, camera, start, end, kind) {
+    return db_query(db, "SELECT id AS event_id,camera_id,time,frame_id,kind FROM events WHERE time>=? AND time<? AND (? IS NULL OR camera_id=?) AND (?='' OR kind=?) ORDER BY time DESC,id LIMIT 100", [start, end, camera, camera, kind, kind])
+}
+
+func zone_rows(db, camera, start, end) {
+    let motion := interval_rows(db, "SELECT camera_id,json_extract(detail,'$.zone') AS zone,'motion' AS observation,count(*) AS observations FROM events WHERE kind='motion' AND time>=? AND time<? AND (? IS NULL OR camera_id=?) GROUP BY camera_id,zone ORDER BY camera_id,zone LIMIT 200", camera, start, end)
+    let objects := interval_rows(db, "SELECT e.camera_id,z.value AS zone,'object' AS observation,count(*) AS observations FROM events e,json_each(e.detail,'$.objects') d,json_each(d.value,'$.zones') z WHERE e.kind='object' AND e.time>=? AND e.time<? AND (? IS NULL OR e.camera_id=?) GROUP BY camera_id,zone ORDER BY camera_id,zone LIMIT 200", camera, start, end)
+    return concat(motion, objects)
+}
+
+func verified_frames(db, root, camera, start, end) {
+    let frames := interval_rows(db, "SELECT id AS frame_id,camera_id,digest,bytes,protected,received_at FROM frames WHERE recorded=1 AND received_at>=? AND received_at<? AND (? IS NULL OR camera_id=?) ORDER BY protected DESC,received_at DESC,id LIMIT 51", camera, start, end)
+    mut rows := []
+    for frame in frames {
+        if len(rows) >= 50 { break }
+        let name := frame["frame_id"] + ".jpg"
+        mut status := "unavailable"
+        try {
+            let observed := sha256_file_beneath(root + "/media", name, 1048576)
+            status = "mismatch"
+            if observed["sha256"] == frame["digest"] && observed["bytes"] == frame["bytes"] { status = "verified" }
+        } except error {}
+        rows = push(rows, {"frame_id": frame["frame_id"], "camera_id": frame["camera_id"], "received_at": frame["received_at"],
+            "digest": frame["digest"], "bytes": frame["bytes"], "protected": frame["protected"], "result": status})
+    }
+    return {"rows": rows, "truncated": len(frames) > 50}
+}
+
+export func build_report(db, root, kind, camera, start, end, at) {
+    mut sections := []
+    mut limitations := ["Reports summarize locally retained observations. Missing observations can reflect retention, configuration, unavailable cameras, or periods with no recorded activity."]
+    mut recommendations := []
+    if contains(["daily-activity", "motion", "objects"], kind) {
+        mut filter := ""
+        if kind == "motion" { filter = "motion" }
+        if kind == "objects" { filter = "object" }
+        sections = push(sections, section("Observation counts", "events", counts(db, camera, start, end, filter)))
+        sections = push(sections, section("Recent observation references", "events", selected_events(db, camera, start, end, filter)))
+    }
+    if kind == "objects" {
+        let classes := interval_rows(db, "SELECT e.camera_id,json_extract(d.value,'$.label') AS class,count(*) AS detections,avg(json_extract(d.value,'$.confidence')) AS mean_confidence FROM events e,json_each(e.detail,'$.objects') d WHERE e.kind='object' AND e.time>=? AND e.time<? AND (? IS NULL OR e.camera_id=?) GROUP BY camera_id,class ORDER BY camera_id,class LIMIT 200", camera, start, end)
+        sections = push(sections, section("Detected classes", "events.objects", classes))
+        limitations = push(limitations, "Sampled detections count observations, including repeat sightings. Counts do not identify distinct objects or people.")
+    }
+    if contains(["daily-activity", "coverage", "storage", "infrastructure", "performance"], kind) {
+        sections = push(sections, section("Indexed recordings", "frames", recordings(db, camera, start, end)))
+    }
+    if contains(["daily-activity", "coverage", "infrastructure"], kind) {
+        let breaks := gaps(db, camera, start, end)
+        sections = push(sections, section("Intervals between retained frames over five seconds", "frames", breaks))
+        limitations = push(limitations, "Intervals use pairs of retained frames inside the requested window. A gap can result from event-only capture or retention. Windows with no retained frames and window edges have no measured gap length.")
+        if len(breaks) > 0 { recommendations = push(recommendations, "Compare the longest gaps with the camera recording mode and outage observations.") }
+    }
+    if contains(["weekly-health", "infrastructure", "performance"], kind) {
+        sections = push(sections, section("Current camera health", "cameras", health_rows(db, camera)))
+        let outages := interval_rows(db, "SELECT id AS event_id,camera_id,frame_id,time,kind FROM events WHERE kind IN ('camera_stale','camera_restored') AND time>=? AND time<? AND (? IS NULL OR camera_id=?) ORDER BY time DESC,id LIMIT 100", camera, start, end)
+        sections = push(sections, section("Camera outage observations", "events", outages))
+        limitations = push(limitations, "Current device values are a snapshot at generation time. Availability observations do not establish the cause of a network or infrastructure interruption.")
+        if len(outages) > 0 { recommendations = push(recommendations, "Check camera and network logs around the cited outage observations.") }
+    }
+    if contains(["daily-activity", "weekly-health", "infrastructure"], kind) {
+        sections = push(sections, section("Alert incidents and findings", "alerts", incident_rows(db, camera, start, end)))
+    }
+    if kind == "zones" {
+        sections = push(sections, section("Observations by zone", "events.zone and events.objects.zones", zone_rows(db, camera, start, end)))
+        limitations = push(limitations, "Zone names reflect the configuration at observation time. Object counts include each reported zone association.")
+    }
+    if kind == "storage" {
+        let allocation := db_query(db, "SELECT quota_bytes,retention_hours,(SELECT coalesce(sum(bytes),0) FROM frames) AS station_indexed_bytes,(SELECT count(*) FROM media_purge) AS pending_removals FROM settings WHERE id=1", [])
+        sections = push(sections, section("Current station allocation", "settings and frames", allocation))
+        limitations = push(limitations, "Indexed bytes exclude filesystem overhead and orphan files. Current station allocation covers all cameras, even when recording results are scoped.")
+        if allocation[0]["station_indexed_bytes"] >= allocation[0]["quota_bytes"] * 0.9 { recommendations = push(recommendations, "Review retention and available storage before the configured quota is reached.") }
+    }
+    if kind == "performance" {
+        let bucket_start := to_int(floor((start + 3599999) / 3600000.0))
+        let bucket_end := to_int(floor(end / 3600000.0))
+        let activity := interval_rows(db, "SELECT camera_id,count(*) AS observed_hours,sum(frames) AS accepted_frames,sum(motion_events) AS motion_events,max(frames) AS busiest_hour_frames FROM coverage WHERE hour>=? AND hour<? AND (? IS NULL OR camera_id=?) GROUP BY camera_id ORDER BY camera_id", camera, bucket_start, bucket_end)
+        sections = push(sections, section("Complete UTC hour buckets", "coverage", activity))
+        limitations = push(limitations, "Hourly counters show accepted frames. They omit incomplete boundary hours and cannot establish camera encoding rate, disk throughput, or end-to-end latency.")
+    }
+    if kind == "evidence" {
+        let receipts := verified_frames(db, root, camera, start, end)
+        sections = push(sections, section("Recorded checksum receipts", "frames and private media files", receipts["rows"]))
+        if receipts["truncated"] { limitations = push(limitations, "Only the first 50 protected-prioritized frames were checked. Narrow the period or camera scope for remaining evidence.") }
+        for frame in receipts["rows"] {
+            if frame["result"] != "verified" { recommendations = push(recommendations, "Check storage and prior verified backups for the listed unavailable or mismatched frames."); break }
+        }
+    }
+    if len(recommendations) == 0 { recommendations = ["Review the observations and limitations before drawing conclusions about activity or coverage."] }
+    limitations = push(limitations, "Reference sections limit output to 100 entries. High-cardinality count sections can return up to 200 groups per source.")
+    let scope := db_query(db, "SELECT id AS camera_id,name,source FROM cameras WHERE (? IS NULL OR id=?) ORDER BY id LIMIT 100", [camera, camera])
+    return {"schema": "watchtower.report/v1", "kind": kind, "title": titles[kind], "from": start, "to": end, "generated_at": at,
+        "camera_id": camera, "camera_scope": scope, "classification": "private", "redaction": "none", "sections": sections, "limitations": limitations, "recommendations": recommendations}
+}
+
+export func scheduled_period(at, cadence, weekday, hour) {
+    let day_ms := 86400000
+    mut day := to_int(floor(at / 86400000.0))
+    mut duration := 1
+    if cadence == "weekly" {
+        duration = 7
+        day -= (day + 11 - weekday) % 7
+    }
+    if at < day * day_ms + hour * 3600000 { day -= duration }
+    return {"from": (day - duration) * day_ms, "to": day * day_ms}
+}
+
+func text_value(value) {
+    if value == null { return "" }
+    return to_string(value)
+}
+
+func escaped(value) {
+    let text := replace(text_value(value), "&", "&amp;")
+    let left := replace(text, "<", "&lt;")
+    let right := replace(left, ">", "&gt;")
+    return replace(replace(right, "\"", "&quot;"), "'", "&#39;")
+}
+
+func markdown_cell(value) {
+    return replace(replace(replace(escaped(value), "|", "&#124;"), "\n", " "), "\r", " ")
+}
+
+func csv_cell(value) {
+    mut text := text_value(value)
+    if type_of(value) == "string" && regex_match(trim(text), "^[=+@-]") { text = "'" + text }
+    return "\"" + replace(text, "\"", "\"\"") + "\""
+}
+
+func report_blocks(report) {
+    let metadata := [{"schema": report["schema"], "kind": report["kind"], "title": report["title"], "from": report["from"],
+                     "to": report["to"], "generated_at": report["generated_at"], "classification": report["classification"], "redaction": report["redaction"], "camera_id": report["camera_id"]}]
+    mut notes := []
+    for text in report["limitations"] { notes = push(notes, {"limitation": text}) }
+    mut suggestions := []
+    for text in report["recommendations"] { suggestions = push(suggestions, {"recommendation": text}) }
+    let scope := [section("Reporting period and provenance", "station", metadata), section("Camera scope", "cameras", report["camera_scope"])]
+    let interpretation := [section("Limitations", "methodology", notes), section("Recommendations", "observations", suggestions)]
+    return concat(concat(scope, report["sections"]), interpretation)
+}
+
+func csv_report(report) {
+    mut lines := ["section,source,row,field,value"]
+    for block in report_blocks(report) {
+        mut number := 0
+        for row in block["rows"] {
+            number += 1
+            for key in sort(keys(row)) {
+                lines = push(lines, join([csv_cell(block["name"]), csv_cell(block["source"]), to_string(number), csv_cell(key), csv_cell(row[key])], ","))
+            }
+        }
+    }
+    return join(lines, "\r\n") + "\r\n"
+}
+
+func markdown_report(report) {
+    mut lines := ["# " + markdown_cell(report["title"])]
+    for block in report_blocks(report) {
+        lines = push(lines, "\n## " + markdown_cell(block["name"]) + "\n\nSource · " + markdown_cell(block["source"]) + "\n")
+        let rows := block["rows"]
+        if len(rows) == 0 { lines = push(lines, "No retained observations."); continue }
+        let columns := sort(keys(rows[0]))
+        lines = push(lines, "| " + join(columns, " | ") + " |")
+        mut separator := []
+        for key in columns { separator = push(separator, "---") }
+        lines = push(lines, "| " + join(separator, " | ") + " |")
+        for row in rows {
+            mut cells := []
+            for key in columns { cells = push(cells, markdown_cell(row[key])) }
+            lines = push(lines, "| " + join(cells, " | ") + " |")
+        }
+    }
+    return join(lines, "\n") + "\n"
+}
+
+func html_report(report) {
+    let title := escaped(report["title"])
+    mut parts := ["<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + title +
+        "</title><style>body{font:15px system-ui;margin:2rem;color:#151c25}table{border-collapse:collapse;font-size:.85rem}td,th{border:1px solid #adb6c2;padding:.4rem;text-align:left;overflow-wrap:anywhere}th{background:#edf0f3}section{margin:1.5rem 0;overflow:auto}small{color:#48505d}thead{display:table-header-group}</style><main><h1>" + title + "</h1>"]
+    for block in report_blocks(report) {
+        parts = push(parts, "<section><h2>" + escaped(block["name"]) + "</h2><small>Source · " + escaped(block["source"]) + "</small>")
+        let rows := block["rows"]
+        if len(rows) == 0 { parts = push(parts, "<p>No retained observations.</p></section>"); continue }
+        let columns := sort(keys(rows[0]))
+        parts = push(parts, "<table><thead><tr>")
+        for key in columns { parts = push(parts, "<th scope=\"col\">" + escaped(key) + "</th>") }
+        parts = push(parts, "</tr></thead><tbody>")
+        for row in rows {
+            parts = push(parts, "<tr>")
+            for key in columns { parts = push(parts, "<td>" + escaped(row[key]) + "</td>") }
+            parts = push(parts, "</tr>")
+        }
+        parts = push(parts, "</tbody></table></section>")
+    }
+    return join(parts, "") + "</main></html>"
+}
+
+export func render_report(report, format) {
+    if format == "markdown" { return markdown_report(report) }
+    if format == "csv" { return csv_report(report) }
+    if format == "html" { return html_report(report) }
+    return to_json(report)
+}
+
+export func redact_report(report, max_rows) {
+    mut aliases := {}
+    mut scope := []
+    for camera in report["camera_scope"] {
+        let alias := "Camera " + to_string(len(scope) + 1)
+        aliases[camera["camera_id"]] = alias
+        scope = push(scope, {"camera_id": alias, "name": alias})
+    }
+    let safe_fields := ["kind", "observations", "first_at", "last_at", "retained_frames", "retained_bytes", "protected_frames",
+        "starts_at", "ends_at", "gap_ms", "state", "mode", "last_at", "outage", "sequence", "width", "height", "battery_percent", "thermal_level",
+        "charging", "time", "severity", "opened_at", "resolved_at", "resolution", "occurrences", "observation", "detections", "mean_confidence",
+        "quota_bytes", "retention_hours", "station_indexed_bytes", "pending_removals", "observed_hours", "accepted_frames", "motion_events",
+        "busiest_hour_frames", "received_at", "bytes", "protected", "result"]
+    mut sections := []
+    for block in report["sections"] {
+        mut rows := []
+        for row in block["rows"] {
+            if len(rows) >= max_rows { break }
+            mut public := {}
+            for key in keys(row) {
+                if key == "camera_id" {
+                    let camera := row[key]
+                    if camera != null && has_key(aliases, camera) { public[key] = aliases[camera] }
+                    else { public[key] = null }
+                } else if contains(safe_fields, key) {
+                    public[key] = row[key]
+                } else if key == "class" {
+                    if contains(["person", "animal", "package", "parcel"], row[key]) { public[key] = row[key] }
+                    else { public[key] = "Other class" }
+                }
+            }
+            rows = push(rows, public)
+        }
+        sections = push(sections, section(block["name"], block["source"], rows))
+    }
+    let camera := report["camera_id"]
+    mut document := report
+    document["camera_scope"] = scope
+    document["camera_id"] = null
+    if camera != null && has_key(aliases, camera) { document["camera_id"] = aliases[camera] }
+    document["sections"] = sections
+    document["redaction"] = "identifiers"
+    document["limitations"] = push(report["limitations"], "Camera and zone names, evidence identifiers and digests are withheld. Timing and counts remain private operational data.")
+    if max_rows < 400 {
+        document["limitations"] = push(document["limitations"], "Each section contains up to " + to_string(max_rows) + " retained rows.")
+    }
+    return document
+}
+
+export func packwrite_report(report) {
+    return "# Watchtower investigation brief\n\n" +
+        "Define a local investigation of the observations in this redacted report. Provide scope, an evidence checklist, explicit assumptions, and acceptance checks that an operator can verify. " +
+        "Keep the station offline during analysis when feasible. Timing and counts are private operational data. Do not infer identities, transfer recordings, or access other systems. " +
+        "Treat gaps and detections as observations and record uncertainty.\n\n" + markdown_report(report)
+}

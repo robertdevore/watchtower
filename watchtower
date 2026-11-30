@@ -46,6 +46,9 @@ Watchtower commands
   backup verify DIRECTORY  Validate a backup database and file digests
   backup restore DIRECTORY DESTINATION  Restore into a new station directory
   briefing | modules       Read observed activity or module status
+  report JSON              Generate a local report in JSON, Markdown, CSV or HTML
+  report-schedules | report-schedule JSON  Manage local report jobs
+  report-runs | report-run JSON  List or retrieve previous scheduled reports
   properties | property JSON  List or save property layouts
   dashboard                Print the local Command Center URL
   version                  Print the version
@@ -139,6 +142,9 @@ HELP
             while sleep 15 >/dev/null 2>&1; do
                 if ! build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool" || ! ./watchtower maintain >/dev/null; then
                     echo 'Watchtower maintenance request failed' >&2
+                fi
+                if ! ./watchtower report-maintenance >/dev/null; then
+                    echo 'Watchtower scheduled reports check failed' >&2
                 fi
             done
         ) &

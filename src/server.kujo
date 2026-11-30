@@ -1,4 +1,5 @@
 from motion import movement
+from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
 from intelligence import quiet_baseline, associate_detections
 
@@ -10,7 +11,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 5 { throw("station data requires a newer Watchtower release") }
+if storage_version > 6 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -30,7 +31,7 @@ add_column("cameras", "last_object", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "outage", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "capture_policy_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
-db_execute(setup_db, "PRAGMA user_version=5", [])
+db_execute(setup_db, "PRAGMA user_version=6", [])
 let vision_available := file_exists("build/watchtower-vision")
 
 db_close(setup_db)
@@ -860,6 +861,138 @@ func findings(db, now) {
     return answer
 }
 
+let report_formats := {"json": "application/json", "markdown": "text/markdown; charset=utf-8", "csv": "text/csv; charset=utf-8", "html": "text/html; charset=utf-8", "packwrite": "text/markdown; charset=utf-8"}
+
+func report_response(report, format, redaction) {
+    mut document := report
+    if format == "packwrite" {
+        let brief := packwrite_report(redact_report(document, 15))
+        return headers(set_headers(http_response(200, brief), {"Content-Type": report_formats[format], "Content-Disposition": "attachment; filename=MEGA_PROMPT.md"}))
+    }
+    if redaction == "identifiers" { document = redact_report(report, 400) }
+    if format == "json" { return json(200, document) }
+    mut suffix := format
+    if format == "markdown" { suffix = "md" }
+    let response := http_response(200, render_report(document, format))
+    return headers(set_headers(response, {"Content-Type": report_formats[format], "Content-Disposition": "attachment; filename=watchtower-" + document["kind"] + "." + suffix}))
+}
+
+func report_camera(db, id) {
+    return id == null || (valid_id(id) && one(db, "SELECT id FROM cameras WHERE id=?", [id]) != null)
+}
+
+func collect_report(db, kind, camera, start, end, at) {
+    db_begin(db)
+    try {
+        let result := build_report(db, root, kind, camera, start, end, at)
+        db_commit(db)
+        return result
+    } except error {
+        db_rollback(db)
+        throw("report_generation_failed")
+    }
+}
+
+func generate_report(db, req) {
+    let data := read_json(req)
+    let kind := field(data, "kind", "")
+    let camera := field(data, "camera_id", null)
+    let format := field(data, "format", "json")
+    let redaction := field(data, "redaction", "none")
+    let at := current_timestamp()
+    if !report_known(kind) || !contains(keys(report_formats), format) || !contains(["none","identifiers"], redaction) { return problem(400, "invalid_report_type_or_format") }
+    if !report_camera(db, camera) { return problem(400, "invalid_report_camera") }
+    let end := field(data, "to", at)
+    if !bounded_int(end, 1, at) { return problem(400, "invalid_report_period") }
+    mut duration := 86400000
+    if kind == "weekly-health" { duration = 604800000 }
+    let start := field(data, "from", end - duration)
+    if !bounded_int(start, 0, end - 1) || end - start > 2678400000 { return problem(400, "invalid_report_period") }
+    return report_response(collect_report(db, kind, camera, start, end, at), format, redaction)
+}
+
+func report_schedules(db, req) {
+    let schedules := db_query(db, "SELECT s.*,(SELECT max(generated_at) FROM report_runs r WHERE r.schedule_id=s.id) AS last_run,(SELECT status FROM report_runs r WHERE r.schedule_id=s.id ORDER BY period_to DESC LIMIT 1) AS last_status FROM report_schedules s ORDER BY s.created_at,s.id", [])
+    let camera_choices := db_query(db, "SELECT id,name,state FROM cameras ORDER BY name,id LIMIT 100", [])
+    return json(200, {"types": report_catalog(), "schedules": schedules, "cameras": camera_choices})
+}
+
+func save_report_schedule(db, req) {
+    let data := read_json(req)
+    let action := field(data, "action", "create")
+    if action == "set_enabled" {
+        let id := field(data, "id", "")
+        let enabled := field(data, "enabled", -1)
+        if !valid_id(id) || !bounded_int(enabled, 0, 1) { return problem(400, "invalid_report_schedule") }
+        let current := one(db, "SELECT enabled FROM report_schedules WHERE id=?", [id])
+        if current == null { return problem(404, "report_schedule_unavailable") }
+        if enabled == 1 && current["enabled"] == 0 && one(db, "SELECT count(*) AS count FROM report_schedules WHERE enabled=1", [])["count"] >= 32 {
+            return problem(409, "report_schedule_limit")
+        }
+        db_execute(db, "UPDATE report_schedules SET enabled=? WHERE id=?", [enabled, id])
+        return json(200, {"id": id, "enabled": enabled})
+    }
+    let name := field(data, "name", "")
+    let kind := field(data, "kind", "")
+    let camera := field(data, "camera_id", null)
+    let cadence := field(data, "cadence", "daily")
+    let weekday := field(data, "weekday", 1)
+    let hour := field(data, "hour", 8)
+    if action != "create" || !valid_string(name, 1, 80) || !report_known(kind) || !report_camera(db, camera) ||
+       !contains(["daily", "weekly"], cadence) || !bounded_int(weekday, 0, 6) || !bounded_int(hour, 0, 23) {
+        return problem(400, "invalid_report_schedule")
+    }
+    if one(db, "SELECT count(*) AS count FROM report_schedules WHERE enabled=1", [])["count"] >= 32 {
+        return problem(409, "report_schedule_limit")
+    }
+    let id := identifier()
+    db_execute(db, "INSERT INTO report_schedules VALUES(?,?,?,?,?,?,?,1,?)",
+        [id, trim(name), kind, camera, cadence, weekday, hour, current_timestamp()])
+    return json(201, {"id": id, "destination": "station"})
+}
+
+func list_report_runs(db, req) {
+    return json(200, {"runs": db_query(db, "SELECT r.id,r.schedule_id,s.name,s.kind,r.period_from,r.period_to,r.generated_at,r.status,r.error FROM report_runs r JOIN report_schedules s ON r.schedule_id=s.id ORDER BY r.generated_at DESC,r.id LIMIT 100", [])})
+}
+
+func get_report_run(db, req) {
+    let data := read_json(req)
+    let id := field(data, "id", "")
+    let format := field(data, "format", "json")
+    let redaction := field(data, "redaction", "none")
+    if !valid_id(id) || !contains(keys(report_formats), format) || !contains(["none","identifiers"], redaction) { return problem(400, "invalid_report_run") }
+    let row := one(db, "SELECT status,document FROM report_runs WHERE id=?", [id])
+    if row == null || row["status"] != "complete" { return problem(404, "report_unavailable") }
+    return report_response(parse_json(row["document"]), format, redaction)
+}
+
+func run_due_reports(db, req) {
+    let at := current_timestamp()
+    let schedules := db_query(db, "SELECT * FROM report_schedules WHERE enabled=1 ORDER BY created_at,id LIMIT 32", [])
+    mut generated := 0
+    mut failed := 0
+    mut attempts := 0
+    for schedule in schedules {
+        if attempts >= 2 { break }
+        let id := schedule["id"]
+        let period := scheduled_period(at, schedule["cadence"], schedule["weekday"], schedule["hour"])
+        let start := period["from"]
+        let end := period["to"]
+        if one(db, "SELECT id FROM report_runs WHERE schedule_id=? AND period_to=?", [id, end]) != null { continue }
+        attempts += 1
+        mut document := null
+        try { document = to_json(collect_report(db, schedule["kind"], schedule["camera_id"], start, end, at)) } except error {}
+        if document != null {
+            db_execute(db, "INSERT OR IGNORE INTO report_runs SELECT ?,?,?,?,?,'complete',?,NULL WHERE EXISTS(SELECT 1 FROM report_schedules WHERE id=? AND enabled=1)", [identifier(), id, start, end, at, document, id])
+            generated += one(db, "SELECT changes() AS n", [])["n"]
+        } else {
+            db_execute(db, "INSERT OR IGNORE INTO report_runs SELECT ?,?,?,?,?,'failed',NULL,'generation_failed' WHERE EXISTS(SELECT 1 FROM report_schedules WHERE id=? AND enabled=1)", [identifier(), id, start, end, at, id])
+            failed += one(db, "SELECT changes() AS n", [])["n"]
+        }
+    }
+    return json(200, {"generated": generated, "failed": failed})
+}
+
 func maintain(db, req) {
     let now := current_timestamp()
     let limits := settings(db)
@@ -891,6 +1024,7 @@ func maintain(db, req) {
     summarize_alerts(db, now)
     db_execute(db, "DELETE FROM alert_windows WHERE ends_at<?", [now - 2592000000])
     db_execute(db, "DELETE FROM alerts WHERE resolved_at<?", [now - 7776000000])
+    db_execute(db, "DELETE FROM report_runs WHERE generated_at<?", [now - 7776000000])
     db_execute(db, "DELETE FROM coverage WHERE hour<?", [to_int(floor(now / 3600000.0)) - 744])
     db_execute(db, "DELETE FROM events WHERE time<? AND NOT EXISTS(SELECT 1 FROM frames f WHERE f.id=events.frame_id AND f.protected=1)", [now - 2592000000])
     db_execute(db, "DELETE FROM audit WHERE time<?", [now - 7776000000])
@@ -958,6 +1092,12 @@ server = server.route("POST", "/v1/storage", admin_route(storage, true))
 server = server.route("GET", "/v1/properties", admin_route(properties, false))
 server = server.route("POST", "/v1/properties", admin_route(save_property, true))
 server = server.route("GET", "/v1/intelligence", admin_route(briefing, false))
+server = server.route("POST", "/v1/reports", admin_route(generate_report, false))
+server = server.route("GET", "/v1/report-schedules", admin_route(report_schedules, false))
+server = server.route("POST", "/v1/report-schedules", admin_route(save_report_schedule, true))
+server = server.route("GET", "/v1/report-runs", admin_route(list_report_runs, false))
+server = server.route("POST", "/v1/report-runs", admin_route(get_report_run, false))
+server = server.route("POST", "/v1/report-maintenance", admin_route(run_due_reports, false))
 server = server.route("POST", "/v1/maintenance", admin_route(maintain, true))
 server = server.route("GET", "/v1/modules", admin_route(modules, false))
 server.listen()

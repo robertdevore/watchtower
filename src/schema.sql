@@ -23,3 +23,7 @@ CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, rule_id TEXT NOT NULL RE
 CREATE UNIQUE INDEX IF NOT EXISTS alert_one_active_group ON alerts(rule_id,ifnull(camera_id,''),group_key) WHERE resolved_at IS NULL;
 CREATE INDEX IF NOT EXISTS alert_history ON alerts(last_seen DESC,id);
 CREATE INDEX IF NOT EXISTS alert_incident ON alerts(rule_id,camera_id,group_key,last_seen DESC);
+CREATE INDEX IF NOT EXISTS frames_report_time ON frames(recorded,received_at,camera_id);
+CREATE TABLE IF NOT EXISTS report_schedules (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, camera_id TEXT REFERENCES cameras(id), cadence TEXT NOT NULL, weekday INTEGER NOT NULL, hour INTEGER NOT NULL, enabled INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS report_runs (id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL REFERENCES report_schedules(id), period_from INTEGER NOT NULL, period_to INTEGER NOT NULL, generated_at INTEGER NOT NULL, status TEXT NOT NULL, document TEXT, error TEXT, UNIQUE(schedule_id,period_to));
+CREATE INDEX IF NOT EXISTS report_run_history ON report_runs(generated_at DESC,id);
