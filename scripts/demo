@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ -x build/watchtower-native ]] || scripts/build-native
+mkdir -p build
+export WATCHTOWER_DATA=$(mktemp -d "$PWD/build/demo.XXXXXXXX")
+export WATCHTOWER_PORT=${WATCHTOWER_DEMO_PORT:-8782}
+unset WATCHTOWER_LAN
+./watchtower init >/dev/null
+watched=()
+stop_demo() {
+    for pid in "${watched[@]}"; do kill "$pid" 2>/dev/null || true; done
+    for pid in "${watched[@]}"; do wait "$pid" 2>/dev/null || true; done
+}
+trap stop_demo EXIT
+trap 'exit 0' INT TERM
+./watchtower start >"$WATCHTOWER_DATA/station.log" 2>&1 &
+watched+=("$!")
+ready=0
+for attempt in {1..40}; do
+    if ./watchtower status >/dev/null 2>&1; then ready=1; break; fi
+    sleep .1
+done
+if (( ready == 0 )); then
+    echo "Demo station did not become ready. See $WATCHTOWER_DATA/station.log" >&2
+    exit 1
+fi
+
+for number in 1 2; do
+    offset=$(( number * 45 ))
+    scene="color=c=black:s=320x240:r=6,drawbox=x=$offset:y=24:w=110:h=142:c=white:t=fill:enable='between(mod(t+$number,9),3,6)'"
+    ffmpeg -v error -f lavfi -i "$scene" -t 45 -threads 1 -c:v mpeg4 "$WATCHTOWER_DATA/$number.mp4"
+    result=$(./watchtower adapter-enroll file "$WATCHTOWER_DATA/$number.mp4" "Synthetic bay $number" "$WATCHTOWER_DATA/$number.json")
+    camera=$(printf '%s\n' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["camera_id"])')
+    ./watchtower camera "{\"id\":\"$camera\",\"action\":\"approve\"}" >/dev/null
+    ./watchtower camera "{\"id\":\"$camera\",\"group\":\"Synthetic fixture\",\"mode\":\"continuous\"}" >/dev/null
+    (
+        while ./watchtower adapter "$WATCHTOWER_DATA/$number.json"; do :; done
+    ) >"$WATCHTOWER_DATA/adapter-$number.log" 2>&1 &
+    watched+=("$!")
+done
+./watchtower property '{"name":"Synthetic workshop","geometry":[{"label":"Bay 1","rect":[80,120,460,780]},{"label":"Bay 2","rect":[540,120,920,780]}]}' >/dev/null
+printf 'Open %s\n' "$(./watchtower dashboard)"
+printf 'Read the demo administrator token from %s/admin.token\n' "$WATCHTOWER_DATA"
+printf 'Use Live view, the Timeline, Events, and Properties. Stop this demo with Ctrl+C.\n'
+wait "${watched[0]}"

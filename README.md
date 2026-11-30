@@ -1,0 +1,39 @@
+# Watchtower
+
+A local-first camera station powered by Kujo. Enroll an authorized camera, watch its feed, record footage, inspect motion events, and verify selected evidence on the workstation. Command runs in a local browser. Android Camera is a separate native app.
+
+## Run locally
+
+Install Kujo 1.10.0, Go 1.23 or newer, Bash, and FFmpeg with `ffprobe` and `libx264`. The device gateway also uses OpenSSL for its local certificate. macOS Intel is the verified development environment.
+
+```sh
+scripts/build-native
+./watchtower init
+./watchtower start
+```
+
+In another terminal, use `./watchtower dashboard` for the URL and `./watchtower token` for the administrator token. Visit the URL on the same computer and unlock Command. Stop the foreground service with Ctrl+C.
+
+Run `scripts/demo` for two explicitly labeled synthetic cameras in a separate data directory. Run `./watchtower --help` for CLI commands.
+
+## Pair Android
+
+Use Android API 35, SDK Build Tools 35.0.0, and JDK 17. Set `ANDROID_HOME` and run `scripts/build-android`. It signs and verifies `build/watchtower-camera.apk` with a local development key. Install it over an authorized USB debugging connection with `adb install -r build/watchtower-camera.apk`.
+
+1. Start Watchtower with `WATCHTOWER_LAN=MAC_PRIVATE_IP:8781 ./watchtower start`, substituting the Mac's private address that the phone can reach.
+2. In Command, open **Cameras**, create a pairing ticket, and run `./watchtower gateway-info` on the Mac to read the TLS fingerprint.
+3. On the phone, enter the HTTPS address, the full fingerprint from the Mac, a camera name, and the complete ticket. Request pairing.
+4. In Command, refresh the camera list and approve the request after confirming the phone's name. Choose a recording mode on that camera.
+5. Start the camera on the phone and grant camera permission. Keep the app foregrounded for streaming. Open **Live view** on the Mac.
+
+The APK targets Android 35 and requires API 26 or later. The development signing key is private and local. Use a dedicated distribution key and an approved release process for production. Keep the same certificate when only the Mac's IP changes. When the gateway certificate changes, obtain the new fingerprint at the workstation and enroll the phone again.
+
+[Android SDK command-line tools](https://developer.android.com/tools) · [Camera2 reference](https://developer.android.com/reference/android/hardware/camera2/package-summary) · [Physical acceptance](specs/android-acceptance.md)
+
+## Documentation
+
+- [Operator guide and compatibility](docs/operations.md)
+- [Adapter, API and integration contracts](docs/protocol.md)
+- [Kujo and existing system audit](docs/audit.md)
+- [Threat model](docs/threat-model.md)
+- [Verification and release status](docs/verification.md)

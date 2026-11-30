@@ -1,0 +1,42 @@
+# Watchtower v1 contracts
+
+## Station and interfaces
+
+`watchtower` is the local launcher. Kujo owns HTTP routes, input validation, the camera registry, SQLite transactions, enrollment, motion and event logic, storage decisions, evidence SHA-256, reporting and the CLI. Go provides TLS, JPEG decode/re-encode and native process adapters. Android uses Camera2 with TLS and OS-keystore encryption. FFmpeg handles source demuxing, target conversion and MP4 derivatives. Swift bridges the optional installed Apple Vision runtime.
+
+Management requests carry the installation's administrator bearer credential and target the exact loopback host and port printed by `./watchtower dashboard`. A JSON POST sends `Content-Type: application/json`. Browser credentials remain in memory. Error responses ordinarily contain an `error` string; gateway and Kujo HTTP framing errors can return plain text.
+
+| Operation | Path |
+| --- | --- |
+| Readiness | GET `/v1/health` |
+| Enrollment ticket | POST `/v1/pairing` |
+| Camera list and configuration | GET and POST `/v1/cameras` |
+| Current JPEG | GET `/v1/live?camera=ID` |
+| Recording metadata | GET `/v1/recordings?camera=ID&since=MS&before=MS` |
+| Exact normalized JPEG | GET `/v1/recordings/frame?id=ID` |
+| Observations and alert acknowledgement | GET `/v1/events?since=MS&before=MS`, POST `/v1/events/ack` |
+| Frame verification and protection | GET `/v1/evidence?id=ID`, POST `/v1/evidence` |
+| Properties | GET and POST `/v1/properties` |
+| Activity briefing | GET `/v1/intelligence?since=MS` |
+| Diagnostics, storage and automation | GET `/v1/diagnostics`, POST `/v1/storage`, POST `/v1/maintenance` |
+| Available modules and current state | GET `/v1/modules` |
+
+Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. Lists cap responses at 250 events or 251 recorded frames, newest first. Multi-camera callers should use camera filters to avoid timestamp ties across pages. Camera POST uses `{id, action}` with approve, disable, enable, revoke or rotate, or setting fields such as name, group, mode, masks and zones. Rotation returns a new device credential to the one administrator request and invalidates the previous credential. The Android app currently supports replacement pairing through its enrollment screen. Evidence protection uses `{id, protected: 1}` or `0`. Acknowledgement uses `{id}`.
+
+## Camera adapter contract
+
+1. Obtain an administrator-issued five-minute ticket.
+2. POST `{name,ticket,source}` to `/v1/device/claim`. Source is android, jpeg-adapter or fixture, with android as default. Successful claim returns a 22-character camera identifier and a 43-character bearer credential. The ticket is consumed atomically.
+3. Confirm the pending camera as administrator. POST `{}` to `/v1/device/status` with the camera credential to read its state and accepted sequence number.
+4. POST a baseline or progressive JPEG using `Content-Type: image/jpeg` and known Content-Length. Include the device bearer credential and a positive, monotonically increasing `X-Watchtower-Sequence`. Optional fields are `X-Watchtower-Captured-At`, `X-Watchtower-Rotation` (0, 90, 180, 270 degrees clockwise), `X-Watchtower-Battery`, `X-Watchtower-Charging`, and `X-Watchtower-Thermal`.
+5. Use 1 MiB maximum per source frame and up to 1920 pixels on either axis with at most 2,073,600 pixels. Successfully accepted frame replies contain the server receipt time and stored frame ID. Treat 403 as loss of upload authorization, 409 as an old sequence and 429 as backpressure. Refresh device status before restarting after session loss. Retry fresh frames with delay.
+
+Trust transport by certificate pin for the Android gateway. The gateway routes only the three device POST endpoints. A new camera is pending until approved. A fixture source is always synthetic in Live view. Capture time is device asserted, while server receipt time controls recording and retention.
+
+Use `./watchtower adapter-enroll KIND INPUT NAME /absolute/private-config.json` to enroll a file, snapshot, mjpeg, rtsp, avfoundation or v4l2 adapter. Approve the resulting ID, then run `./watchtower adapter /absolute/private-config.json`. Treat that file as a credential. Before starting a network adapter, confirm the exact authorized private source. Scope RTSP sources to your isolated camera network and treat upstream redirects and media decoders as part of that trust boundary.
+
+## Integrations
+
+Watchtower can be used independently. For Overwatch, map an operator-confirmed Watchtower camera ID to an authorized Overwatch camera asset in the corresponding scope. Exchange aggregate diagnostic data and explicitly selected events via the versioned Watchtower diagnostics and activity report envelopes. Preserve source IDs, observation times, Watchtower schema and human-confirmed asset mapping. Avoid copying unrelated Overwatch device observations.
+
+For Citadel, an operator can export a selected normalized JPEG and its `watchtower.evidence/v1` manifest. Preserve the complete manifest, evidence digest, source and classification when importing in a reviewed recipient workflow. The existing Citadel `overwatch.citadel-exchange/v1` reader is a different authenticated format. Dedicated Watchtower import verification, classification enforcement, redaction manifest and schema coordination are future integration work.

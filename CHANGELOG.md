@@ -1,0 +1,8 @@
+# Changelog
+
+## 0.1.0 development build
+
+- Added a Kujo control plane and native Android Camera2 app with separate TLS ingress, single-use enrollment, administrator approval and device revocation.
+- Added live views, timestamped frame storage, motion zones, privacy masks, recording rules, historical playback, evidence verification and export.
+- Added local adapter contracts, FFmpeg ingestion and clip conversion, optional Apple Vision sampling, aggregate analysis, property layouts, and storage maintenance.
+- Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

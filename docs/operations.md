@@ -1,0 +1,53 @@
+# Watchtower operations
+
+## Capture and playback
+
+Android uses visible, foreground Camera2 preview, hardware-advertised JPEG sizes, a 2 or 4 fps target, front or rear selection and device health headers. The effective frame rate depends on Camera2 still capture, network latency, and server workload. Capture stops when the activity leaves the foreground. Audio and disconnected buffering are absent. The app uses a bounded in-flight frame and retries on a live session after a transient network error.
+
+Watchtower uses individual timestamped JPEG frames as its first transport and recording format. The browser requests the latest frame only while it is fresh. Recording modes are off, continuous, motion, scheduled and sampled object events. Off discards old live-view frames. Motion and object modes can promote the prior three seconds when available and retain a short tail. Schedule endpoints are whole UTC hours, with intervals that can wrap midnight. Turn on continuous recording for a manual session and switch off when finished.
+
+Timeline plays one camera at a time, at the measured receive cadence, stepping through an indexed display window of up to 251 frames. Playback stops at gaps longer than five seconds. Use a chosen UTC epoch-millisecond range with `./watchtower clip CAMERA FROM TO /absolute/file.mp4` to render up to 250 contiguous retained frames. The export is a 640 × 480 H.264 derivative. A digest-verified normalized frame plus JSON manifest can be copied with `./watchtower export FRAME /absolute/protected/directory`. Put exported material in storage that meets the camera owner's privacy policy.
+
+## Regions and properties
+
+A rectangle is `[left,top,right,bottom]` in 0–1000 image coordinates, with origin at top left. Masks black out pixels on the workstation before browser display, inference or persistent frame storage. The mask expands outward to JPEG sample boundaries. Apply a prospective privacy setting before starting capture. Previously recorded material follows its own historical setting and retention.
+
+A motion zone is a name, rectangle, luminance threshold from 1 to 255, and minimum fraction from 0.01 to 1:
+
+```json
+[{"name":"Workshop entrance","rect":[100,100,600,850],"threshold":25,"minimum":0.08}]
+```
+
+The motion detector compares a 16 × 12 luminance grid, suppresses similar whole-frame exposure shifts, and groups bursts with a three-second cooldown. Aggregate counts refer to emitted observations. Camera movement, reflections, weather, and partial lighting shifts can still trigger motion. Property layouts accept operator-entered rectangles with `label` and `rect` fields and show relative, uncalibrated geometry.
+
+## Optional local object detection
+
+On macOS with Command Line Tools, run `scripts/build-vision`, restart Watchtower, and enable object detection in Storage & diagnostics. Apple Vision samples person and animal labels, confidence and boxes on masked frames at most once every eight seconds per camera. The event includes the system version and request revisions. The core filters detections below 0.65 confidence and associates centers with operator-defined zones. The service uses the OS-provided models. Vehicle, package and bicycle detection need another supported local adapter and independent evaluation. [Apple Vision person request](https://developer.apple.com/documentation/vision/vndetecthumanrectanglesrequest) · [Apple Vision animal request](https://developer.apple.com/documentation/vision/vnrecognizeanimalsrequest)
+
+The activity briefing reports observed motion and object event counts. Candidate elevated-motion findings use the median of seven or more sufficiently sampled same-hour UTC buckets in the previous 28 days. Review cited events and competing explanations before interpreting a finding. Samples with reduced coverage can change the comparison.
+
+## Storage and backup
+
+Set `WATCHTOWER_DATA` to an absolute path owned by the service user. Default is `.watchtower` beside the launcher. Initialize the directory before starting. The default retained-media quota is 1 GiB and retention is seven days. Media is kept separately from the SQLite index. Consider byte quota, metadata, recent-frame storage, SQLite growth, disk free space and export scratch space when planning capacity. Protected footage survives expiration. A 15-second local maintenance task expires media incrementally and emits observed outages for previously active cameras. Physical file removals are queued after the SQLite commit and retried if storage is unavailable.
+
+Stop the station before backup or restore. Copy the complete state directory to an operator-protected destination, including the database, sidecars if present, media, and TLS files. Exclude the spool from shared archives and recreate it as an empty mode-0700 directory during restoration. A restore to a different location uses an absolute `WATCHTOWER_DATA`. Test `./watchtower status` and evidence verification before retiring the source. Upgrade with an offline copy and start the newly built runtime using the same data directory. Current schema changes are additive. Retain a pre-upgrade copy for downgrade.
+
+## Compatibility
+
+| Source or platform | Evidence |
+| --- | --- |
+| Intel macOS | Kujo core, TLS gateway, Chrome Command, FFmpeg file capture and Apple Vision empty-frame probe tested on this host. |
+| Android | APK built and signing verified. Physical model, performance, sensor orientation, reconnect and offline proof await an authorized handset. |
+| Local MP4 fixture | Verified through FFmpeg ingest, authenticated device protocol, historical playback and H.264 derivative export. |
+| HTTP JPEG snapshots | Adapter accepts explicit private-IP HTTP(S) URLs without redirects. Hardware verification pending. |
+| MJPEG and RTSP | Adapters supplied for operator-authorized private endpoints without embedded credentials. Hardware and authentication variants remain unverified. |
+| USB or built-in camera | AVFoundation on macOS and V4L2 on Linux adapters supplied. Actual webcam verification pending. |
+| Linux | Intended for Kujo core and native adapters. Full platform run pending. |
+| Windows and iOS | No supported station or camera app in this build. |
+| ONVIF, WebRTC, managed Relay | Integration work remains open. |
+
+## Troubleshooting and remote access
+
+Use `./watchtower doctor` to check the local service. With Android, compare the saved server address and pin with the workstation, check the camera's pending/disabled state, choose a smaller JPEG size if needed, and verify that the selected Wi-Fi allows clients to talk to one another. After a TLS identity change use a fresh ticket. Keep the management port bound to loopback. Use a deliberately configured private network or an authenticated operator-managed tunnel for remote use. There is no bundled viewer relay or automatic router configuration.
+
+To uninstall, stop Watchtower and remove its checkout from your software installation. Preserve or remove its confidential state directory separately under your own retention requirements. On Android, uninstall Watchtower Camera to remove its local encrypted pairing data. Revoke its device credential in Command when retiring the phone.
