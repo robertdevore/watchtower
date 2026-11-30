@@ -31,3 +31,5 @@ CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, k
 CREATE INDEX IF NOT EXISTS workflow_camera_policy ON workflows(camera_id,kind);
 CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflows(id), scheduled_at INTEGER NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER, status TEXT NOT NULL, result TEXT, error TEXT, UNIQUE(workflow_id,scheduled_at));
 CREATE INDEX IF NOT EXISTS workflow_run_history ON workflow_runs(started_at DESC,id);
+CREATE TABLE IF NOT EXISTS property_floor_plans (property_id TEXT PRIMARY KEY REFERENCES properties(id) ON DELETE CASCADE, jpeg TEXT NOT NULL, sha256 TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS events_camera_time ON events(camera_id,time DESC);

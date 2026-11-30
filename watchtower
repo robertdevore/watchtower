@@ -57,7 +57,7 @@ Watchtower commands
   exchange import-citadel EXECUTABLE RECIPIENT_ID KEY_FILE BUNDLE
   exchange extract-citadel RECIPIENT_ID KEY_FILE BUNDLE FRAME_ID DESTINATION
   exchange correlate-overwatch EXECUTABLE KEY_FILE PACKET
-  properties | property JSON  List or save property layouts
+  properties [ID] | property JSON  List, inspect or update private property layouts
   dashboard                Print the local Command Center URL
   version                  Print the version
 HELP

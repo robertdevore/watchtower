@@ -1,3 +1,4 @@
+from cartographer import valid_rectangle, property_geometry, property_cameras, property_sensors, property_observations
 from workflows import workflow_types, workflow_options, workflow_boundary, workflow_window, recording_workflow, recording_calendar
 from motion import movement
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
@@ -12,7 +13,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 7 { throw("station data requires a newer Watchtower release") }
+if storage_version > 8 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -32,7 +33,10 @@ add_column("cameras", "last_object", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "outage", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "capture_policy_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
-db_execute(setup_db, "PRAGMA user_version=7", [])
+add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
+add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
+add_column("properties", "revision", "INTEGER NOT NULL DEFAULT 1")
+db_execute(setup_db, "PRAGMA user_version=8", [])
 db_execute(setup_db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='station_restarted' WHERE status='running'", [current_timestamp()])
 let vision_available := file_exists("build/watchtower-vision")
 
@@ -198,8 +202,10 @@ func manage_sessions(db, req) {
     return json(201, {"id": id, "token": credential, "expires_at": expires})
 }
 
-func read_json(req) {
-    if !starts_with(header(req, "content-type"), "application/json") || len(req["body"]) > 16384 { return {} }
+func read_json(req) { return read_json_limited(req, 16384) }
+
+func read_json_limited(req, limit) {
+    if !starts_with(header(req, "content-type"), "application/json") || byte_length(req["body"]) > limit { return {} }
     try {
         let data := parse_json(req["body"])
         if type_of(data) == "dict" { return data }
@@ -274,14 +280,6 @@ func cameras(db, req, session) {
     return json(200, {"cameras": rows})
 }
 
-func rect_valid(rect) {
-    if type_of(rect) != "array" || len(rect) != 4 { return false }
-    for coordinate in rect {
-        if type_of(coordinate) != "int" || coordinate < 0 || coordinate > 1000 { return false }
-    }
-    return rect[0] < rect[2] && rect[1] < rect[3]
-}
-
 func bounded_int(value, lo, hi) { return type_of(value) == "int" && value >= lo && value <= hi }
 
 func configuration(db, req) {
@@ -329,11 +327,11 @@ func configuration(db, req) {
     if type_of(masks) != "array" || type_of(zones) != "array" || len(masks) > 16 || len(zones) > 16 {
         return problem(400, "invalid_regions")
     }
-    for rect in masks { if !rect_valid(rect) { return problem(400, "invalid_mask") } }
+    for rect in masks { if !valid_rectangle(rect) { return problem(400, "invalid_mask") } }
     for zone in zones {
         if type_of(zone) != "dict" { return problem(400, "invalid_zone") }
         let minimum := field(zone, "minimum", 0)
-        if !valid_string(field(zone, "name", ""), 1, 80) || !rect_valid(field(zone, "rect", [])) || !bounded_int(field(zone, "threshold", 0), 1, 255) {
+        if !valid_string(field(zone, "name", ""), 1, 80) || !valid_rectangle(field(zone, "rect", [])) || !bounded_int(field(zone, "threshold", 0), 1, 255) {
             return problem(400, "invalid_zone")
         }
         if !contains(["int", "float"], type_of(minimum)) || minimum < 0.01 || minimum > 1 {
@@ -808,25 +806,156 @@ func storage(db, req) {
     return json(200, {"settings": settings(db), "media_bytes": stored_bytes(db), "within_quota": within_quota})
 }
 
+func property_floor_metadata(db, id) {
+    return one(db, "SELECT sha256,width,height,updated_at FROM property_floor_plans WHERE property_id=?", [id])
+}
+
 func properties(db, req) {
-    return json(200, {"properties": db_query(db, "SELECT * FROM properties ORDER BY updated_at DESC LIMIT 100", [])})
+    let selection := field(req["query"], "id", "")
+    let lite := field(req["query"], "summary", "") == "1"
+    if selection == "" {
+        if lite { return json(200, {"properties": db_query(db, "SELECT id,name,updated_at,revision FROM properties ORDER BY updated_at DESC,id LIMIT 100", [])}) }
+        return json(200, {"properties": db_query(db, "SELECT id,name,geometry,updated_at FROM properties ORDER BY updated_at DESC,id LIMIT 100", [])})
+    }
+    if !valid_id(selection) { return problem(400, "invalid_property") }
+    let row := one(db, "SELECT * FROM properties WHERE id=?", [selection])
+    if row == null { return problem(404, "property_unavailable") }
+    let plan := property_floor_metadata(db, selection)
+    let cameras := parse_json(row["camera_map"])
+    let at := current_timestamp()
+    return json(200, {"schema": "watchtower.property/v2", "id": selection, "name": row["name"], "revision": row["revision"],
+        "updated_at": row["updated_at"], "geometry": property_geometry(parse_json(row["geometry"])), "cameras": cameras,
+        "sensors": parse_json(row["sensors"]), "floor_plan": plan, "observations": property_observations(db, cameras, at)})
+}
+
+func property_revision(value, row) {
+    return type_of(value) == "int" && value == row["revision"]
+}
+
+func clear_property_calibration(db, id) {
+    db_execute(db, "UPDATE properties SET camera_map=(SELECT json_group_array(json_remove(value,'$.calibration')) FROM json_each(properties.camera_map)) WHERE id=?", [id])
 }
 
 func save_property(db, req) {
-    let data := read_json(req)
+    let data := read_json_limited(req, 65536)
     let id := field(data, "id", identifier())
+    if !valid_id(id) { return problem(400, "invalid_property") }
+    let previous := one(db, "SELECT revision,geometry,camera_map,sensors FROM properties WHERE id=?", [id])
+    let action := field(data, "action", "save")
+    let revision := field(data, "revision", null)
+    let at := current_timestamp()
+    if action == "delete" || action == "remove-floor-plan" {
+        if field(data, "approved", false) != true { return problem(400, "property_removal_approval_required") }
+        if previous == null { return problem(404, "property_unavailable") }
+        if !property_revision(revision, previous) { return problem(409, "property_changed") }
+        if action == "delete" {
+            db_execute(db, "DELETE FROM properties WHERE id=?", [id])
+            audit(db, null, "property_removed:" + id)
+            return json(200, {"id": id, "removed": true})
+        }
+        if property_floor_metadata(db, id) == null { return problem(404, "floor_plan_unavailable") }
+        db_execute(db, "DELETE FROM property_floor_plans WHERE property_id=?", [id])
+        clear_property_calibration(db, id)
+        db_execute(db, "UPDATE properties SET updated_at=?,revision=revision+1 WHERE id=?", [at, id])
+        audit(db, null, "property_floor_plan_removed:" + id)
+        return json(200, {"id": id, "revision": previous["revision"] + 1})
+    }
+    if action != "save" { return problem(400, "invalid_property_action") }
     let name := field(data, "name", "")
-    let geometry := field(data, "geometry", [])
-    if !valid_id(id) || !valid_string(name, 1, 80) || type_of(geometry) != "array" || len(geometry) > 64 {
-        return problem(400, "invalid_property")
+    let geometry := property_geometry(field(data, "geometry", []))
+    if !valid_string(name, 1, 80) || geometry == null { return problem(400, "invalid_property_feature") }
+    mut prior_map := []
+    mut prior_sensors := []
+    mut prior_geometry := []
+    mut next_revision := 1
+    if previous != null {
+        prior_map = parse_json(previous["camera_map"])
+        prior_sensors = parse_json(previous["sensors"])
+        prior_geometry = property_geometry(parse_json(previous["geometry"]))
+        next_revision = previous["revision"] + 1
+        if (revision != null || has_key(data, "cameras") != 0 || has_key(data, "sensors") != 0 || len(prior_map) > 0 || len(prior_sensors) > 0 ||
+            property_floor_metadata(db, id) != null) && !property_revision(revision, previous) {
+            return problem(409, "property_changed")
+        }
+    } else if one(db, "SELECT count(*) AS n FROM properties", [])["n"] >= 100 {
+        return problem(409, "property_limit")
+    }
+    let cameras := property_cameras(field(data, "cameras", prior_map), at)
+    let sensors := property_sensors(field(data, "sensors", prior_sensors))
+    if cameras == null || sensors == null { return problem(400, "invalid_property_placement") }
+    mut mapped := []
+    for camera in cameras {
+        let key := camera["camera_id"]
+        let registered := one(db, "SELECT state FROM cameras WHERE id=?", [key])
+        if registered == null || (registered["state"] != "active" && registered["state"] != "disabled" && !contains(prior_map, camera)) {
+            return problem(400, "invalid_property_camera")
+        }
+        let calibration := field(camera, "calibration", null)
+        if calibration != null {
+            for earlier in prior_map {
+                let receipt := field(earlier, "calibration", null)
+                if earlier["camera_id"] == key && receipt != null && to_json(camera) != to_json(earlier) && calibration["checked_at"] <= receipt["checked_at"] {
+                    return problem(400, "property_recalibration_required")
+                }
+            }
+        }
+        mapped = push(mapped, key)
     }
     for feature in geometry {
-        if type_of(feature) != "dict" || !valid_string(field(feature, "label", ""), 1, 80) || !rect_valid(field(feature, "rect", [])) {
-            return problem(400, "invalid_property_feature")
+        let key := field(feature, "camera_id", null)
+        if key == null { continue }
+        if !contains(mapped, key) { return problem(400, "unplaced_zone_camera") }
+        if prior_geometry != null && contains(prior_geometry, feature) { continue }
+        let zone := feature["camera_zone"]
+        if one(db, "SELECT id FROM cameras WHERE id=? AND state IN ('active','disabled') AND EXISTS(SELECT 1 FROM json_each(cameras.zones) WHERE json_extract(value,'$.name')=?)", [key, zone]) == null {
+            return problem(400, "invalid_property_camera_zone")
         }
     }
-    db_execute(db, "INSERT INTO properties VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,geometry=excluded.geometry,updated_at=excluded.updated_at", [id, trim(name), to_json(geometry), current_timestamp()])
-    return json(200, {"id": id})
+    db_execute(db, "INSERT INTO properties(id,name,geometry,updated_at,camera_map,sensors,revision) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,geometry=excluded.geometry,updated_at=excluded.updated_at,camera_map=excluded.camera_map,sensors=excluded.sensors,revision=excluded.revision",
+        [id, trim(name), to_json(geometry), at, to_json(cameras), to_json(sensors), next_revision])
+    audit(db, null, "property_saved:" + id)
+    return json(200, {"id": id, "revision": next_revision})
+}
+
+func floor_plan_preflight(req) {
+    let mime := header(req, "content-type")
+    return authorized(req) && contains(["image/jpeg", "image/png"], mime)
+}
+
+func save_floor_plan(db, req) {
+    let id := field(req["query"], "id", "")
+    if !valid_id(id) { return problem(400, "invalid_property") }
+    let property := one(db, "SELECT revision FROM properties WHERE id=?", [id])
+    if property == null { return problem(404, "property_unavailable") }
+    let requested := int_query(req["query"], "revision", 0)
+    if !property_revision(requested, property) { return problem(409, "property_changed") }
+    let previous := property_floor_metadata(db, id)
+    if previous == null && one(db, "SELECT count(*) AS n FROM property_floor_plans", [])["n"] >= 16 {
+        return problem(409, "property_floor_plan_limit")
+    }
+    let artifact := req["body_artifact"]
+    let source := read_binary_file(artifact["path"])
+    let native := spawn_process(["build/watchtower-native", "floor-plan"], {"stdin": source, "timeout_ms": 2000, "max_output_bytes": 1500000, "inherit_env": false})
+    if !native.success || native.stdout_truncated { return problem(422, "invalid_floor_plan_image") }
+    let normalized := parse_json(native.stdout)
+    let digest := sha256(decode_base64(normalized["jpeg"]))
+    let at := current_timestamp()
+    if previous == null || previous["sha256"] != digest { clear_property_calibration(db, id) }
+    db_execute(db, "INSERT INTO property_floor_plans VALUES(?,?,?,?,?,?) ON CONFLICT(property_id) DO UPDATE SET jpeg=excluded.jpeg,sha256=excluded.sha256,width=excluded.width,height=excluded.height,updated_at=excluded.updated_at",
+        [id, normalized["jpeg"], digest, normalized["width"], normalized["height"], at])
+    db_execute(db, "UPDATE properties SET updated_at=?,revision=revision+1 WHERE id=?", [at, id])
+    audit(db, null, "property_floor_plan_saved:" + id)
+    return json(201, {"id": id, "revision": requested + 1, "floor_plan": property_floor_metadata(db, id)})
+}
+
+func get_floor_plan(db, req) {
+    let id := field(req["query"], "id", "")
+    if !valid_id(id) { return problem(400, "invalid_property") }
+    let plan := one(db, "SELECT jpeg,sha256 FROM property_floor_plans WHERE property_id=?", [id])
+    if plan == null { return problem(404, "floor_plan_unavailable") }
+    let bytes := decode_base64(plan["jpeg"])
+    if sha256(bytes) != plan["sha256"] { return problem(409, "floor_plan_integrity_failed") }
+    return headers(set_header(http_response(200, bytes), "Content-Type", "image/jpeg"))
 }
 
 func briefing(db, req) {
@@ -1280,6 +1409,7 @@ func asset(req, path, mime) {
 mut server := http_listen("127.0.0.1", port)
 server = server.route("GET", "/", func(req) { return asset(req, "ui/index.html", "text/html; charset=utf-8") })
 server = server.route("GET", "/app.js", func(req) { return asset(req, "ui/app.js", "text/javascript; charset=utf-8") })
+server = server.route("GET", "/cartographer.js", func(req) { return asset(req, "ui/cartographer.js", "text/javascript; charset=utf-8") })
 server = server.route("GET", "/app.css", func(req) { return asset(req, "ui/app.css", "text/css; charset=utf-8") })
 server = server.route("GET", "/v1/health", func(req) {
     if header(req, "host") != host { return problem(403, "invalid_host") }
@@ -1311,6 +1441,8 @@ server = server.route("GET", "/v1/alert-windows", admin_route(list_alert_windows
 server = server.route("POST", "/v1/alert-windows", admin_route(update_alert_window, true))
 server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics, false))
 server = server.route("POST", "/v1/storage", admin_route(storage, true))
+server = server.route("GET", "/v1/properties/floor-plan", admin_route(get_floor_plan, false))
+server = server.route_upload("POST", "/v1/properties/floor-plan", root + "/spool", max_frame, floor_plan_preflight, admin_route(save_floor_plan, true))
 server = server.route("GET", "/v1/properties", admin_route(properties, false))
 server = server.route("POST", "/v1/properties", admin_route(save_property, true))
 server = server.route("GET", "/v1/intelligence", admin_route(briefing, false))

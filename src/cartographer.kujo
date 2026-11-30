@@ -1,0 +1,152 @@
+func option(data, key, fallback) {
+    if has_key(data, key) != 0 { return data[key] }
+    return fallback
+}
+
+func integer(value, minimum, maximum) {
+    return type_of(value) == "int" && value >= minimum && value <= maximum
+}
+
+func label(value) {
+    return type_of(value) == "string" && len(trim(value)) >= 1 && len(value) <= 80
+}
+
+func camera_key(value) { return type_of(value) == "string" && regex_match(value, "^[A-Za-z0-9_-]{22}$") }
+
+export func valid_rectangle(rect) {
+    if type_of(rect) != "array" || len(rect) != 4 { return false }
+    for coordinate in rect {
+        if !integer(coordinate, 0, 1000) { return false }
+    }
+    return rect[0] < rect[2] && rect[1] < rect[3]
+}
+
+func point(value) {
+    return type_of(value) == "array" && len(value) == 2 && integer(value[0], 0, 1000) && integer(value[1], 0, 1000)
+}
+
+func orientation(a, b, c) {
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+func on_segment(a, b, p) {
+    return p[0] >= min(a[0], b[0]) && p[0] <= max(a[0], b[0]) && p[1] >= min(a[1], b[1]) && p[1] <= max(a[1], b[1])
+}
+
+func cross_segments(a, b, c, d) {
+    let p := orientation(a, b, c)
+    let q := orientation(a, b, d)
+    let r := orientation(c, d, a)
+    let s := orientation(c, d, b)
+    if p == 0 && on_segment(a, b, c) { return true }
+    if q == 0 && on_segment(a, b, d) { return true }
+    if r == 0 && on_segment(c, d, a) { return true }
+    if s == 0 && on_segment(c, d, b) { return true }
+    return p * q < 0 && r * s < 0
+}
+
+export func valid_polygon(points) {
+    if type_of(points) != "array" || len(points) < 3 || len(points) > 12 { return false }
+    mut seen := []
+    for item in points {
+        if !point(item) || contains(seen, to_json(item)) { return false }
+        seen = push(seen, to_json(item))
+    }
+    mut area := 0
+    mut index := 0
+    while index < len(points) {
+        let a := points[index]
+        let b := points[(index + 1) % len(points)]
+        let next := points[(index + 2) % len(points)]
+        if orientation(a, b, next) == 0 { return false }
+        area += a[0] * b[1] - b[0] * a[1]
+        mut other := index + 2
+        while other < len(points) {
+            if (other + 1) % len(points) != index && cross_segments(a, b, points[other], points[(other + 1) % len(points)]) { return false }
+            other += 1
+        }
+        index += 1
+    }
+    return area != 0
+}
+
+export func property_geometry(features) {
+    if type_of(features) != "array" || len(features) > 64 { return null }
+    mut result := []
+    for feature in features {
+        if type_of(feature) != "dict" || !label(option(feature, "label", "")) { return null }
+        let kind := option(feature, "kind", "area")
+        if !contains(["area", "room", "entrance", "zone"], kind) { return null }
+        mut clean := {"label": trim(feature["label"]), "kind": kind}
+        let rect := option(feature, "rect", null)
+        let points := option(feature, "points", null)
+        if points != null {
+            if rect != null || !contains(["zone", "room"], kind) || !valid_polygon(points) { return null }
+            clean["points"] = points
+        } else {
+            if !valid_rectangle(rect) { return null }
+            clean["rect"] = rect
+        }
+        let camera := option(feature, "camera_id", null)
+        let zone := option(feature, "camera_zone", null)
+        if camera != null || zone != null {
+            if kind != "zone" || !camera_key(camera) || !label(zone) { return null }
+            clean["camera_id"] = camera
+            clean["camera_zone"] = trim(zone)
+        }
+        result = push(result, clean)
+    }
+    return result
+}
+
+export func property_cameras(placements, at) {
+    if type_of(placements) != "array" || len(placements) > 24 { return null }
+    mut result := []
+    mut seen := []
+    for entry in placements {
+        if type_of(entry) != "dict" { return null }
+        let id := option(entry, "camera_id", "")
+        let location := option(entry, "position", [])
+        let direction := option(entry, "direction", -1)
+        let field := option(entry, "field_degrees", -1)
+        let reach := option(entry, "reach", -1)
+        if !camera_key(id) || contains(seen, id) || !point(location) || !integer(direction, 0, 359) ||
+            !integer(field, 1, 179) || !integer(reach, 1, 1000) { return null }
+        mut clean := {"camera_id": id, "position": location, "direction": direction, "field_degrees": field, "reach": reach}
+        let calibration := option(entry, "calibration", null)
+        if calibration != null {
+            if type_of(calibration) != "dict" || !integer(option(calibration, "checked_at", 0), 1, at) ||
+                !valid_polygon(option(calibration, "points", [])) { return null }
+            clean["calibration"] = {"checked_at": calibration["checked_at"], "points": calibration["points"]}
+        }
+        result = push(result, clean)
+        seen = push(seen, id)
+    }
+    return result
+}
+
+export func property_sensors(placements) {
+    if type_of(placements) != "array" || len(placements) > 24 { return null }
+    mut result := []
+    for entry in placements {
+        if type_of(entry) != "dict" { return null }
+        let kind := option(entry, "kind", "")
+        if option(entry, "authorized", false) != true || !label(option(entry, "label", "")) ||
+            !point(option(entry, "position", [])) || !contains(["contact", "environmental", "power", "network", "other"], kind) { return null }
+        result = push(result, {"label": trim(entry["label"]), "kind": kind, "position": entry["position"], "authorized": true})
+    }
+    return result
+}
+
+export func property_observations(db, placements, at) {
+    let since := at - 86400000
+    mut ids := []
+    for camera in placements { ids = push(ids, camera["camera_id"]) }
+    let selection := to_json(ids)
+    let cameras := db_query(db, "SELECT id,name,state,last_at,outage,mode,width,height,json_extract(health,'$.battery_percent') AS battery_percent,json_extract(health,'$.charging') AS charging,json_extract(health,'$.thermal') AS thermal FROM cameras WHERE id IN (SELECT value FROM json_each(?)) ORDER BY name,id", [selection])
+    let recent := db_query(db, "SELECT id,camera_id,time,kind FROM events WHERE camera_id IN (SELECT value FROM json_each(?)) AND time>=? AND time<? ORDER BY time DESC,id LIMIT 12", [selection, since, at])
+    let counts := db_query(db, "SELECT camera_id,kind,count(*) AS observations FROM events WHERE camera_id IN (SELECT value FROM json_each(?)) AND time>=? AND time<? AND kind IN ('motion','object') GROUP BY camera_id,kind", [selection, since, at])
+    let zones := db_query(db, "SELECT camera_id,json_extract(detail,'$.zone') AS zone,count(*) AS observations FROM events WHERE camera_id IN (SELECT value FROM json_each(?)) AND time>=? AND time<? AND kind='motion' AND json_type(detail,'$.zone')='text' GROUP BY camera_id,zone ORDER BY observations DESC,camera_id,zone LIMIT 512", [selection, since, at])
+    return {"from": since, "to": at, "cameras": cameras, "recent_events": recent, "activity": counts, "zone_motion": zones,
+        "zone_limit": 512, "source": "Station camera health and retained Watchtower observations"}
+}

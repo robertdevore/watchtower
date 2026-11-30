@@ -164,9 +164,10 @@ let route := routes[action]
 mut target := route[1]
 mut body := "{}"
 if len(command) > 1 {
-    if contains(["evidence", "workflow-runs", "workflow-receipt"], action) {
+    if contains(["evidence", "workflow-runs", "workflow-receipt", "properties"], action) {
         if len(command[1]) != 22 || !regex_match(command[1], "^[A-Za-z0-9_-]+$") {
             if action == "evidence" { invalid("invalid_evidence_id") }
+            if action == "properties" { invalid("invalid_property_id") }
             invalid("invalid_workflow_run_id")
         }
         target += "?id=" + command[1]
