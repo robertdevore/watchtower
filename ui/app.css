@@ -120,3 +120,5 @@ code, output { font-family: monospace; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+.cartographer-map .map-exclusion { fill: #76888e; fill-opacity: .32; stroke: #c0cacf; stroke-dasharray: 10 6; }

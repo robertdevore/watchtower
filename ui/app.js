@@ -209,7 +209,7 @@ async function live(id) {
   const update = async () => {
     if (!current(id)) return;
     try {
-      const {cameras: rows} = await request('cameras');
+      const {cameras: rows} = await request('cameras?brief=1');
       if (!current(id)) return;
       const names = [...new Set(rows.map((c) => c.group_name).filter(Boolean))];
       groups.replaceChildren(...[['', 'All groups'], ...names.map((name) => [name, name])].map(([value, label]) => {
@@ -466,9 +466,11 @@ async function events(id) {
     const detail = JSON.parse(observation.detail);
     const row = element('article', undefined, 'record');
     const labels = {object: 'Object observations', camera_stale: 'Camera stopped sending frames', camera_restored: 'Camera resumed'};
-    const title = observation.kind === 'motion' ? detail.zone : (labels[observation.kind] || observation.kind);
+    const transition = ['object_enter', 'object_exit', 'package_presence_changed', 'equipment_presence_changed'].includes(observation.kind);
+    const title = observation.kind === 'motion' ? detail.zone : (labels[observation.kind] || observation.kind.replaceAll('_', ' '));
     row.append(element('h2', title), element('span', names.get(observation.camera_id) || observation.camera_id),
       element('small', localTime(observation.time)));
+    if (transition) row.append(element('span', [detail.zone, detail.class, detail.transition === 'enter' ? 'Presence confirmed' : 'Absence confirmed'].join(' · ')));
     if (observation.kind === 'motion') row.append(element('span', Math.round(detail.changed_fraction * 100) + '% of samples changed'));
     if (observation.kind === 'object') for (const observed of detail.objects) {
       row.append(element('span', observed.label + ' ' + Math.round(observed.confidence * 100) + '%' +
