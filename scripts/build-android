@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-"$HOME/Library/Android/sdk"}}
+tools=${WATCHTOWER_ANDROID_BUILD_TOOLS:-"$sdk/build-tools/35.0.0"}
+if [[ ! -x "$tools/aapt2" && -x "$sdk/build-tools/android-15/aapt2" ]]; then
+    tools="$sdk/build-tools/android-15"
+fi
+jar="$sdk/platforms/android-35/android.jar"
+if [[ ! -r "$jar" || ! -x "$tools/aapt2" ]]; then
+    echo 'Install Android API 35 and Build Tools 35.0.0, then set ANDROID_HOME.' >&2
+    exit 1
+fi
+app=apps/android-camera
+mkdir -p build
+work=$(mktemp -d "$PWD/build/android.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/classes" "$work/dex"
+javac --release 17 -Xlint:all -classpath "$jar" -d "$work/classes" "$app"/src/org/kujolang/watchtower/*.java
+jar cf "$work/classes.jar" -C "$work/classes" .
+"$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
+"$tools/aapt2" link -I "$jar" --manifest "$app/AndroidManifest.xml" -o "$work/unsigned.apk"
+(cd "$work/dex" && zip -q "$work/unsigned.apk" classes.dex)
+"$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
+keystore=${WATCHTOWER_DEBUG_KEYSTORE:-"$PWD/build/debug.keystore"}
+if [[ ! -f "$keystore" ]]; then
+    keytool -genkeypair -noprompt -keystore "$keystore" -storepass android -keypass android -alias androiddebugkey -dname 'CN=Watchtower Development' -keyalg RSA -keysize 2048 -validity 3650 >&2
+fi
+"$tools/apksigner" sign --ks "$keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$work/watchtower-camera.apk" "$work/aligned.apk"
+"$tools/apksigner" verify --verbose "$work/watchtower-camera.apk"
+mv "$work/watchtower-camera.apk" build/watchtower-camera.apk
+shasum -a 256 build/watchtower-camera.apk
