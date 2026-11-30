@@ -1,0 +1,23 @@
+from src.alerts import alert_schedule, signal_alert
+
+assert(alert_schedule(23 * 3600000, 22, 6), "wraparound late")
+assert(alert_schedule(3 * 3600000, 22, 6), "wraparound early")
+assert(!alert_schedule(6 * 3600000, 22, 6), "exclusive end")
+assert(alert_schedule(0, 0, 24), "all day")
+let db := db_connect("sqlite", ":memory:")
+for sql in split(read_file("src/schema.sql"), ";") {
+    if len(trim(sql)) > 0 { db_execute(db, sql, []) }
+}
+db_execute(db, "INSERT INTO cameras(id,name,source,credential,state) VALUES('camera','Synthetic','fixture','test-digest','active')", [])
+db_execute(db, "INSERT INTO alert_rules VALUES('object','Object','object',NULL,'person','warning',60,0,0,24,1,0)", [])
+db_execute(db, "INSERT INTO alert_rules VALUES('package','Package','package',NULL,'','info',60,0,0,24,1,0)", [])
+signal_alert(db, "object", "camera", "animal", 3600000, null, {"category":"animal"})
+assert(len(db_query(db, "SELECT id FROM alerts", [])) == 0, "category selector ignored an unrelated class")
+signal_alert(db, "object", "camera", "person", 3600000, null, {"category":"person"})
+signal_alert(db, "object", "camera", "person", 3601000, null, {"category":"person"})
+signal_alert(db, "package", "camera", "", 3601000, null, {"category":"package"})
+let object := db_query(db, "SELECT * FROM alerts WHERE rule_id='object'", [])[0]
+assert(object["occurrences"] == 2 && object["last_notice"] == 3600000, "one incident and one notice inside cooldown")
+assert(len(db_query(db, "SELECT id FROM alerts WHERE rule_id='package'", [])) == 1, "explicit package classification routed")
+db_close(db)
+print("Alert policy evaluation passed")

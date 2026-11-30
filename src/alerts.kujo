@@ -1,0 +1,82 @@
+export func alert_schedule(at, start, end) {
+    let hour := to_int(floor(at / 3600000.0)) % 24
+    if start < end { return hour >= start && hour < end }
+    return hour >= start || hour < end
+}
+
+func matching_rules(db, kind, camera) {
+    return db_query(db, "SELECT * FROM alert_rules WHERE kind=? AND enabled=1 AND (camera_id IS NULL OR camera_id IS ?) ORDER BY id", [kind, camera])
+}
+
+func alert_muted(db, camera, at) {
+    return len(db_query(db, "SELECT 1 FROM alert_windows WHERE starts_at<=? AND ends_at>? AND (camera_id IS NULL OR camera_id IS ?) LIMIT 1", [at, at, camera])) > 0
+}
+
+func incident_id() { return reveal(secure_random_token(16)) }
+
+func record_signal(db, rule, camera, group, at, event_id, detail) {
+    if !alert_schedule(at, rule["start_hour"], rule["end_hour"]) { return }
+    let prior := db_query(db, "SELECT id,last_notice,acknowledged_at,resolved_at FROM alerts WHERE rule_id=? AND camera_id IS ? AND group_key=? ORDER BY (resolved_at IS NULL) DESC,last_seen DESC,id LIMIT 1", [rule["id"], camera, group])
+    let timeframe := rule["cooldown_seconds"] * 1000
+    if len(prior) > 0 {
+        let old := prior[0]
+        if old["resolved_at"] == null {
+            mut notice := old["last_notice"]
+            if old["acknowledged_at"] == null && at - notice >= timeframe { notice = at }
+            db_execute(db, "UPDATE alerts SET last_seen=?,last_notice=?,occurrences=occurrences+1,event_id=coalesce(?,event_id),detail=? WHERE id=?", [at, notice, event_id, to_json(detail), old["id"]])
+            return
+        }
+        if rule["kind"] == "summary" || (old["resolved_at"] > old["last_notice"] && at - old["resolved_at"] < timeframe) || at - old["last_notice"] < timeframe { return }
+    }
+    db_execute(db, "INSERT INTO alerts(id,rule_id,camera_id,group_key,severity,opened_at,last_seen,last_notice,event_id,detail) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        [incident_id(), rule["id"], camera, group, rule["severity"], at, at, at, event_id, to_json(detail)])
+}
+
+export func signal_alert(db, kind, camera, group, at, event_id, detail) {
+    let rules := matching_rules(db, kind, camera)
+    if len(rules) == 0 || alert_muted(db, camera, at) { return }
+    for rule in rules {
+        if rule["selector"] == "" || rule["selector"] == group { record_signal(db, rule, camera, group, at, event_id, detail) }
+    }
+}
+
+export func resolve_signal(db, kind, camera, at, reason) {
+    db_execute(db, "UPDATE alerts SET resolved_at=?,resolution=? WHERE camera_id IS ? AND resolved_at IS NULL AND rule_id IN (SELECT id FROM alert_rules WHERE kind=?)",
+        [at, reason, camera, kind])
+}
+
+export func observe_alert_health(db, camera, health, at) {
+    let battery := health["battery_percent"]
+    let thermal := health["thermal"]
+    if battery < 0 && thermal < 0 { return }
+    let rules := db_query(db, "SELECT * FROM alert_rules WHERE kind IN ('battery','thermal') AND enabled=1 AND (camera_id IS NULL OR camera_id=?) ORDER BY id", [camera])
+    if len(rules) == 0 { return }
+    let muted := alert_muted(db, camera, at)
+    for rule in rules {
+        let kind := rule["kind"]
+        mut value := battery
+        if kind == "thermal" { value = thermal }
+        if value < 0 { continue }
+        let concerning := (kind == "battery" && value <= rule["threshold"] && health["charging"] != 1) || (kind == "thermal" && value >= rule["threshold"])
+        if concerning && !muted {
+            record_signal(db, rule, camera, kind, at, null, {"value": value, "threshold": rule["threshold"]})
+        }
+        if !concerning {
+            db_execute(db, "UPDATE alerts SET resolved_at=?,resolution='condition_cleared' WHERE rule_id=? AND camera_id=? AND group_key=? AND resolved_at IS NULL", [at, rule["id"], camera, kind])
+        }
+    }
+}
+
+export func summarize_alerts(db, at) {
+    let rules := matching_rules(db, "summary", null)
+    if len(rules) == 0 || alert_muted(db, null, at) { return }
+    let day := to_int(floor(at / 86400000.0)) * 86400000
+    let group := to_string(day)
+    for rule in rules {
+        if !alert_schedule(at, rule["start_hour"], rule["end_hour"]) { continue }
+        if len(db_query(db, "SELECT 1 FROM alerts WHERE rule_id=? AND group_key=? LIMIT 1", [rule["id"], group])) > 0 { continue }
+        let totals := db_query(db, "SELECT count(*) AS alerts,coalesce(sum(CASE WHEN acknowledged_at IS NULL THEN 1 ELSE 0 END),0) AS unacknowledged FROM alerts a JOIN alert_rules r ON r.id=a.rule_id WHERE r.kind<>'summary' AND a.opened_at>=? AND a.opened_at<?", [day - 86400000, day])[0]
+        db_execute(db, "UPDATE alerts SET resolved_at=?,resolution='superseded' WHERE rule_id=? AND resolved_at IS NULL", [at, rule["id"]])
+        record_signal(db, rule, null, group, at, null, {"from": day - 86400000, "to": day, "alerts": totals["alerts"], "unacknowledged": totals["unacknowledged"]})
+    }
+}

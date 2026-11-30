@@ -15,3 +15,11 @@ CREATE TABLE IF NOT EXISTS media_purge (id TEXT PRIMARY KEY, queued_at INTEGER N
 CREATE TABLE IF NOT EXISTS viewer_sessions (id TEXT PRIMARY KEY, label TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, role TEXT NOT NULL CHECK(role IN ('live','review','export')), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS viewer_sessions_expiration ON viewer_sessions(expires_at);
 CREATE TABLE IF NOT EXISTS viewer_cameras (session_id TEXT NOT NULL REFERENCES viewer_sessions(id) ON DELETE CASCADE, camera_id TEXT NOT NULL REFERENCES cameras(id), PRIMARY KEY(session_id,camera_id));
+CREATE TABLE IF NOT EXISTS alert_rules (id TEXT PRIMARY KEY, label TEXT NOT NULL, kind TEXT NOT NULL, camera_id TEXT REFERENCES cameras(id), selector TEXT NOT NULL, severity TEXT NOT NULL, cooldown_seconds INTEGER NOT NULL, threshold INTEGER NOT NULL, start_hour INTEGER NOT NULL, end_hour INTEGER NOT NULL, enabled INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS alert_rules_kind ON alert_rules(kind,enabled,camera_id);
+CREATE TABLE IF NOT EXISTS alert_windows (id TEXT PRIMARY KEY, camera_id TEXT REFERENCES cameras(id), starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL, reason TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS alert_windows_time ON alert_windows(starts_at,ends_at,camera_id);
+CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, rule_id TEXT NOT NULL REFERENCES alert_rules(id), camera_id TEXT REFERENCES cameras(id), group_key TEXT NOT NULL, severity TEXT NOT NULL, opened_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, last_notice INTEGER NOT NULL, occurrences INTEGER NOT NULL DEFAULT 1, event_id TEXT, detail TEXT NOT NULL, acknowledged_at INTEGER, resolved_at INTEGER, resolution TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS alert_one_active_group ON alerts(rule_id,ifnull(camera_id,''),group_key) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS alert_history ON alerts(last_seen DESC,id);
+CREATE INDEX IF NOT EXISTS alert_incident ON alerts(rule_id,camera_id,group_key,last_seen DESC);

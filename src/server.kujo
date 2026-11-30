@@ -1,4 +1,5 @@
 from motion import movement
+from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
 from intelligence import quiet_baseline, associate_detections
 
 let root := env("WATCHTOWER_DATA")
@@ -9,7 +10,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 4 { throw("station data requires a newer Watchtower release") }
+if storage_version > 5 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -29,7 +30,7 @@ add_column("cameras", "last_object", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "outage", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "capture_policy_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
-db_execute(setup_db, "PRAGMA user_version=4", [])
+db_execute(setup_db, "PRAGMA user_version=5", [])
 let vision_available := file_exists("build/watchtower-vision")
 
 db_close(setup_db)
@@ -301,7 +302,10 @@ func configuration(db, req) {
             audit(db, id, "rotate")
             return json(200, {"id": id, "state": state, "credential": credential})
         }
-        db_execute(db, "UPDATE cameras SET state=?,last_at=0,last_grid=NULL WHERE id=?", [state, id])
+        db_execute(db, "UPDATE cameras SET state=?,last_at=0,last_grid=NULL,outage=0 WHERE id=?", [state, id])
+        if state == "disabled" || state == "revoked" {
+            db_execute(db, "UPDATE alerts SET resolved_at=?,resolution=? WHERE camera_id=? AND resolved_at IS NULL", [current_timestamp(), "camera_" + state, id])
+        }
         audit(db, id, action)
         return json(200, {"id": id, "state": state})
     }
@@ -401,10 +405,22 @@ func purge_media(db) {
     }
 }
 
-func in_schedule(now, start, finish) {
-    let hour := to_int(floor(now / 3600000.0)) % 24
-    if start < finish { return hour >= start && hour < finish }
-    return hour >= start || hour < finish
+func recording_event(db, camera, at, frame_id, kind, detail) {
+    let id := identifier()
+    db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)", [id, camera, at, frame_id, kind, to_json(detail)])
+    return id
+}
+
+func publish_frame(path, jpg) {
+    try {
+        let saved := io_write_private_file(path, jpg, 384)
+        return true
+    } except error { return false }
+}
+
+func report_quota(db, at, within, limits) {
+    if within { db_execute(db, "UPDATE alerts SET resolved_at=?,resolution='quota_available' WHERE resolved_at IS NULL AND camera_id IS NULL AND group_key='quota' AND rule_id IN (SELECT id FROM alert_rules WHERE kind='storage')", [at]) }
+    else { signal_alert(db, "storage", null, "quota", at, null, {"reason": "quota_full", "quota_bytes": limits["quota_bytes"]}) }
 }
 
 func infer(jpg, zones) {
@@ -428,10 +444,11 @@ func frame(db, req) {
     if !native.success || native.stdout_truncated { return problem(422, "unsupported_jpeg") }
     let normalized := parse_json(native.stdout)
     let limits := settings(db)
+    let zones := parse_json(row["zones"])
     mut motion := []
     if limits["motion_enabled"] == 1 && row["last_grid"] != null && now - row["last_at"] < 4000 {
         if normalized["width"] == row["width"] && normalized["height"] == row["height"] {
-            motion = movement(parse_json(row["last_grid"]), normalized["grid"], parse_json(row["zones"]))
+            motion = movement(parse_json(row["last_grid"]), normalized["grid"], zones)
         }
     }
     let stamp := int_header(req, "x-watchtower-captured-at", 0, 1, 9007199254740991)
@@ -445,8 +462,11 @@ func frame(db, req) {
     let jpg_size := len(jpg)
     mut inference := {"state": "disabled", "objects": [], "model": ""}
     let scan := vision_available && limits["object_enabled"] == 1 && now - row["last_inference"] >= 8000
-    if scan { inference = infer(jpg, parse_json(row["zones"])) }
-    if !expire(db, now, limits, jpg_size) { return problem(507, "media_quota_full") }
+    if scan { inference = infer(jpg, zones) }
+    if !expire(db, now, limits, jpg_size) {
+        report_quota(db, now, false, limits)
+        return problem(507, "media_quota_full")
+    }
     let id := identifier()
     let path := root + "/media/" + id + ".jpg"
     let until := row["last_motion"]
@@ -454,28 +474,56 @@ func frame(db, req) {
     let mode := row["mode"]
     let seen := len(inference["objects"]) > 0
     if mode == "continuous" || (mode == "motion" && (len(motion) > 0 || now - until < 5000)) ||
-       (mode == "scheduled" && in_schedule(now, row["schedule_start"], row["schedule_end"])) ||
+       (mode == "scheduled" && alert_schedule(now, row["schedule_start"], row["schedule_end"])) ||
        (mode == "object" && (seen || now - row["last_object"] < 5000)) {
         recorded = 1
     }
-    let saved := io_write_private_file(path, jpg, 384)
-    let digest := sha256_file(path)
+    if !publish_frame(path, jpg) {
+        signal_alert(db, "storage", null, "write", now, null, {"reason": "frame_write_failed"})
+        if recorded == 1 { signal_alert(db, "recording_failure", row["id"], "write", now, null, {"reason": "frame_write_failed"}) }
+        return problem(507, "frame_write_failed")
+    }
+    let digest := sha256(jpg)
     mut buffer_mode := ""
     if (mode == "motion" && limits["motion_enabled"] == 1) || (mode == "object" && limits["object_enabled"] == 1) {
         buffer_mode = mode
     }
     db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode) VALUES(?,?,?,?,?,?,?,?,?)", [id, row["id"], now, stamp, digest, jpg_size, recorded, row["masks"], buffer_mode])
+    observe_alert_health(db, row["id"], health, now)
+    db_execute(db, "UPDATE alerts SET resolved_at=?,resolution='write_recovered' WHERE resolved_at IS NULL AND group_key='write' AND rule_id IN (SELECT id FROM alert_rules WHERE kind IN ('storage','recording_failure')) AND (camera_id IS NULL OR (?=1 AND camera_id=?))", [now, recorded, row["id"]])
     let cooldown := now - until >= 3000
     mut emitted := 0
     let hour := to_int(floor(now / 3600000.0))
     if len(motion) > 0 && cooldown {
         for observation in motion {
             emitted += 1
-            db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)", [identifier(), row["id"], now, id, "motion", to_json(observation)])
+            let event := recording_event(db, row["id"], now, id, "motion", observation)
+            signal_alert(db, "motion", row["id"], "", now, event, {"zone": observation["zone"]})
+            if len(zones) > 0 { signal_alert(db, "zone", row["id"], observation["zone"], now, event, {"zone": observation["zone"], "source": "motion"}) }
         }
     }
     if seen {
-        db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)", [identifier(), row["id"], now, id, "object", to_json({"model": inference["model"], "objects": inference["objects"]})])
+        let event := recording_event(db, row["id"], now, id, "object", {"model": inference["model"], "objects": inference["objects"]})
+        mut classes := []
+        mut occupied := []
+        mut package_observed := false
+        for detection in inference["objects"] {
+            let category := detection["label"]
+            if !contains(classes, category) {
+                classes = push(classes, category)
+                signal_alert(db, "object", row["id"], category, now, event, {"category": category})
+                if !package_observed && (category == "package" || category == "parcel") {
+                    signal_alert(db, "package", row["id"], "", now, event, {"category": category})
+                    package_observed = true
+                }
+            }
+            for zone in detection["zones"] {
+                if !contains(occupied, zone) {
+                    occupied = push(occupied, zone)
+                    signal_alert(db, "zone", row["id"], zone, now, event, {"zone": zone, "source": "object"})
+                }
+            }
+        }
     }
     if scan {
         db_execute(db, "UPDATE cameras SET last_inference=? WHERE id=?", [now, row["id"]])
@@ -485,7 +533,8 @@ func frame(db, req) {
         db_execute(db, "UPDATE cameras SET last_object=? WHERE id=?", [now, row["id"]])
     }
     if row["outage"] == 1 {
-        db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)", [identifier(), row["id"], now, id, "camera_restored", to_json({"previous_frame_at": row["last_at"]})])
+        recording_event(db, row["id"], now, id, "camera_restored", {"previous_frame_at": row["last_at"]})
+        resolve_signal(db, "camera_offline", row["id"], now, "camera_recovered")
     }
     db_execute(db, "INSERT INTO coverage VALUES(?,?,1,?) ON CONFLICT(camera_id,hour) DO UPDATE SET frames=frames+1,motion_events=motion_events+excluded.motion_events", [row["id"], hour, emitted])
     if (len(motion) > 0 && mode == "motion") || (seen && mode == "object") {
@@ -581,6 +630,143 @@ func protect(db, req) {
     return json(200, {"id": id, "protected": protection == 1})
 }
 
+let alert_kinds := ["motion", "object", "zone", "package", "camera_offline", "recording_failure", "storage", "battery", "thermal", "finding", "summary"]
+
+func unread_alerts(db) {
+    return one(db, "SELECT count(*) AS count FROM alerts WHERE resolved_at IS NULL AND acknowledged_at IS NULL", [])["count"]
+}
+
+func count_alerts(db, req) {
+    let notice := one(db, "SELECT a.id,a.last_notice,a.severity,r.label FROM alerts a JOIN alert_rules r ON r.id=a.rule_id WHERE resolved_at IS NULL AND acknowledged_at IS NULL ORDER BY a.last_notice DESC,a.id LIMIT 1", [])
+    return json(200, {"unread": unread_alerts(db), "notice": notice})
+}
+
+func list_alerts(db, req) {
+    let state := field(req["query"], "state", "active")
+    if !contains(["active", "resolved", "all"], state) { return problem(400, "invalid_alert_state") }
+    let incidents := db_query(db, "SELECT a.*,r.kind,r.label,c.name AS camera_name FROM alerts a JOIN alert_rules r ON r.id=a.rule_id LEFT JOIN cameras c ON c.id=a.camera_id WHERE (?='all' OR (?='active' AND a.resolved_at IS NULL) OR (?='resolved' AND a.resolved_at IS NOT NULL)) ORDER BY a.last_seen DESC,a.id LIMIT 100", [state, state, state])
+    return json(200, {"alerts": incidents, "unread": unread_alerts(db)})
+}
+
+func update_alert(db, req) {
+    let data := read_json(req)
+    let id := field(data, "id", "")
+    let action := field(data, "action", "")
+    if !valid_id(id) || !contains(["acknowledge", "resolve", "false_positive"], action) { return problem(400, "invalid_alert_action") }
+    let incident := one(db, "SELECT camera_id,acknowledged_at,resolved_at FROM alerts WHERE id=?", [id])
+    if incident == null { return problem(404, "alert_unavailable") }
+    if incident["resolved_at"] != null { return problem(409, "alert_already_resolved") }
+    let now := current_timestamp()
+    if action == "acknowledge" {
+        if incident["acknowledged_at"] == null { audit(db, incident["camera_id"], "alert_acknowledged:" + id) }
+        db_execute(db, "UPDATE alerts SET acknowledged_at=coalesce(acknowledged_at,?) WHERE id=?", [now, id])
+    } else {
+        mut resolution := "operator_resolved"
+        if action == "false_positive" { resolution = action }
+        db_execute(db, "UPDATE alerts SET resolved_at=?,resolution=?,acknowledged_at=coalesce(acknowledged_at,?) WHERE id=?", [now, resolution, now, id])
+        audit(db, incident["camera_id"], "alert_" + resolution + ":" + id)
+    }
+    return json(200, {"id": id})
+}
+
+func list_alert_rules(db, req) {
+    mut labels := []
+    if vision_available { labels = ["person", "animal"] }
+    return json(200, {"kinds": alert_kinds, "detector_labels": labels, "rules": db_query(db, "SELECT * FROM alert_rules ORDER BY created_at,id", [])})
+}
+
+func update_alert_rule(db, req) {
+    let data := read_json(req)
+    let action := field(data, "action", "create")
+    let now := current_timestamp()
+    if action == "set_enabled" {
+        let id := field(data, "id", "")
+        let enabled := field(data, "enabled", -1)
+        if !valid_id(id) || !bounded_int(enabled, 0, 1) { return problem(400, "invalid_alert_rule") }
+        let current := one(db, "SELECT enabled FROM alert_rules WHERE id=?", [id])
+        if current == null { return problem(404, "alert_rule_unavailable") }
+        if enabled == 1 && current["enabled"] == 0 && one(db, "SELECT count(*) AS count FROM alert_rules WHERE enabled=1", [])["count"] >= 256 {
+            return problem(409, "alert_rule_limit")
+        }
+        db_execute(db, "UPDATE alert_rules SET enabled=? WHERE id=?", [enabled, id])
+        if enabled == 0 {
+            db_execute(db, "UPDATE alerts SET resolved_at=?,resolution='rule_disabled' WHERE rule_id=? AND resolved_at IS NULL", [now, id])
+        }
+        return json(200, {"id": id, "enabled": enabled})
+    }
+    if !contains(["create", "update"], action) { return problem(400, "invalid_alert_rule_action") }
+    let label := field(data, "label", "")
+    let kind := field(data, "kind", "")
+    let camera := field(data, "camera_id", null)
+    let selector := field(data, "selector", "")
+    let severity := field(data, "severity", "warning")
+    let cooldown := field(data, "cooldown_seconds", 300)
+    let start := field(data, "start_hour", 0)
+    let end := field(data, "end_hour", 24)
+    mut threshold := 0
+    if kind == "battery" { threshold = field(data, "threshold", 20) }
+    if kind == "thermal" { threshold = field(data, "threshold", 3) }
+    if !valid_string(label, 1, 80) || !contains(alert_kinds, kind) || !valid_string(selector, 0, 80) ||
+       !contains(["info", "warning", "critical"], severity) || !bounded_int(cooldown, 0, 86400) ||
+       !bounded_int(start, 0, 23) || !bounded_int(end, 0, 24) || start == end ||
+       (kind == "battery" && !bounded_int(threshold, 0, 100)) || (kind == "thermal" && !bounded_int(threshold, 1, 6)) ||
+       (selector != "" && !contains(["zone", "object", "finding", "storage"], kind)) {
+        return problem(400, "invalid_alert_rule")
+    }
+    if camera != null && (!valid_id(camera) || contains(["storage", "summary"], kind) || one(db, "SELECT id FROM cameras WHERE id=? AND state<>'revoked'", [camera]) == null) {
+        return problem(400, "invalid_alert_camera")
+    }
+    if action == "update" {
+        let id := field(data, "id", "")
+        if !valid_id(id) { return problem(400, "invalid_alert_rule") }
+        let existing := one(db, "SELECT kind,camera_id,selector FROM alert_rules WHERE id=?", [id])
+        if existing == null { return problem(404, "alert_rule_unavailable") }
+        if existing["kind"] != kind || existing["camera_id"] != camera || existing["selector"] != selector {
+            return problem(409, "alert_rule_scope_fixed")
+        }
+        db_execute(db, "UPDATE alert_rules SET label=?,severity=?,cooldown_seconds=?,threshold=?,start_hour=?,end_hour=? WHERE id=?",
+            [trim(label), severity, cooldown, threshold, start, end, id])
+        return json(200, {"id": id})
+    }
+    if one(db, "SELECT count(*) AS count FROM alert_rules WHERE enabled=1", [])["count"] >= 256 { return problem(409, "alert_rule_limit") }
+    let id := identifier()
+    db_execute(db, "INSERT INTO alert_rules VALUES (?,?,?,?,?,?,?,?,?,?,1,?)", [id, trim(label), kind, camera, selector, severity, cooldown, threshold, start, end, now])
+    return json(201, {"id": id})
+}
+
+func list_alert_windows(db, req) {
+    return json(200, {"windows": db_query(db, "SELECT * FROM alert_windows WHERE ends_at>? ORDER BY starts_at,id LIMIT 100", [current_timestamp()])})
+}
+
+func update_alert_window(db, req) {
+    let data := read_json(req)
+    let action := field(data, "action", "create")
+    if action == "remove" {
+        let id := field(data, "id", "")
+        if !valid_id(id) { return problem(400, "invalid_alert_window") }
+        if one(db, "SELECT id FROM alert_windows WHERE id=?", [id]) == null { return problem(404, "alert_window_unavailable") }
+        db_execute(db, "DELETE FROM alert_windows WHERE id=?", [id])
+        return json(200, {"id": id})
+    }
+    let camera := field(data, "camera_id", null)
+    let start := field(data, "starts_at", 0)
+    let end := field(data, "ends_at", 0)
+    let reason := field(data, "reason", "")
+    if action != "create" || !bounded_int(start, 1, 9007199254740991) || !bounded_int(end, 1, 9007199254740991) ||
+       start >= end || end <= current_timestamp() || !valid_string(reason, 1, 120) {
+        return problem(400, "invalid_alert_window")
+    }
+    if camera != null && (!valid_id(camera) || one(db, "SELECT id FROM cameras WHERE id=? AND state<>'revoked'", [camera]) == null) {
+        return problem(400, "invalid_alert_camera")
+    }
+    if one(db, "SELECT count(*) AS count FROM alert_windows WHERE ends_at>?", [current_timestamp()])["count"] >= 100 {
+        return problem(409, "alert_window_limit")
+    }
+    let id := identifier()
+    db_execute(db, "INSERT INTO alert_windows VALUES (?,?,?,?,?)", [id, camera, start, end, trim(reason)])
+    return json(201, {"id": id})
+}
+
 func diagnostics(db, req) {
     return json(200, {
         "schema": "watchtower.diagnostics/v1",
@@ -588,6 +774,7 @@ func diagnostics(db, req) {
         "media_bytes": stored_bytes(db),
         "pending_media_removals": one(db, "SELECT count(*) AS count FROM media_purge", [])["count"],
         "recorded_frames": one(db, "SELECT count(*) AS count FROM frames WHERE recorded=1", [])["count"],
+        "unread_alerts": unread_alerts(db),
         "unacknowledged_events": one(db, "SELECT count(*) AS count FROM events WHERE acknowledged=0", [])["count"],
         "vision_available": vision_available,
         "maintenance": db_query(db, "SELECT * FROM automation ORDER BY job", []),
@@ -609,7 +796,10 @@ func storage(db, req) {
         return problem(400, "invalid_storage_policy")
     }
     db_execute(db, "UPDATE settings SET retention_hours=?,quota_bytes=?,motion_enabled=?,object_enabled=? WHERE id=1", [hours, quota, motion, object])
-    let within_quota := expire(db, current_timestamp(), settings(db), 0)
+    let at := current_timestamp()
+    let limits := settings(db)
+    let within_quota := expire(db, at, limits, 0)
+    report_quota(db, at, within_quota, limits)
     audit(db, null, "storage_policy_applied")
     return json(200, {"settings": settings(db), "media_bytes": stored_bytes(db), "within_quota": within_quota})
 }
@@ -672,20 +862,43 @@ func findings(db, now) {
 
 func maintain(db, req) {
     let now := current_timestamp()
-    let within := expire(db, now, settings(db), 0)
-    let stale := db_query(db, "SELECT id,last_frame,last_at,mode FROM cameras WHERE state='active' AND outage=0 AND last_at>0 AND last_at<?", [now - 12000])
+    let limits := settings(db)
+    let within := expire(db, now, limits, 0)
+    report_quota(db, now, within, limits)
+    let stale := db_query(db, "SELECT id,last_frame,last_at,mode,outage FROM cameras WHERE state='active' AND last_at>0 AND last_at<?", [now - 12000])
+    mut newly_stale := 0
     for camera in stale {
-        db_execute(db, "UPDATE cameras SET outage=1 WHERE id=?", [camera["id"]])
-        db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)", [identifier(), camera["id"], now, camera["last_frame"], "camera_stale", to_json({"last_frame_at": camera["last_at"], "recording_mode": camera["mode"]})])
+        mut event := null
+        if camera["outage"] == 0 {
+            newly_stale += 1
+            db_execute(db, "UPDATE cameras SET outage=1 WHERE id=?", [camera["id"]])
+            event = recording_event(db, camera["id"], now, camera["last_frame"], "camera_stale", {"last_frame_at": camera["last_at"], "recording_mode": camera["mode"]})
+        }
+        signal_alert(db, "camera_offline", camera["id"], "", now, event, {"last_frame_at": camera["last_at"]})
     }
+    if one(db, "SELECT id FROM alert_rules WHERE kind='finding' AND enabled=1 LIMIT 1", []) != null {
+        mut elevated := []
+        for insight in findings(db, now) {
+            let camera := insight["camera_id"]
+            elevated = push(elevated, camera)
+            signal_alert(db, "finding", camera, insight["kind"], now, null, {"kind": insight["kind"], "method": insight["method"]})
+        }
+        let opened := db_query(db, "SELECT DISTINCT a.camera_id FROM alerts a JOIN alert_rules r ON a.rule_id=r.id WHERE a.resolved_at IS NULL AND r.kind='finding'", [])
+        for entry in opened {
+            if !contains(elevated, entry["camera_id"]) { resolve_signal(db, "finding", entry["camera_id"], now, "finding_cleared") }
+        }
+    }
+    summarize_alerts(db, now)
+    db_execute(db, "DELETE FROM alert_windows WHERE ends_at<?", [now - 2592000000])
+    db_execute(db, "DELETE FROM alerts WHERE resolved_at<?", [now - 7776000000])
     db_execute(db, "DELETE FROM coverage WHERE hour<?", [to_int(floor(now / 3600000.0)) - 744])
     db_execute(db, "DELETE FROM events WHERE time<? AND NOT EXISTS(SELECT 1 FROM frames f WHERE f.id=events.frame_id AND f.protected=1)", [now - 2592000000])
     db_execute(db, "DELETE FROM audit WHERE time<?", [now - 7776000000])
     db_execute(db, "DELETE FROM tickets WHERE expires_at<=?", [now])
     db_execute(db, "DELETE FROM viewer_sessions WHERE expires_at<=?", [now])
-    let detail := to_json({"newly_stale_cameras": len(stale), "within_quota": within})
+    let detail := to_json({"newly_stale_cameras": newly_stale, "within_quota": within})
     db_execute(db, "INSERT INTO automation VALUES('maintenance',?,1,?) ON CONFLICT(job) DO UPDATE SET last_run=excluded.last_run,runs=runs+1,detail=excluded.detail", [now, detail])
-    return json(200, {"newly_stale_cameras": len(stale), "within_quota": within})
+    return json(200, {"newly_stale_cameras": newly_stale, "within_quota": within})
 }
 
 func modules(db, req) {
@@ -733,6 +946,13 @@ server = server.route("GET", "/v1/events", viewer_route(event_list, "recordings"
 server = server.route("POST", "/v1/events/ack", admin_route(acknowledge, true))
 server = server.route("GET", "/v1/evidence", viewer_route(evidence, "exports"))
 server = server.route("POST", "/v1/evidence", admin_route(protect, true))
+server = server.route("GET", "/v1/alerts/count", admin_route(count_alerts, false))
+server = server.route("GET", "/v1/alerts", admin_route(list_alerts, false))
+server = server.route("POST", "/v1/alerts", admin_route(update_alert, true))
+server = server.route("GET", "/v1/alert-rules", admin_route(list_alert_rules, false))
+server = server.route("POST", "/v1/alert-rules", admin_route(update_alert_rule, true))
+server = server.route("GET", "/v1/alert-windows", admin_route(list_alert_windows, false))
+server = server.route("POST", "/v1/alert-windows", admin_route(update_alert_window, true))
 server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics, false))
 server = server.route("POST", "/v1/storage", admin_route(storage, true))
 server = server.route("GET", "/v1/properties", admin_route(properties, false))

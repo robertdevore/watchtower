@@ -34,6 +34,9 @@ Watchtower commands
   cameras | camera JSON    List or configure cameras
   recordings | events     Read recent recordings or events
   acknowledge JSON         Acknowledge an event
+  alerts | alert JSON      List, acknowledge, resolve, or mark alerts as false positives
+  alert-rules | alert-rule JSON  Manage alert rules
+  alert-windows | alert-window JSON  Manage notification maintenance windows
   evidence ID              Verify a recorded frame
   protect JSON             Change retention protection
   storage JSON             Configure retention, quota or inference
