@@ -38,6 +38,10 @@ Watchtower commands
   protect JSON             Change retention protection
   storage JSON             Configure retention, quota or inference
   maintain                 Run retention and check for camera outages
+  storage-check            Validate the offline database and recording index
+  backup create DIRECTORY  Snapshot the offline station to a new directory
+  backup verify DIRECTORY  Validate a backup database and file digests
+  backup restore DIRECTORY DESTINATION  Restore into a new station directory
   briefing | modules       Read observed activity or module status
   properties | property JSON  List or save property layouts
   dashboard                Print the local Command Center URL
@@ -58,7 +62,30 @@ HELP
     gateway-info)
         openssl x509 -in "$WATCHTOWER_DATA/device.crt" -noout -sha256 -fingerprint
         ;;
+    storage-check|backup)
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        if [[ $command == storage-check && $# == 0 ]]; then
+            exec build/watchtower-native backup "$runtime" audit "$WATCHTOWER_DATA" ''
+        fi
+        if [[ $command == backup && $# == 2 && $2 == /* ]]; then
+            case "$1" in
+                create) exec build/watchtower-native backup "$runtime" create "$WATCHTOWER_DATA" "$2" ;;
+                verify) exec build/watchtower-native backup "$runtime" verify "$2" '' ;;
+            esac
+        fi
+        if [[ $command == backup && $# == 3 && $1 == restore && $2 == /* && $3 == /* ]]; then
+            exec build/watchtower-native backup "$runtime" restore "$2" "$3"
+        fi
+        echo 'Use watchtower storage-check or watchtower backup create|verify|restore with absolute paths.' >&2
+        exit 2
+        ;;
     start)
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        if [[ ! -s "$WATCHTOWER_DATA/admin.token" ]]; then echo 'Run ./watchtower init first.' >&2; exit 2; fi
+        exec build/watchtower-native lock-station "$WATCHTOWER_DATA" "$PWD/watchtower" _serve
+        ;;
+    _serve)
+        [[ "${WATCHTOWER_LOCK_FD:-}" =~ ^[0-9]+$ ]] || { echo 'Start the station with ./watchtower start.' >&2; exit 2; }
         [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
         build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool"
@@ -104,6 +131,8 @@ HELP
             children+=("$!")
         fi
         (
+            # This client may sleep after shutdown. Only the station owns the lock.
+            builtin eval "exec ${WATCHTOWER_LOCK_FD}>&-"
             while sleep 15 >/dev/null 2>&1; do
                 if ! build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool" || ! ./watchtower maintain >/dev/null; then
                     echo 'Watchtower maintenance request failed' >&2

@@ -54,3 +54,9 @@ Use `./watchtower adapter-enroll KIND INPUT NAME /absolute/private-config.json` 
 Watchtower can be used independently. For Overwatch, map an operator-confirmed Watchtower camera ID to an authorized Overwatch camera asset in the corresponding scope. Exchange aggregate diagnostic data and explicitly selected events via the versioned Watchtower diagnostics and activity report envelopes. Preserve source IDs, observation times, Watchtower schema and human-confirmed asset mapping. Avoid copying unrelated Overwatch device observations.
 
 For Citadel, an operator can export a selected normalized JPEG and its `watchtower.evidence/v1` manifest. Preserve the complete manifest, evidence digest, source and classification when importing in a reviewed recipient workflow. The existing Citadel `overwatch.citadel-exchange/v1` reader is a different authenticated format. Dedicated Watchtower import verification, classification enforcement, redaction manifest and schema coordination are future integration work.
+
+## Offline backup format
+
+`watchtower.backup/v1` is a private directory with a compact SQLite snapshot, administrator credential file, media directory, optional gateway certificate and key pair, and `manifest.json`. The manifest carries size and SHA-256 receipts for the top-level files. The SQLite recording index carries each retained JPEG's size and digest. Verification checks both levels and rejects extra files. Restore verifies the bytes as they are copied to a new private staging directory. The format provides checksum integrity and relies on trusted archive custody for authenticity.
+
+Kujo owns snapshot selection, pruning of transient access and spool state, and SQLite validation. The Go helper coordinates the filesystem and uses `golang.org/x/sys` v0.30.0, under BSD-3-Clause, for atomic no-replacement publication on macOS and Linux. [Go x/sys source and license](https://go.googlesource.com/sys/+/refs/tags/v0.30.0/)

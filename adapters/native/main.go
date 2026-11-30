@@ -190,6 +190,10 @@ func gateway(bind, upstream, cert, key string) error {
 func main() {
 	var err error
 	switch {
+	case len(os.Args) == 6 && os.Args[1] == "backup":
+		err = backupCommand(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
+	case len(os.Args) == 5 && os.Args[1] == "lock-station":
+		err = runStation(os.Args[2], os.Args[3:])
 	case len(os.Args) == 4 && os.Args[1] == "jpeg":
 		var masks []rectangle
 		rotation, parseErr := strconv.Atoi(os.Args[3])

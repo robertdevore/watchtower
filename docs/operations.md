@@ -44,7 +44,22 @@ The activity briefing reports observed motion and object event counts. Candidate
 
 Set `WATCHTOWER_DATA` to an absolute path owned by the service user. Default is `.watchtower` beside the launcher. Initialize the directory before starting. The default retained-media quota is 1 GiB and retention is seven days. Media is kept separately from the SQLite index. Consider byte quota, metadata, recent-frame storage, SQLite growth, disk free space and export scratch space when planning capacity. Protected footage survives expiration. A 15-second local maintenance task expires media incrementally and emits observed outages for previously active cameras. Physical file removals are queued after the SQLite commit and retried if storage is unavailable.
 
-Stop the station before backup or restore. Copy the complete state directory to an operator-protected destination, including the database, sidecars if present, media, and TLS files. Exclude the spool from shared archives and recreate it as an empty mode-0700 directory during restoration. A restore to a different location uses an absolute `WATCHTOWER_DATA`. Test `./watchtower status` and evidence verification before retiring the source. Upgrade with an offline copy and start the newly built runtime using the same data directory. Current schema changes are additive. Retain a pre-upgrade copy for downgrade.
+Stop the station before creating a backup or running the offline storage check. Watchtower locks the data directory so either operation will refuse an active station, even if it is listening on another port. Use absolute paths with an existing parent and a new destination. These commands copy validated state into a private directory before publishing it.
+
+```sh
+./watchtower storage-check
+./watchtower backup create /Volumes/Protected/watchtower-2026-11-30
+./watchtower backup verify /Volumes/Protected/watchtower-2026-11-30
+./watchtower backup restore /Volumes/Protected/watchtower-2026-11-30 /absolute/restored-station
+WATCHTOWER_DATA=/absolute/restored-station ./watchtower storage-check
+```
+
+The storage check validates SQLite and compares database entries with the recording volume. Reports count verified, missing, changed, unindexed, unexpected and pending-purge entries. The check keeps the underlying data in place. Playback withholds bytes that fail their stored checksum. A backup excludes staging uploads, live-only buffer frames, pending deletions, unindexed files, pairing tickets and viewer grants. Verification fails on a missing or changed indexed recording. Restore creates a new empty spool and preserves camera settings, properties, evidence, and normalized retained recordings.
+
+Backups contain the administrator token, paired-device credential digests and the station TLS private key, when present. Use an encrypted, access-controlled volume. The station accepts paired devices as of the snapshot. Review any subsequent revocations and rotate credentials as appropriate before re-enabling the LAN listener. Verify a backup before retiring original data. Checksums detect corruption against the manifest; traceability to a trusted archive requires protected storage and custody of the manifest. A hard interruption during export may leave a private `.watchtower-stage-*` directory alongside the destination.
+
+Use a local volume that preserves POSIX ownership and permissions, locks, and directory rename semantics. The backup and restore workflow has been exercised on local macOS storage. External drive, network filesystem, and long-running recovery behavior remain unverified. For upgrades, retain a verified pre-upgrade copy for rollback.
+
 
 ## Compatibility
 

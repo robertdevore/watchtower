@@ -6,4 +6,5 @@
 - Added live views, timestamped frame storage, motion zones, privacy masks, recording rules, historical playback, evidence verification and export.
 - Added local adapter contracts, FFmpeg ingestion and clip conversion, optional Apple Vision sampling, aggregate analysis, property layouts, and storage maintenance.
 - Added camera-scoped viewer credentials with separate live, review and export roles plus expiry, rotation and revocation.
+- Added verified offline backups and restoration, a recording-volume consistency check, and playback checksum validation.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

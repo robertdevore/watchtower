@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -33,12 +34,17 @@ def main():
     black = fixture("color=black:s=320x240")
     motion = fixture("color=black:s=320x240,drawbox=x=16:y=32:w=140:h=140:c=white:t=fill")
     with tempfile.TemporaryDirectory(prefix="watchtower-tests-") as directory:
+        station = Path(directory) / "station"
         core, gateway = port(), port()
-        env = dict(os.environ, WATCHTOWER_DATA=directory, WATCHTOWER_PORT=str(core), WATCHTOWER_LAN=f"127.0.0.1:{gateway}")
+        env = dict(os.environ, WATCHTOWER_DATA=str(station), WATCHTOWER_PORT=str(core), WATCHTOWER_LAN=f"127.0.0.1:{gateway}")
         command("./watchtower", "init", env=env, stdout=subprocess.DEVNULL)
         service = subprocess.Popen(["./watchtower", "start"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
-            run(service, Path(directory), core, gateway, env, black, motion)
+            evidence = run(service, station, core, gateway, env, black, motion)
+            rejected = subprocess.run(["./watchtower", "backup", "create", str(Path(directory) / "locked")], cwd=ROOT, env=env, capture_output=True, text=True)
+            assert rejected.returncode != 0 and "station data is in use" in rejected.stderr
+            duplicate = subprocess.run(["./watchtower", "start"], cwd=ROOT, env=dict(env, WATCHTOWER_PORT=str(port())), capture_output=True, text=True, timeout=5)
+            assert duplicate.returncode != 0 and "station data is in use" in duplicate.stderr
         except BaseException:
             service.terminate()
             print(service.communicate(timeout=10)[0].decode())
@@ -47,6 +53,100 @@ def main():
             if service.poll() is None:
                 service.terminate()
                 service.communicate(timeout=10)
+        verify_backup(station, env, evidence)
+
+def verify_backup(station, env, evidence):
+    backup = station.parent / "backup"
+    restored = station.parent / "restored"
+    orphan = station / "media" / ("Z" * 22 + ".jpg")
+    orphan.write_bytes(evidence["bytes"])
+    orphan.chmod(0o600)
+    spool = station / "spool" / "test-raw-upload"
+    spool.write_bytes(b"raw upload marker")
+    spool.chmod(0o600)
+    audit = subprocess.run(["./watchtower", "storage-check"], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert audit.returncode == 1, audit
+    scan = json.loads(audit.stdout)
+    assert scan["sqlite_valid"] and scan["media"]["unindexed"] == 1 and not scan["healthy"]
+
+    def offline(*args):
+        result = subprocess.run(["./watchtower", *args], cwd=ROOT, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result
+        return json.loads(result.stdout)
+
+    # Model a writer crash after commit and before WAL checkpoint.
+    command(sys.executable, "-c", """
+import os, sqlite3, sys
+database = sqlite3.connect(sys.argv[1])
+database.execute("PRAGMA journal_mode=WAL")
+database.execute("PRAGMA wal_autocheckpoint=0")
+database.execute("INSERT INTO properties(id,name,geometry,updated_at) VALUES(?,?,?,?)",
+                 ("Q" * 22, "Crash committed fixture", "[]", 1))
+database.commit()
+os._exit(0)
+""", str(station / "state.sqlite"))
+    assert (station / "state.sqlite-wal").stat().st_size > 0
+    snapshot = offline("backup", "create", str(backup))
+    assert snapshot["recordings_verified"] >= 4
+    assert not (backup / "spool").exists() and not (backup / "media" / orphan.name).exists()
+    assert not list(backup.glob("state.sqlite-*"))
+    assert offline("backup", "verify", str(backup))["recordings_verified"] == snapshot["recordings_verified"]
+    assert offline("backup", "restore", str(backup), str(restored))["recordings_verified"] == snapshot["recordings_verified"]
+    assert (restored / "spool").is_dir() and not list((restored / "spool").iterdir())
+    existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
+    assert existing.returncode != 0 and (restored / "admin.token").is_file()
+    with sqlite3.connect(restored / "state.sqlite") as database:
+        assert database.execute("SELECT count(*) FROM frames WHERE recorded<>1").fetchone() == (0,)
+        assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
+        assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
+        assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
+        assert database.execute("SELECT name FROM properties WHERE id=?", ("Q" * 22,)).fetchone() == ("Crash committed fixture",)
+
+    restored_port = port()
+    restored_env = dict(env, WATCHTOWER_DATA=str(restored), WATCHTOWER_PORT=str(restored_port))
+    restored_env.pop("WATCHTOWER_LAN", None)
+    assert json.loads(command("./watchtower", "storage-check", env=restored_env, capture_output=True).stdout)["healthy"]
+    station_service = subprocess.Popen(["./watchtower", "start"], cwd=ROOT, env=restored_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        base = f"http://127.0.0.1:{restored_port}"
+        for _ in range(120):
+            assert station_service.poll() is None
+            try:
+                urllib.request.urlopen(base + "/v1/health", timeout=2).close()
+                break
+            except urllib.error.URLError:
+                time.sleep(.05)
+        else:
+            raise RuntimeError("restored station did not become ready")
+        for token, path, body in [
+            (evidence["admin"], "/v1/recordings/frame?id=" + evidence["id"], None),
+            (evidence["device"], "/v1/device/status", b"{}"),
+        ]:
+            request = urllib.request.Request(base + path, data=body, headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(request, timeout=4) as response:
+                if body is None:
+                    assert response.read() == evidence["bytes"]
+                else:
+                    assert json.load(response)["state"] == "active"
+    finally:
+        station_service.terminate()
+        station_service.communicate(timeout=10)
+
+    filename = evidence["id"] + ".jpg"
+    (backup / "media" / filename).write_bytes(b"tampered backup frame")
+    (station / "media" / filename).unlink()
+    audit = subprocess.run(["./watchtower", "storage-check"], cwd=ROOT, env=env, capture_output=True)
+    assert audit.returncode == 1 and json.loads(audit.stdout)["media"]["missing"] == 1
+    for operation, arguments in [
+        ("verify", [str(backup)]),
+        ("create", [str(station.parent / "incomplete")]),
+        ("restore", [str(backup), str(station.parent / "tampered")]),
+    ]:
+        result = subprocess.run(["./watchtower", "backup", operation, *arguments], cwd=ROOT, env=env, capture_output=True, text=True)
+        assert result.returncode != 0 and "integrity verification" in result.stderr, result
+    assert not (station.parent / "tampered").exists()
+    assert not (station.parent / "incomplete").exists()
+    print("Offline backup, restore and storage reconciliation passed")
 
 def run(service, root, core, gateway, env, black, motion):
     admin = (root / "admin.token").read_text().strip()
@@ -251,7 +351,13 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/export/frame?id=" + adapter_frames[0]["id"], 404, key=export["token"])
     request("/v1/evidence?id=" + adapter_frames[0]["id"], 404, key=export["token"])
     request("/v1/export/frame?id=" + frame, 404, key=export["token"])
+    path = root / "media" / (frame + ".jpg")
+    path.write_bytes(b"tampered station frame")
+    request("/v1/recordings/frame?id=" + frame, 409, key=admin)
+    path.write_bytes(stored)
+    adapter_credential = json.loads(config.read_text())["credential"]
     print(json.dumps({"fixture": "synthetic", "single_lan_loopback_frame_ms": round(duration * 1000, 1), "result": "passed"}))
+    return {"id": frame, "bytes": stored, "admin": admin, "device": adapter_credential}
 
 if __name__ == "__main__":
     main()
