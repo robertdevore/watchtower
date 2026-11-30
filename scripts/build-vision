@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $(uname) != Darwin ]]; then
+    echo 'Watchtower Vision requires macOS.' >&2
+    exit 2
+fi
+mkdir -p build
+swiftc -O adapters/native/vision.swift -o build/watchtower-vision

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.*;
+import android.media.ExifInterface;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.*;
@@ -20,6 +21,8 @@ import android.view.WindowManager;
 import android.widget.*;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -345,6 +348,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             long id = sequence.incrementAndGet();
             Map<String, String> metadata = healthHeaders();
             metadata.put("X-Watchtower-Sequence", String.valueOf(id));
+            metadata.put("X-Watchtower-Rotation", String.valueOf(jpegRotation(jpg)));
             metadata.put("X-Watchtower-Captured-At", String.valueOf(System.currentTimeMillis()));
             network.execute(() -> {
                 try {
@@ -365,6 +369,20 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             });
         } catch (IllegalStateException ignored) {
             // Reader may have closed during a lifecycle transition.
+        }
+    }
+
+    private int jpegRotation(byte[] data) {
+        try {
+            ExifInterface exif = new ExifInterface(new ByteArrayInputStream(data));
+            return switch (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                case ExifInterface.ORIENTATION_ROTATE_90 -> 90;
+                case ExifInterface.ORIENTATION_ROTATE_180 -> 180;
+                case ExifInterface.ORIENTATION_ROTATE_270 -> 270;
+                default -> 0;
+            };
+        } catch (IOException ignored) {
+            return 0;
         }
     }
 

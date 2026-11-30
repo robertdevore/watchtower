@@ -1,0 +1,27 @@
+export func quiet_baseline(samples, current) {
+    if len(samples) < 7 { return {"state": "collecting", "sample_count": len(samples)} }
+    let sorted := sort(samples)
+    let center := sorted[to_int(floor(len(sorted) / 2.0))]
+    mut threshold := center * 3
+    if threshold < 4 { threshold = 4 }
+    return {"state": "mature", "sample_count": len(samples), "median": center, "threshold": threshold, "similar_window_events": current, "elevated": current >= threshold}
+}
+
+export func associate_detections(detections, zones) {
+    mut observations := []
+    for detection in detections {
+        if detection["confidence"] < 0.65 { continue }
+        let bounds := detection["rect"]
+        let x := (bounds[0] + bounds[2]) / 2.0
+        let y := (bounds[1] + bounds[3]) / 2.0
+        mut matched := []
+        for zone in zones {
+            let rect := zone["rect"]
+            if x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3] {
+                matched = push(matched, zone["name"])
+            }
+        }
+        observations = push(observations, {"label": detection["label"], "confidence": detection["confidence"], "rect": bounds, "zones": matched})
+    }
+    return observations
+}

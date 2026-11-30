@@ -15,6 +15,108 @@ if action == "token" {
 }
 let token := trim(read_file(root + "/admin.token"))
 let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
+func call(method, path, body, secret) {
+    let result := http_request(base + path, {
+        "method": method, "body": body, "headers": {"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
+        "timeout_ms": 6000, "redirects": "none", "max_response_bytes": 1500000
+    })
+    match result {
+        case Ok(response): { return response }
+        case Err(error): {
+            print(to_json({"error": "local_service_unavailable"}))
+            exit(1)
+        }
+    }
+}
+
+func require_success(response) {
+    if response["_status"] >= 400 {
+        print(response["_body"])
+        exit(1)
+    }
+}
+
+func invalid(code) {
+    print(to_json({"error": code}))
+    exit(2)
+}
+
+if action == "adapter-enroll" {
+    if len(command) != 5 || !contains(["file", "snapshot", "mjpeg", "rtsp", "avfoundation", "v4l2"], command[1]) {
+        invalid("expected_adapter_kind_input_name_and_config_path")
+    }
+    if !starts_with(command[4], "/") || file_exists(command[4]) { invalid("config_path_must_be_new_and_absolute") }
+    let ticket := call("POST", "/v1/pairing", "{}", token)
+    require_success(ticket)
+    mut source := "jpeg-adapter"
+    if command[1] == "file" { source = "fixture" }
+    let claim := call("POST", "/v1/device/claim", to_json({
+        "name": command[3], "source": source, "ticket": parse_json(ticket["_body"])["ticket"]
+    }), "")
+    require_success(claim)
+    let device := parse_json(claim["_body"])
+    io_write_private_file(command[4], to_json({"kind": command[1], "input": command[2], "credential": device["credential"]}) + "\n", 384)
+    print(to_json({"camera_id": device["camera_id"], "state": "pending", "config": command[4]}))
+    exit(0)
+}
+
+if action == "export" {
+    if len(command) != 3 || len(command[1]) != 22 || !regex_match(command[1], "^[A-Za-z0-9_-]+$") || !starts_with(command[2], "/") {
+        invalid("expected_frame_id_and_absolute_export_directory")
+    }
+    let id := command[1]
+    let directory := command[2]
+    let manifest := call("GET", "/v1/evidence?id=" + id, "", token)
+    require_success(manifest)
+    let evidence := parse_json(manifest["_body"])
+    if evidence["verified"] != true { invalid("evidence_digest_mismatch") }
+    let frame := call("GET", "/v1/recordings/frame?id=" + id, "", token)
+    require_success(frame)
+    let bytes := frame["_body_bytes"]
+    if sha256(bytes) != evidence["frame"]["digest"] { invalid("evidence_changed_during_export") }
+    let destination := directory + "/" + id + ".jpg"
+    let document := directory + "/" + id + ".json"
+    if file_exists(destination) || file_exists(document) { invalid("export_already_exists") }
+    io_write_private_file(destination, bytes, 384)
+    try {
+        io_write_private_file(document, manifest["_body"] + "\n", 384)
+    } except error {
+        delete_file(destination)
+        invalid("could_not_write_evidence_manifest")
+    }
+    print(to_json({"frame": destination, "manifest": document, "verified": true}))
+    exit(0)
+}
+
+if action == "clip" {
+    if len(command) != 5 || len(command[1]) != 22 || !regex_match(command[1], "^[A-Za-z0-9_-]+$") {
+        invalid("expected_camera_id_from_ms_to_ms_and_clip_path")
+    }
+    for index in [2, 3] {
+        if len(command[index]) > 15 || !regex_match(command[index], "^[0-9]+$") { invalid("expected_utc_epoch_milliseconds") }
+    }
+    if to_int(command[2]) >= to_int(command[3]) || !starts_with(command[4], "/") { invalid("invalid_clip_range_or_path") }
+    let selected := call("GET", "/v1/recordings?camera=" + command[1] + "&since=" + command[2] + "&before=" + command[3], "", token)
+    require_success(selected)
+    let frames := parse_json(selected["_body"])["frames"]
+    if len(frames) < 2 || len(frames) > 250 { invalid("select_between_two_and_250_frames") }
+    mut ordered := []
+    mut cursor := len(frames) - 1
+    while cursor >= 0 {
+        ordered = push(ordered, frames[cursor])
+        cursor -= 1
+    }
+    let conversion := spawn_process(["build/watchtower-native", "clip", root + "/media", command[4]], {
+        "stdin": to_json(ordered), "timeout_ms": 100000, "max_output_bytes": 4096
+    })
+    if !conversion.success {
+        print(to_json({"error": "clip_failed", "detail": trim(conversion.stderr)}))
+        exit(1)
+    }
+    print(to_json({"path": command[4], "frames": len(ordered), "kind": "transcoded_derivative"}))
+    exit(0)
+}
+
 let routes := {
     "status": ["GET", "/v1/diagnostics"],
     "doctor": ["GET", "/v1/diagnostics"],
@@ -28,6 +130,7 @@ let routes := {
     "protect": ["POST", "/v1/evidence"],
     "briefing": ["GET", "/v1/intelligence"],
     "storage": ["POST", "/v1/storage"],
+    "maintain": ["POST", "/v1/maintenance"],
     "modules": ["GET", "/v1/modules"],
     "properties": ["GET", "/v1/properties"],
     "property": ["POST", "/v1/properties"]
@@ -37,7 +140,7 @@ if has_key(routes, action) == 0 {
     exit(2)
 }
 let route := routes[action]
-mut target := base + route[1]
+mut target := route[1]
 mut body := "{}"
 if len(command) > 1 {
     if action == "evidence" {
@@ -50,17 +153,6 @@ if len(command) > 1 {
         body = command[1]
     }
 }
-let result := http_request(target, {
-    "method": route[0], "body": body, "headers": {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-    "timeout_ms": 6000, "redirects": "none", "max_response_bytes": 1048576
-})
-match result {
-    case Ok(response): {
-        print(response["_body"])
-        if response["_status"] >= 400 { exit(1) }
-    }
-    case Err(error): {
-        print(to_json({"error": "local_service_unavailable"}))
-        exit(1)
-    }
-}
+let cli_result := call(route[0], target, body, token)
+print(cli_result["_body"])
+if cli_result["_status"] >= 400 { exit(1) }

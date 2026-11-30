@@ -24,6 +24,10 @@ Watchtower commands
   start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
   token                    Print the local administrator token
   gateway-info             Print the device TLS certificate fingerprint
+  adapter-enroll KIND INPUT NAME CONFIG  Create a pending adapter (absolute config path)
+  adapter CONFIG           Run an enrolled FFmpeg or snapshot source
+  export ID DIRECTORY      Export a verified JPEG and evidence manifest
+  clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
   status | doctor          Read service diagnostics
   pair                     Create a five-minute enrollment ticket
   cameras | camera JSON    List or configure cameras
@@ -31,7 +35,8 @@ Watchtower commands
   acknowledge JSON         Acknowledge an event
   evidence ID              Verify a recorded frame
   protect JSON             Change retention protection
-  storage JSON             Configure retention, quota or motion processing
+  storage JSON             Configure retention, quota or inference
+  maintain                 Run retention and check for camera outages
   briefing | modules       Read observed activity or module status
   properties | property JSON  List or save property layouts
   dashboard                Print the local Command Center URL
@@ -45,31 +50,80 @@ HELP
         chmod 700 "$WATCHTOWER_DATA" "$WATCHTOWER_DATA"/{spool,media}
         exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-fs-write --allow-random src/cli.kujo -- init
         ;;
+    adapter)
+        [[ $# == 1 ]] || { echo "Usage: ./watchtower adapter CONFIG" >&2; exit 2; }
+        exec build/watchtower-native source "$1" "$WATCHTOWER_PORT"
+        ;;
     gateway-info)
         openssl x509 -in "$WATCHTOWER_DATA/device.crt" -noout -sha256 -fingerprint
         ;;
     start)
         [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool"
         options=(run --isolated-imports --scheduler-no-timeout --untrusted --allow-net-server --allow-database --allow-env-read --allow-clock --allow-random --allow-fs-read --allow-fs-write --allow-fs-delete --allow-process-exec)
-        if [[ -z "${WATCHTOWER_LAN:-}" ]]; then exec "$runtime" "${options[@]}" src/server.kujo; fi
-        cert="$WATCHTOWER_DATA/device.crt"
-        key="$WATCHTOWER_DATA/device.key"
-        if [[ ! -s "$cert" && ! -s "$key" ]]; then
-            openssl req -x509 -newkey rsa:3072 -nodes -keyout "$key" -out "$cert" -days 365 -subj '/CN=Watchtower Camera Gateway' >/dev/null 2>&1
+        if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
+            cert="$WATCHTOWER_DATA/device.crt"
+            key="$WATCHTOWER_DATA/device.key"
+            if [[ -L "$cert" || -L "$key" ]]; then
+                echo 'TLS identity files must not be symbolic links.' >&2
+                exit 2
+            fi
+            if [[ ! -s "$cert" && ! -s "$key" ]]; then
+                openssl req -x509 -newkey rsa:3072 -nodes -keyout "$key" -out "$cert" -days 365 -subj '/CN=Watchtower Camera Gateway' >/dev/null 2>&1
+            fi
+            if [[ ! -s "$cert" || ! -s "$key" ]]; then
+                echo 'Both device certificate and key must be present.' >&2
+                exit 2
+            fi
         fi
-        if [[ ! -s "$cert" || ! -s "$key" ]]; then
-            echo 'Both device certificate and key must be present.' >&2
-            exit 2
-        fi
-        "$runtime" "${options[@]}" src/server.kujo &
-        core=$!
-        build/watchtower-native gateway "$WATCHTOWER_LAN" "127.0.0.1:$WATCHTOWER_PORT" "$cert" "$key" &
-        gateway=$!
-        trap 'kill "$core" "$gateway" 2>/dev/null || true; wait "$core" "$gateway" 2>/dev/null || true' EXIT
+        children=()
+        shutdown() {
+            local child attempt
+            for child in "${children[@]}"; do kill -TERM "$child" 2>/dev/null || true; done
+            for attempt in {1..20}; do
+                local active=0
+                for child in "${children[@]}"; do
+                    if kill -0 "$child" 2>/dev/null; then active=1; fi
+                done
+                if (( active == 0 )); then break; fi
+                sleep .1
+            done
+            for child in "${children[@]}"; do
+                kill -KILL "$child" 2>/dev/null || true
+                wait "$child" 2>/dev/null || true
+            done
+        }
+        trap shutdown EXIT
         trap 'exit 0' INT TERM
-        while kill -0 "$core" 2>/dev/null && kill -0 "$gateway" 2>/dev/null; do sleep 1; done
-        exit 1
+        "$runtime" "${options[@]}" src/server.kujo &
+        children+=("$!")
+        if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
+            build/watchtower-native gateway "$WATCHTOWER_LAN" "127.0.0.1:$WATCHTOWER_PORT" "$cert" "$key" &
+            children+=("$!")
+        fi
+        (
+            while sleep 15 >/dev/null 2>&1; do
+                if ! build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool" || ! ./watchtower maintain >/dev/null; then
+                    echo 'Watchtower maintenance request failed' >&2
+                fi
+            done
+        ) &
+        children+=("$!")
+        while true; do
+            for child in "${children[@]}"; do
+                if ! kill -0 "$child" 2>/dev/null; then
+                    wait "$child"
+                    exit 1
+                fi
+            done
+            sleep .25
+        done
+        ;;
+    adapter-enroll|export|clip)
+        [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }
+        export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
+        exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-fs-write --allow-fs-delete --allow-net-client --allow-process-exec src/cli.kujo -- "$command" "$@"
         ;;
     *)
         [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }

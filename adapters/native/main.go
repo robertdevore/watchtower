@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,21 +30,24 @@ const gridHeight = 12
 
 type rectangle [4]int
 
-func normalize(input io.Reader, masks []rectangle) error {
+func normalize(input io.Reader, masks []rectangle, rotation int) error {
 	data, err := io.ReadAll(io.LimitReader(input, maxFrame+1))
 	if err != nil || len(data) > maxFrame {
 		return errors.New("invalid frame length")
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width < gridWidth || cfg.Height < gridHeight || cfg.Width > 1920 || cfg.Height > 1080 {
+	if err != nil || cfg.Width < gridWidth || cfg.Height < gridHeight || cfg.Width > 1920 || cfg.Height > 1920 || cfg.Width*cfg.Height > 1920*1080 {
 		return errors.New("unsupported JPEG size")
 	}
 	original, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
 		return errors.New("invalid JPEG")
 	}
-	frame := image.NewRGBA(original.Bounds())
-	draw.Draw(frame, frame.Bounds(), original, original.Bounds().Min, draw.Src)
+	frame, err := upright(original, rotation)
+	if err != nil {
+		return err
+	}
+	cfg.Width, cfg.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
 	for _, mask := range masks {
 		for _, v := range mask {
 			if v < 0 || v > 1000 {
@@ -83,6 +87,41 @@ func normalize(input io.Reader, masks []rectangle) error {
 		"jpeg":  base64.StdEncoding.EncodeToString(output.Bytes()),
 		"width": cfg.Width, "height": cfg.Height, "grid": grid,
 	})
+}
+
+func upright(original image.Image, rotation int) (*image.RGBA, error) {
+	bounds := original.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if rotation == 0 {
+		frame := image.NewRGBA(image.Rect(0, 0, width, height))
+		draw.Draw(frame, frame.Bounds(), original, bounds.Min, draw.Src)
+		return frame, nil
+	}
+	if rotation != 90 && rotation != 180 && rotation != 270 {
+		return nil, errors.New("unsupported rotation")
+	}
+	targetWidth, targetHeight := width, height
+	if rotation != 180 {
+		targetWidth, targetHeight = height, width
+	}
+	if targetWidth < gridWidth || targetHeight < gridHeight {
+		return nil, errors.New("unsupported rotated JPEG size")
+	}
+	frame := image.NewRGBA(image.Rect(0, 0, targetWidth, targetHeight))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			pixel := original.At(bounds.Min.X+x, bounds.Min.Y+y)
+			switch rotation {
+			case 90:
+				frame.Set(height-1-y, x, pixel)
+			case 180:
+				frame.Set(width-1-x, height-1-y, pixel)
+			case 270:
+				frame.Set(y, width-1-x, pixel)
+			}
+		}
+	}
+	return frame, nil
 }
 
 var deviceRoutes = map[string]int64{
@@ -151,17 +190,24 @@ func gateway(bind, upstream, cert, key string) error {
 func main() {
 	var err error
 	switch {
-	case len(os.Args) == 3 && os.Args[1] == "jpeg":
+	case len(os.Args) == 4 && os.Args[1] == "jpeg":
 		var masks []rectangle
-		if e := json.NewDecoder(strings.NewReader(os.Args[2])).Decode(&masks); e != nil || len(masks) > 16 {
+		rotation, parseErr := strconv.Atoi(os.Args[3])
+		if e := json.NewDecoder(strings.NewReader(os.Args[2])).Decode(&masks); e != nil || parseErr != nil || len(masks) > 16 {
 			err = errors.New("invalid masks")
 		} else {
-			err = normalize(os.Stdin, masks)
+			err = normalize(os.Stdin, masks, rotation)
 		}
+	case len(os.Args) == 3 && os.Args[1] == "recover-spool":
+		err = recoverSpool(os.Args[2])
+	case len(os.Args) == 4 && os.Args[1] == "clip":
+		err = clip(os.Args[2], os.Args[3])
+	case len(os.Args) == 4 && os.Args[1] == "source":
+		err = source(os.Args[2], os.Args[3])
 	case len(os.Args) == 6 && os.Args[1] == "gateway":
 		err = gateway(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 	default:
-		err = errors.New("usage: watchtower-native jpeg MASKS | gateway BIND UPSTREAM CERT KEY")
+		err = errors.New("usage: watchtower-native jpeg MASKS ROTATION | gateway BIND UPSTREAM CERT KEY | source CONFIG PORT | clip FRAME_DIR DESTINATION")
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, err)
