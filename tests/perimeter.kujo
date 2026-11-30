@@ -1,0 +1,68 @@
+from src.zone_rules import clean_zones, active_zones, zone_schedule, motion_reducer, retention_window, grid_exclusions, clean_exclusions
+from src.presence import scoped_detections, presence_sample, object_signature
+from src.motion import motion_in_zones
+
+let regions := clean_zones([{"name":"Loading area","points":[[0,0],[700,0],[0,720]],"threshold":25,"minimum":0.04,
+    "duration_ms":250,"cooldown_ms":1000,"object_classes":["package","forklift"],"equipment_classes":["forklift"],"recording":"motion"}])
+assert(regions!=null,"configure a bounded polygon")
+let region := regions[0]
+assert(clean_zones([region,region])==null,"duplicate names are ambiguous")
+assert(clean_exclusions([{"points":[[0,0],[700,0],[0,720]],"mode":"external"}])==null,"unknown exclusion action is rejected")
+let sunday := 1704585600000
+let schedule := {"days":[0],"start_minute":1380,"end_minute":60}
+assert(zone_schedule(schedule,sunday+86400000+1800000),"overnight follows start day")
+assert(!zone_schedule(schedule,sunday+86400000+3600000),"closing time is exclusive")
+assert(!zone_schedule(schedule,sunday+1800000),"Sunday does not inherit Saturday")
+mut limited := region
+limited["schedule"]=schedule
+assert(len(active_zones([limited],sunday+1800000))==0,"inactive configuration must not fall back to entire frame")
+
+let signal := [{"zone":"Loading area","changed_fraction":0.2}]
+let first := motion_reducer(regions,signal,{},10000)
+assert(len(first["confirmed"])==0,"minimum duration applies before motion is actionable")
+let second := motion_reducer(regions,signal,first["state"],10260)
+assert(len(second["events"])==1 && second["events"][0]["observed_duration_ms"]==260,"duration recorded at first event")
+let third := motion_reducer(regions,signal,second["state"],10400)
+assert(len(third["confirmed"])==1 && len(third["events"])==0,"cooldown groups events without losing active motion")
+let ended := motion_reducer(regions,[],third["state"],10550)
+assert(len(motion_reducer(regions,signal,ended["state"],10710)["confirmed"])==0,"one quiet sample ends motion duration continuity")
+let recorded := retention_window(regions,"motion",third["confirmed"],[],{},10400,true,false,false)
+assert(recorded["retain"] && recorded["pulse"],"matching reactive policy can retain")
+assert(!retention_window(regions,"off",third["confirmed"],[],{},10400,true,false,false)["retain"],"zone cannot enable recording")
+assert(!retention_window(regions,"motion",third["confirmed"],[],recorded["state"],10500,true,false,true)["retain"],"pause takes priority")
+assert(!retention_window([],"motion",[],[],recorded["state"],10500,true,false,false)["retain"],"closing schedule drops prior retention tail")
+
+let packet := {"label":"package","confidence":0.83,"rect":[10,10,100,120]}
+let duplicate := {"label":"package","confidence":0.91,"rect":[15,15,102,120]}
+let equip := {"label":"forklift","confidence":0.95,"rect":[130,130,260,260]}
+let filtered := {"label":"person","confidence":0.99,"rect":[10,10,100,120]}
+let outside := {"label":"package","confidence":0.99,"rect":[610,580,670,640]}
+let found := scoped_detections([packet,duplicate,equip,filtered,outside],regions,[])
+assert(len(found)==2 && found[0]["confidence"]==0.91,"shape, class filter and higher-confidence duplicate selection")
+assert(len(scoped_detections([packet,equip],regions,[[0,0,50,60]]))==1,"box touching an exclusion is dropped")
+assert(object_signature(found)==object_signature([found[1],found[0]]),"deduplication ignores candidate ordering")
+let warm := presence_sample(regions,found,{},0,10000)
+assert(len(warm["events"])==0,"first sample does not confirm presence")
+let in_zone := presence_sample(regions,found,warm["state"],10000,18000)
+assert(len(in_zone["events"])==2,"two positive samples confirm zone class presence")
+assert(contains([in_zone["events"][0]["kind"],in_zone["events"][1]["kind"]],"package_presence_changed"),"package class transition")
+assert(contains([in_zone["events"][0]["kind"],in_zone["events"][1]["kind"]],"equipment_presence_changed"),"registered equipment class transition")
+let first_miss := presence_sample(regions,[],in_zone["state"],18000,26000)
+assert(len(first_miss["events"])==0,"one missed sample is insufficient")
+let absent := presence_sample(regions,[],first_miss["state"],26000,34000)
+assert(len(absent["events"])==2 && absent["events"][0]["transition"]=="exit","two successful misses confirm absence")
+assert(len(presence_sample(regions,[],in_zone["state"],18000,45000)["events"])==0,"sampling outage does not imply absence")
+
+mut quiet := []
+mut pixels := []
+mut i := 0
+while i<192 {
+    quiet=push(quiet,0)
+    mut changed := 0
+    if i%16<4 && i<48 { changed=90 }
+    pixels=push(pixels,changed)
+    i+=1
+}
+assert(len(motion_in_zones(quiet,pixels,regions,[]))==1,"localized motion can qualify")
+assert(len(motion_in_zones(quiet,pixels,regions,grid_exclusions([[0,0,500,500]])))==0,"excluded cells do not contribute to motion")
+print("Perimeter geometry, motion, retention and aggregate presence checks passed")

@@ -27,7 +27,7 @@ Linked incidents show the alert's stored event pointer and the retained frame it
 
 Playback compares two to four authorized cameras on one station-receipt clock. Each track shows its own receipt time and offset from the shared cursor. Track images must be from the preceding two seconds. Playback stops when successive receipt times are more than five seconds apart. Load a narrower window when the standard 250-frame per-camera limit is reached. The synchronization uses station receipt timestamps and does not measure simultaneous camera exposure.
 
-The Zones workspace edits camera-image motion rectangles and privacy masks through the camera API. Cartographer manages the separate property map and its aggregate overlays.
+The [Zones workspace](perimeter.md) edits camera-image regions, exclusions, thresholds and privacy masks through the camera API. Cartographer manages the separate property map and its aggregate overlays.
 
 ## Local interface
 

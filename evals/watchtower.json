@@ -52,6 +52,22 @@
       "timeout_seconds": 10
     },
     {
+      "name": "Perimeter policy evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/perimeter.kujo"
+      },
+      "timeout_seconds": 10
+    },
+    {
+      "name": "Perimeter inference fixture",
+      "check": "command_succeeds",
+      "params": {
+        "command": "python3 tests/perimeter_inference.py"
+      },
+      "timeout_seconds": 35
+    },
+    {
       "name": "Offline capture integration",
       "check": "command_succeeds",
       "params": {

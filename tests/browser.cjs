@@ -54,6 +54,14 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await page.getByText('SHA-256 verified', {exact: true}).waitFor();
     await page.getByRole('button', {name: 'Zones', exact: true}).click();
     await page.getByRole('img', {name: 'Synthetic evaluation region diagram'}).waitFor();
+    await page.getByRole('button', {name: 'Add exclusion zone'}).click();
+    const regionForm = page.locator('details[open]').filter({has: page.getByText('Exclusion zone', {exact: true})});
+    await regionForm.getByLabel('Region shape').selectOption('polygon');
+    await regionForm.getByLabel('Points (one X, Y pair per line)').fill('920, 880\n990, 880\n970, 990');
+    await page.locator('.map-exclusion').waitFor();
+    await page.getByRole('button', {name: 'Save camera regions'}).click();
+    await page.getByText('Saved camera regions.', {exact: true}).waitFor();
+
     await page.getByLabel('Workspace layout').selectOption('surveillance');
     await page.getByRole('heading', {name: 'Live view'}).waitFor();
     await page.getByText('Browser notification · info', {exact: true}).waitFor();

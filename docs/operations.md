@@ -26,19 +26,11 @@ Use the [Command workspace guide](command.md) for dashboard panels, saved layout
 
 ## Regions and properties
 
-A rectangle is `[left,top,right,bottom]` in 0–1000 image coordinates, with origin at top left. Masks black out pixels on the workstation before browser display, inference or persistent frame storage. The mask expands outward to JPEG sample boundaries. Apply a prospective privacy setting before starting capture. Previously recorded material follows its own historical setting and retention.
-
-A motion zone is a name, rectangle, luminance threshold from 1 to 255, and minimum fraction from 0.01 to 1:
-
-```json
-[{"name":"Workshop entrance","rect":[100,100,600,850],"threshold":25,"minimum":0.08}]
-```
-
-The motion detector compares a 16 × 12 luminance grid, suppresses similar whole-frame exposure shifts, and groups bursts with a three-second cooldown. Aggregate counts refer to emitted observations. Camera movement, reflections, weather, and partial lighting shifts can still trigger motion. Use [Cartographer](cartographer.md) to draw layouts, place registered cameras, and link map zones to observed motion.
+Use [Perimeter](perimeter.md) to configure camera-image regions, tune motion sampling, set UTC windows, and apply privacy masking before persistence. Use [Cartographer](cartographer.md) to draw layouts, place registered cameras, and link map zones to observed motion.
 
 ## Optional local object detection
 
-On macOS with Command Line Tools, run `scripts/build-vision`, restart Watchtower, and enable object detection in Storage & diagnostics. Apple Vision samples person and animal labels, confidence and boxes on masked frames at most once every eight seconds per camera. The event includes the system version and request revisions. The core filters detections below 0.65 confidence and associates centers with operator-defined zones. The service uses the OS-provided models. Vehicle, package and bicycle detection need another supported local adapter and independent evaluation. [Apple Vision person request](https://developer.apple.com/documentation/vision/vndetecthumanrectanglesrequest) · [Apple Vision animal request](https://developer.apple.com/documentation/vision/vnrecognizeanimalsrequest)
+On macOS with Command Line Tools, run `scripts/build-vision`, restart Watchtower, and enable object detection in Storage & diagnostics. Apple Vision samples person and animal labels, confidence and boxes on masked frames at most once every eight seconds per camera. The event includes the system version and request revisions. The default confidence floor is 0.65. Perimeter supports a configurable floor and class filters per zone. The service uses the OS-provided models. Vehicle, package and bicycle detection need another supported local adapter and independent evaluation. [Apple Vision person request](https://developer.apple.com/documentation/vision/vndetecthumanrectanglesrequest) · [Apple Vision animal request](https://developer.apple.com/documentation/vision/vnrecognizeanimalsrequest)
 
 The activity briefing reports observed motion and object event counts. Candidate elevated-motion findings use the median of seven or more sufficiently sampled same-hour UTC buckets in the previous 28 days. Review cited events and competing explanations before interpreting a finding. Samples with reduced coverage can change the comparison.
 

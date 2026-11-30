@@ -75,6 +75,10 @@ Use `./watchtower adapter-enroll KIND INPUT NAME /absolute/private-config.json` 
 
 See [Command workspaces and charts](command.md#local-interface) for snapshots, hourly telemetry, saved preferences and evidence lineage.
 
+## Camera regions
+
+See [Perimeter](perimeter.md#local-api) for region policies, private diagnostics, and presence events.
+
 ## Property layouts
 
 See [Cartographer](cartographer.md#local-api) for private map, floor plan, and observation endpoints.

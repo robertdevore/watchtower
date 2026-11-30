@@ -13,6 +13,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Command | Passed camera status, raw JPEG payload accounting, local ingest timing, health and recording charts, event-to-evidence lineage, and layout authorization checks. Chrome exercised panel visibility, ordering and width, saved presets, role-scoped navigation, evidence verification, and synchronized comparison of two synthetic camera tracks. |
 | Alerts | Passed synthetic motion and zone routing, cooldowns, maintenance suppression, severity, health recovery, outage, write fault and daily summary, scope enforcement, and Chrome rule creation. Object and package routing passed deterministic fixture checks. |
 | Reporting | Passed all ten report builders, scoped authorization, daily schedule deduplication and retrieval, checksum mismatch status, export escaping and redaction, archive recovery, and Chrome report generation and CSV download. |
+| Perimeter | Passed rectangle and polygon validation, private analytic and pixel exclusion, JPEG block expansion, zone schedules, recorded motion duration and authorized retention. Chrome configured a polygon. An isolated model fixture verified duplicate suppression and persistent class entry/exit handling, including package and equipment observations. |
 | Cartographer | Passed private layout and floor-plan access, PNG normalization and metadata stripping, checksum refusal, geometry and linkage validation, calibration invalidation, and snapshot/restore. Chrome exercised layered coverage, interactive drawing, property switching and PNG upload. |
 | Local workflows | Passed approval and role enforcement, UTC cross-midnight calendar checks, scheduled capture and pause behavior, deduplication under concurrent checks, scoped report and diagnostics output, degraded evidence results, and verified private online backups. Chrome exercised workflow creation, approval and disablement. RunLedger accepted the status-only receipt. |
 | Peer exchange | Passed authenticated, recipient-bound report and selected JPEG export, tamper rejection, and extraction. The installed Overwatch CLI (643893a) authenticated a synthetic packet used to find a selected camera outage. The installed Citadel CLI (c7fcb2a) imported the exact bundle, raised its classification to the compartment floor, and verified the encrypted original. |
@@ -20,7 +21,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
-| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its eight synthetic and procedure checks. |
+| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its ten synthetic and procedure checks. |
 
 The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9f5da53a4d77cc5d12e370b2d8531504`. A rebuild may use a different development signing key or zip timestamps.
 
@@ -39,5 +40,5 @@ Kujo owns data and application policy. Go supplies TLS and media adapters, Java 
 - Supply the existing command center path to finish the reuse audit. Run the [physical Android procedure](../specs/android-acceptance.md) and record all results.
 - Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Complete authenticated legacy camera discovery and interoperability, iOS and WebRTC if those platforms remain in release scope.
 - Complete administrator credential lifecycle, broader storage and external-volume recovery testing, process isolation, and longer-duration security, privacy and performance testing.
-- Complete advanced camera-image zone policies and zone state tracking, one-way camera transport timing, broader inference models, baseline policies, event correlation, broader alert delivery integrations and authorized workflows. The optional conversational Analyst and remote Relay remain open.
+- Complete physical Perimeter calibration, one-way camera transport timing, broader inference models, baseline policies, event correlation, broader alert delivery integrations and authorized workflows. The optional conversational Analyst and remote Relay remain open.
 - Add peer-native interpretation of Watchtower reports and richer recording attachments if required for release. Review third-party licenses, production signing and distribution.

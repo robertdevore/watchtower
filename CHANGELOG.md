@@ -13,4 +13,5 @@
 - Added administrator-approved local workflows with calendar recording and pause policies, execution history, evidence sampling, and bounded private backups.
 - Added Cartographer floor plans, interactive property drawing, camera and sensor placements, and scoped observation layers.
 - Added Command workspace presets, saved panel layouts, locally measured charts, synchronized playback, and evidence lineage.
+- Added polygon camera regions, analytic and pixel exclusion, zone schedules and recording rules, calibration metrics, and aggregate presence transitions.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

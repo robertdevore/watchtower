@@ -21,3 +21,5 @@ Scheduled workflows require the local administrator and use fixed destinations. 
 Cartographer layouts and raster floor plans have the same local administrator boundary as diagnostics. The native decoder bounds the input and raster dimensions and saves a re-encoded image. The application never fetches a floor plan URL. Floor plans are sensitive station data and remain in private station backups.
 
 Command telemetry, saved layouts and evidence lineage are administrator-only station data. The dashboard measures accepted payload bytes and local processing. Reported battery and thermal levels retain the camera trust boundary. Synchronized playback reuses camera-scoped recording authorization and station receipt timestamps.
+
+Perimeter distinguishes analysis-only exclusion from pixel redaction. A pixel exclusion or privacy mask is applied within the native normalizer before the image is persisted or served. An analytic exclusion also masks a separate inference sample and rejects detections touching the exclusion. Aggregate class transitions retain no identity or cross-camera tracking key.

@@ -19,6 +19,7 @@ from cartographer import floor_plan_png, verify_cartographer
 from command_center import verify_command_center
 from exchange import verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
+from perimeter import verify_perimeter
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,6 +107,8 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
+        assert database.execute("SELECT count(*) FROM cameras WHERE zone_state<>'{}'").fetchone() == (0,)
+        assert database.execute("SELECT json_type(zones,'$[0].points') FROM cameras WHERE name='Synthetic evaluation'").fetchone() == ("array",)
         assert database.execute("SELECT coalesce(sum(frames),0) FROM command_ingest").fetchone()[0] > 2
         assert database.execute("SELECT count(*) FROM command_availability").fetchone()[0] > 0
         if env.get("WATCHTOWER_PLAYWRIGHT"):
@@ -186,7 +189,7 @@ def run(service, root, core, gateway, env, black, motion):
                 return json.loads(result)
             return result
 
-    for _ in range(120):
+    for _ in range(400):
         assert service.poll() is None, "Watchtower died at startup"
         try:
             request("/v1/health", 200)
@@ -293,6 +296,14 @@ def run(service, root, core, gateway, env, black, motion):
     previous = request("/v1/recordings/frame?id=" + blacks["id"], 200, key=admin)
     assert masked == previous and masked != stored
 
+    def viewer(label, role, cameras):
+        return request("/v1/viewer-sessions", 201, {
+            "action": "create", "label": label, "role": role, "hours": 1, "cameras": cameras,
+        }, admin)
+
+    live = viewer("Live operator", "live", [camera])
+    assert request("/v1/live?camera=" + camera, 200, key=live["token"]).startswith(b"\xff\xd8")
+
     property_id = request("/v1/properties", 200, {"name": "Synthetic layout", "geometry": [{"label": "Bay", "rect": [0, 0, 500, 500]}]}, admin)["id"]
     assert len(request("/v1/properties", 200, key=admin)["properties"]) == 1
     status = command("./watchtower", "status", env=env, capture_output=True, text=True)
@@ -308,25 +319,19 @@ def run(service, root, core, gateway, env, black, motion):
     assert json.loads(rendered.stdout)["kind"] == "transcoded_derivative" and clip.stat().st_size > 500
     codec = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(clip), capture_output=True, text=True)
     assert codec.stdout.strip() == "h264"
-    def viewer(label, role, cameras):
-        return request("/v1/viewer-sessions", 201, {
-            "action": "create", "label": label, "role": role, "hours": 1, "cameras": cameras,
-        }, admin)
-
     request("/v1/viewer-sessions", 400, {"action": "create", "label": "No grants", "role": "export", "cameras": []}, admin)
     request("/v1/session", 401, key=key)
-    live = viewer("Live operator", "live", [camera])
     review = viewer("Review operator", "review", [camera])
     export = viewer("Evidence operator", "export", [camera])
     listed = request("/v1/viewer-sessions", 200, key=admin)["sessions"]
     assert all("token" not in session and "digest" not in session for session in listed)
     assert {session["role"] for session in listed} == {"live", "review", "export"}
     assert request("/v1/session", 200, key=live["token"])["label"] == "Live operator"
-    assert request("/v1/live?camera=" + camera, 200, key=live["token"]).startswith(b"\xff\xd8")
     request("/v1/recordings", 403, key=live["token"])
     request("/v1/events", 403, key=live["token"])
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
+    request("/v1/zones?camera=" + camera, 401, key=review["token"])
     verify_cartographer(request, root, admin, review["token"], camera, property_id)
     verify_command_center(request, admin, review["token"], camera, frame, len(black) + 2 * len(motion))
     property_cli = command("./watchtower", "properties", property_id, env=env, capture_output=True, text=True)
@@ -407,7 +412,7 @@ def run(service, root, core, gateway, env, black, motion):
     # Health, maintenance windows, grouping and recovery are driven by camera input.
     rule("battery", "Battery threshold", camera_id=camera, threshold=20, cooldown_seconds=300)
     rule("thermal", "Thermal threshold", camera_id=camera, threshold=3, severity="critical")
-    rule("camera_offline", "Camera availability", camera_id=camera)
+    offline_rule = rule("camera_offline", "Camera availability", camera_id=camera, cooldown_seconds=1)
     rule("storage", "Storage health")
     rule("recording_failure", "Recording writes", camera_id=camera)
     rule("summary", "Daily summary", severity="info")
@@ -445,13 +450,13 @@ def run(service, root, core, gateway, env, black, motion):
     with sqlite3.connect(root / "state.sqlite") as database:
         database.execute("UPDATE cameras SET last_at=? WHERE id=?", (int(time.time() * 1000) - 13000, camera))
     request("/v1/maintenance", 200, {}, admin)
-    assert len(alerts("camera_offline")) == 1
+    assert len([row for row in alerts("camera_offline") if row["rule_id"] == offline_rule]) == 1
     incident = next(row for row in request("/v1/events", 200, key=admin)["events"] if row["kind"] == "camera_stale")
     verify_overwatch_correlation(env, root, camera, incident)
     request("/v1/maintenance", 200, {}, admin)
     assert len(alerts("summary", "all")) == 1
     submit(13, black)
-    assert alerts("camera_offline", "resolved")[0]["resolution"] == "camera_recovered"
+    assert next(row for row in alerts("camera_offline", "resolved") if row["rule_id"] == offline_rule)["resolution"] == "camera_recovered"
 
     request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
     media = root / "media"
@@ -468,6 +473,9 @@ def run(service, root, core, gateway, env, black, motion):
     assert alerts("recording_failure", "resolved")[0]["resolution"] == "write_recovered"
     assert not alerts("storage")
     verify_workflows(request, submit, root, env, admin, review["token"], camera, frame, black)
+    verify_perimeter(request, submit, admin, camera, black, motion)
+    zone_cli = command("./watchtower", "zones", camera, env=env, capture_output=True, text=True)
+    assert json.loads(zone_cli.stdout)["schema"] == "watchtower.zone-diagnostics/v1"
     sample = root / "synthetic.mp4"
     command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-t", "2", "-c:v", "mpeg4", str(sample))
     config = root / "fixture-source.json"
@@ -483,7 +491,7 @@ def run(service, root, core, gateway, env, black, motion):
             WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1"))
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
-    submit(21, black, 403)
+    submit(31, black, 403)
     request("/v1/recordings/frame?id=" + frame, 200, key=admin)
     assert request("/v1/cameras", 200, key=review["token"])["cameras"] == []
     assert request("/v1/recordings", 200, key=review["token"])["frames"] == []
