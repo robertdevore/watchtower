@@ -9,4 +9,5 @@
 - Added verified offline backups and restoration, a recording-volume consistency check, and playback checksum validation.
 - Added configurable local alerts, maintenance windows, cooldowns, status and false-positive feedback, and daily summaries.
 - Added ten manual report types, daily or weekly local schedules, export redaction and printable, CSV, JSON, Markdown and PackWrite formats.
+- Added authenticated report and JPEG exchange, verified Citadel file import, and scoped Overwatch correlation.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

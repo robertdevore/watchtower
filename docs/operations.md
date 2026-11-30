@@ -58,6 +58,8 @@ Export as JSON, Markdown, CSV or printable HTML. Open the HTML file in a browser
 
 Create a daily or weekly job in **Report schedules**. The station checks schedules about every 15 seconds while running and generates at most two due reports per check. Each job selects the latest elapsed UTC schedule boundary and the complete day or week preceding it. Results are written once per schedule and period to local history and are retained for 90 days. The interface records complete and failed results. Automatic jobs save report documents locally.
 
+Use [Authorized peer exchange](exchange.md) to approve a report packet, correlate Overwatch observations, or verify selected evidence in Citadel.
+
 Example CLI calls:
 
 ```sh

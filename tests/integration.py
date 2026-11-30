@@ -14,6 +14,8 @@ import time
 import urllib.error
 import urllib.request
 
+from exchange import verify_exchange_exports, verify_overwatch_correlation
+
 ROOT = Path(__file__).resolve().parents[1]
 
 def port():
@@ -363,6 +365,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/report-maintenance", 200, {}, admin)
     history = [run for run in request("/v1/report-runs", 200, key=admin)["runs"] if run["schedule_id"] == schedule["id"]]
     assert len(history) == 1 and history[0]["status"] == "complete", history
+    verify_exchange_exports(env, root, camera, frame, stored)
     archived = request("/v1/report-runs", 200, {"id": history[0]["id"]}, admin)
     assert archived["to"] - archived["from"] == 86400000
     request("/v1/report-schedules", 200, {"action": "set_enabled", "id": schedule["id"], "enabled": 0}, admin)
@@ -426,6 +429,8 @@ def run(service, root, core, gateway, env, black, motion):
         database.execute("UPDATE cameras SET last_at=? WHERE id=?", (int(time.time() * 1000) - 13000, camera))
     request("/v1/maintenance", 200, {}, admin)
     assert len(alerts("camera_offline")) == 1
+    incident = next(row for row in request("/v1/events", 200, key=admin)["events"] if row["kind"] == "camera_stale")
+    verify_overwatch_correlation(env, root, camera, incident)
     request("/v1/maintenance", 200, {}, admin)
     assert len(alerts("summary", "all")) == 1
     submit(13, black)

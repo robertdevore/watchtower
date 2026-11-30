@@ -13,6 +13,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Command | Passed a Chrome workflow covering unlock, live workspace, historical playback, evidence verification, event review, property display and sign-out. |
 | Alerts | Passed synthetic motion and zone routing, cooldowns, maintenance suppression, severity, health recovery, outage, write fault and daily summary, scope enforcement, and Chrome rule creation. Object and package routing passed deterministic fixture checks. |
 | Reporting | Passed all ten report builders, scoped authorization, daily schedule deduplication and retrieval, checksum mismatch status, export escaping and redaction, archive recovery, and Chrome report generation and CSV download. |
+| Peer exchange | Passed authenticated, recipient-bound report and selected JPEG export, tamper rejection, and extraction. The installed Overwatch CLI (643893a) authenticated a synthetic packet used to find a selected camera outage. The installed Citadel CLI (c7fcb2a) imported the exact bundle, raised its classification to the compartment floor, and verified the encrypted original. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
 | Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
@@ -37,4 +38,4 @@ Kujo owns data and application policy. Go supplies TLS and media adapters, Java 
 - Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Complete authenticated legacy camera discovery and interoperability, iOS and WebRTC if those platforms remain in release scope.
 - Complete administrator credential lifecycle, broader storage and external-volume recovery testing, process isolation, and longer-duration security, privacy and performance testing.
 - Complete advanced workspace and property tooling, calibrated zones, broader inference models, baseline policies, event correlation, broader alert delivery integrations and authorized workflows. The optional conversational Analyst and remote Relay remain open.
-- Confirm recipient-side Overwatch and Citadel handling and review third-party licenses, production signing and distribution.
+- Add peer-native interpretation of Watchtower reports and richer recording attachments if required for release. Review third-party licenses, production signing and distribution.

@@ -73,9 +73,7 @@ Use `./watchtower adapter-enroll KIND INPUT NAME /absolute/private-config.json` 
 
 ## Integrations
 
-Watchtower can be used independently. For Overwatch, map an operator-confirmed Watchtower camera ID to an authorized Overwatch camera asset in the corresponding scope. Exchange aggregate diagnostic data and explicitly selected events via the versioned Watchtower diagnostics and activity report envelopes. Preserve source IDs, observation times, Watchtower schema and human-confirmed asset mapping. Avoid copying unrelated Overwatch device observations.
-
-For Citadel, an operator can export a selected normalized JPEG and its `watchtower.evidence/v1` manifest. Preserve the complete manifest, evidence digest, source and classification when importing in a reviewed recipient workflow. The existing Citadel `overwatch.citadel-exchange/v1` reader is a different authenticated format. Dedicated Watchtower import verification, classification enforcement, redaction manifest and schema coordination are future integration work.
+See [Authorized peer exchange](exchange.md) for the shared schema, scoped Overwatch correlation, and verified Citadel import.
 
 ## Offline backup format
 
