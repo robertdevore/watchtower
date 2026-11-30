@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+export WATCHTOWER_DATA=${WATCHTOWER_DATA:-"$PWD/.watchtower"}
+export WATCHTOWER_PORT=${WATCHTOWER_PORT:-8780}
+runtime=${WATCHTOWER_KUJO:-kujo}
+if [[ "$WATCHTOWER_DATA" != /* || ! "$WATCHTOWER_PORT" =~ ^[1-9][0-9]{3,4}$ ]] || (( WATCHTOWER_PORT > 65535 )); then
+    echo 'Set an absolute WATCHTOWER_DATA and a port from 1000 to 65535.' >&2
+    exit 2
+fi
+if [[ -L "$WATCHTOWER_DATA" || -L "$WATCHTOWER_DATA/spool" || -L "$WATCHTOWER_DATA/media" || -L "$WATCHTOWER_DATA/admin.token" || -L "$WATCHTOWER_DATA/state.sqlite" ]]; then
+    echo 'Watchtower state paths must not be symbolic links.' >&2
+    exit 2
+fi
+command=${1:-help}
+if (($#)); then shift; fi
+
+case "$command" in
+    help|--help|-h)
+        cat <<'HELP'
+Watchtower commands
+  init                     Initialize private state and an administrator token
+  start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
+  token                    Print the local administrator token
+  gateway-info             Print the device TLS certificate fingerprint
+  status | doctor          Read service diagnostics
+  pair                     Create a five-minute enrollment ticket
+  cameras | camera JSON    List or configure cameras
+  recordings | events     Read recent recordings or events
+  acknowledge JSON         Acknowledge an event
+  evidence ID              Verify a recorded frame
+  protect JSON             Change retention protection
+  storage JSON             Configure retention, quota or motion processing
+  briefing | modules       Read observed activity or module status
+  properties | property JSON  List or save property layouts
+  dashboard                Print the local Command Center URL
+  version                  Print the version
+HELP
+        ;;
+    version) echo 'Watchtower 0.1.0-dev' ;;
+    dashboard) printf 'http://127.0.0.1:%s/\n' "$WATCHTOWER_PORT" ;;
+    init)
+        mkdir -p "$WATCHTOWER_DATA"/{spool,media}
+        chmod 700 "$WATCHTOWER_DATA" "$WATCHTOWER_DATA"/{spool,media}
+        exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-fs-write --allow-random src/cli.kujo -- init
+        ;;
+    gateway-info)
+        openssl x509 -in "$WATCHTOWER_DATA/device.crt" -noout -sha256 -fingerprint
+        ;;
+    start)
+        [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        options=(run --isolated-imports --scheduler-no-timeout --untrusted --allow-net-server --allow-database --allow-env-read --allow-clock --allow-random --allow-fs-read --allow-fs-write --allow-fs-delete --allow-process-exec)
+        if [[ -z "${WATCHTOWER_LAN:-}" ]]; then exec "$runtime" "${options[@]}" src/server.kujo; fi
+        cert="$WATCHTOWER_DATA/device.crt"
+        key="$WATCHTOWER_DATA/device.key"
+        if [[ ! -s "$cert" && ! -s "$key" ]]; then
+            openssl req -x509 -newkey rsa:3072 -nodes -keyout "$key" -out "$cert" -days 365 -subj '/CN=Watchtower Camera Gateway' >/dev/null 2>&1
+        fi
+        if [[ ! -s "$cert" || ! -s "$key" ]]; then
+            echo 'Both device certificate and key must be present.' >&2
+            exit 2
+        fi
+        "$runtime" "${options[@]}" src/server.kujo &
+        core=$!
+        build/watchtower-native gateway "$WATCHTOWER_LAN" "127.0.0.1:$WATCHTOWER_PORT" "$cert" "$key" &
+        gateway=$!
+        trap 'kill "$core" "$gateway" 2>/dev/null || true; wait "$core" "$gateway" 2>/dev/null || true' EXIT
+        trap 'exit 0' INT TERM
+        while kill -0 "$core" 2>/dev/null && kill -0 "$gateway" 2>/dev/null; do sleep 1; done
+        exit 1
+        ;;
+    *)
+        [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }
+        export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
+        exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-net-client src/cli.kujo -- "$command" "$@"
+        ;;
+esac

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../adapters/native"
+mkdir -p ../../build
+go build -trimpath -o ../../build/watchtower-native .

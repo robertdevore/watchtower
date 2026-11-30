@@ -1,0 +1,503 @@
+from motion import movement
+
+let root := env("WATCHTOWER_DATA")
+let port := to_int(env("WATCHTOWER_PORT"))
+let host := "127.0.0.1:" + to_string(port)
+let admin := trim(read_file(root + "/admin.token"))
+let db := db_connect("sqlite", root + "/state.sqlite")
+let max_frame := 1048576
+
+db_execute(db, "PRAGMA foreign_keys=ON", [])
+db_query(db, "PRAGMA journal_mode=WAL", [])
+for statement in split(read_file("src/schema.sql"), ";") {
+    if len(trim(statement)) > 0 { db_execute(db, statement, []) }
+}
+db_execute(db, "PRAGMA user_version=1", [])
+
+func one(sql, params) {
+    let rows := db_query(db, sql, params)
+    if len(rows) == 0 { return null }
+    return rows[0]
+}
+
+func valid_string(value, lo, hi) {
+    return type_of(value) == "string" && len(trim(value)) >= lo && len(value) <= hi
+}
+
+func token() { return reveal(secure_random_token(32)) }
+func identifier() { return reveal(secure_random_token(16)) }
+func valid_id(id) { return type_of(id) == "string" && len(id) == 22 && regex_match(id, "^[A-Za-z0-9_-]+$") }
+func valid_token(value) { return type_of(value) == "string" && len(value) == 43 && regex_match(value, "^[A-Za-z0-9_-]+$") }
+
+func headers(response) {
+    return set_headers(response, {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin", "X-Frame-Options": "DENY"})
+}
+
+func json(status, data) { return headers(json_response(status, data)) }
+func problem(status, code) { return json(status, {"error": code}) }
+
+func header(req, key) {
+    let entries := req["headers"]
+    for name in keys(entries) {
+        if lower(name) == key { return entries[name] }
+    }
+    return ""
+}
+
+func bearer(req) {
+    let value := header(req, "authorization")
+    if len(value) != 50 || !starts_with(value, "Bearer ") { return "" }
+    let secret := substring(value, 7, 50)
+    if !valid_token(secret) { return "" }
+    return secret
+}
+
+func authorized(req) {
+    let secret := bearer(req)
+    return header(req, "host") == host && len(secret) > 0 && hmac_sha256_verify(admin, "watchtower-admin/v1", hmac_sha256(secret, "watchtower-admin/v1"))
+}
+
+func admin_route(handler) {
+    return func(req) {
+        if !authorized(req) { return problem(401, "administrator_required") }
+        try {
+            return handler(req)
+        } except error {
+            return problem(500, "operation_failed")
+        }
+    }
+}
+
+func read_json(req) {
+    if !starts_with(header(req, "content-type"), "application/json") || len(req["body"]) > 16384 { return {} }
+    try {
+        let data := parse_json(req["body"])
+        if type_of(data) == "dict" { return data }
+    } except error {
+        return {}
+    }
+    return {}
+}
+
+func field(data, key, fallback) {
+    if has_key(data, key) { return data[key] }
+    return fallback
+}
+
+func device(req) {
+    let secret := bearer(req)
+    if header(req, "host") != host || len(secret) == 0 { return null }
+    return one("SELECT * FROM cameras WHERE credential=? AND state<>'revoked'", [sha256(secret)])
+}
+
+func audit(camera, action) {
+    db_execute(db, "INSERT INTO audit(time,camera_id,action) VALUES(?,?,?)", [current_timestamp(), camera, action])
+}
+
+func ticket(req) {
+    let now := current_timestamp()
+    db_execute(db, "DELETE FROM tickets WHERE expires_at<=?", [now])
+    if one("SELECT count(*) AS count FROM tickets", [])["count"] >= 32 { return problem(429, "pending_ticket_limit") }
+    let value := token()
+    db_execute(db, "INSERT INTO tickets VALUES(?,?)", [sha256(value), now + 300000])
+    audit(null, "ticket_created")
+    return json(201, {"ticket": value, "expires_at": now + 300000})
+}
+
+func claim(req) {
+    if header(req, "host") != host { return problem(403, "invalid_host") }
+    let data := read_json(req)
+    let name := field(data, "name", "")
+    let code := field(data, "ticket", "")
+    let source := field(data, "source", "android")
+    if !valid_string(name, 1, 80) || !valid_token(code) || !contains(["android", "jpeg-adapter", "fixture"], source) {
+        return problem(400, "invalid_enrollment")
+    }
+    let digest := sha256(code)
+    db_begin_immediate(db)
+    try {
+        if one("SELECT digest FROM tickets WHERE digest=? AND expires_at>?", [digest, current_timestamp()]) == null {
+            db_rollback(db)
+            return problem(403, "ticket_unavailable")
+        }
+        if one("SELECT count(*) AS count FROM cameras WHERE state <> 'revoked'", [])["count"] >= 32 {
+            db_rollback(db)
+            return problem(409, "camera_limit")
+        }
+        let id := identifier()
+        let credential := token()
+        db_execute(db, "DELETE FROM tickets WHERE digest=?", [digest])
+        db_execute(db, "INSERT INTO cameras(id,name,source,credential,state) VALUES (?,?,?,?,'pending')", [id, trim(name), source, sha256(credential)])
+        audit(id, "device_claimed")
+        db_commit(db)
+        return json(201, {"camera_id": id, "credential": credential, "state": "pending"})
+    } except error {
+        db_rollback(db)
+        return problem(500, "enrollment_failed")
+    }
+}
+
+func status(req) {
+    let row := device(req)
+    if row == null { return problem(401, "device_required") }
+    return json(200, {"camera_id": row["id"], "state": row["state"], "sequence": row["sequence"], "recording_mode": row["mode"]})
+}
+
+func camera_rows() {
+    return db_query(db, "SELECT id,name,group_name,source,state,mode,masks,zones,last_at,last_motion,health,width,height,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [current_timestamp() - 4000])
+}
+
+func cameras(req) { return json(200, {"cameras": camera_rows()}) }
+
+func rect_valid(rect) {
+    if type_of(rect) != "array" || len(rect) != 4 { return false }
+    for coordinate in rect {
+        if type_of(coordinate) != "int" || coordinate < 0 || coordinate > 1000 { return false }
+    }
+    return rect[0] < rect[2] && rect[1] < rect[3]
+}
+
+func bounded_int(value, lo, hi) { return type_of(value) == "int" && value >= lo && value <= hi }
+
+func configuration(req) {
+    let data := read_json(req)
+    let id := field(data, "id", "")
+    if !valid_id(id) { return problem(400, "invalid_camera") }
+    let row := one("SELECT * FROM cameras WHERE id=? AND state<>'revoked'", [id])
+    if row == null { return problem(404, "unknown_camera") }
+    let action := field(data, "action", "configure")
+    if contains(["approve", "disable", "enable", "revoke", "rotate"], action) {
+        if action == "approve" && row["state"] != "pending" { return problem(409, "invalid_transition") }
+        if action == "disable" && row["state"] != "active" { return problem(409, "invalid_transition") }
+        if action == "enable" && row["state"] != "disabled" { return problem(409, "invalid_transition") }
+        if action == "rotate" && row["state"] != "active" { return problem(409, "invalid_transition") }
+        mut state := "active"
+        if action == "disable" { state = "disabled" }
+        if action == "revoke" { state = "revoked" }
+        if action == "rotate" {
+            let credential := token()
+            db_execute(db, "UPDATE cameras SET credential=?,sequence=0,last_at=0,last_grid=NULL WHERE id=?", [sha256(credential), id])
+            audit(id, "rotate")
+            return json(200, {"id": id, "state": state, "credential": credential})
+        }
+        db_execute(db, "UPDATE cameras SET state=?,last_at=0,last_grid=NULL WHERE id=?", [state, id])
+        audit(id, action)
+        return json(200, {"id": id, "state": state})
+    }
+    if action != "configure" { return problem(400, "invalid_action") }
+    let name := field(data, "name", row["name"])
+    let group_name := field(data, "group", row["group_name"])
+    let mode := field(data, "mode", row["mode"])
+    let masks := field(data, "masks", parse_json(row["masks"]))
+    let zones := field(data, "zones", parse_json(row["zones"]))
+    if !valid_string(name, 1, 80) || !valid_string(group_name, 0, 80) || !contains(["off", "continuous", "motion"], mode) {
+        return problem(400, "invalid_camera_settings")
+    }
+    if type_of(masks) != "array" || type_of(zones) != "array" || len(masks) > 16 || len(zones) > 16 {
+        return problem(400, "invalid_regions")
+    }
+    for rect in masks { if !rect_valid(rect) { return problem(400, "invalid_mask") } }
+    for zone in zones {
+        if type_of(zone) != "dict" { return problem(400, "invalid_zone") }
+        let minimum := field(zone, "minimum", 0)
+        if !valid_string(field(zone, "name", ""), 1, 80) || !rect_valid(field(zone, "rect", [])) || !bounded_int(field(zone, "threshold", 0), 1, 255) {
+            return problem(400, "invalid_zone")
+        }
+        if !contains(["int", "float"], type_of(minimum)) || minimum < 0.01 || minimum > 1 {
+            return problem(400, "invalid_zone_coverage")
+        }
+    }
+    let encoded_masks := to_json(masks)
+    let encoded_zones := to_json(zones)
+    if encoded_masks != row["masks"] || encoded_zones != row["zones"] {
+        db_execute(db, "UPDATE cameras SET last_at=0,last_grid=NULL WHERE id=?", [id])
+    }
+    db_execute(db, "UPDATE cameras SET name=?,group_name=?,mode=?,masks=?,zones=? WHERE id=?", [trim(name), trim(group_name), mode, encoded_masks, encoded_zones, id])
+    audit(id, "configured")
+    return json(200, {"id": id})
+}
+
+func approve_upload(req) {
+    let row := device(req)
+    return row != null && row["state"] == "active" && header(req, "content-type") == "image/jpeg"
+}
+
+func int_header(req, key, fallback, lo, hi) {
+    let value := header(req, key)
+    if len(value) == 0 || len(value) > 16 || !regex_match(value, "^[0-9]+$") { return fallback }
+    let number := to_int(value)
+    if number < lo || number > hi { return fallback }
+    return number
+}
+
+func settings() { return one("SELECT retention_hours,quota_bytes,motion_enabled FROM settings WHERE id=1", []) }
+func stored_bytes() { return one("SELECT coalesce(sum(bytes),0) AS bytes FROM frames", [])["bytes"] }
+
+func expire(now, limits, reserve) {
+    let retained_cutoff := now - limits["retention_hours"] * 3600000
+    let candidates := db_query(db, "SELECT id,received_at,bytes,recorded FROM frames WHERE protected=0 ORDER BY recorded,received_at LIMIT 256", [])
+    mut bytes := stored_bytes()
+    mut removed := 0
+    for frame in candidates {
+        let cutoff := retained_cutoff
+        mut should_remove := frame["received_at"] < cutoff
+        if frame["recorded"] == 0 { should_remove = frame["received_at"] < now - 15000 }
+        if should_remove || bytes + reserve > limits["quota_bytes"] {
+            let path := root + "/media/" + frame["id"] + ".jpg"
+            if !file_exists(path) || delete_file(path) == true {
+                db_execute(db, "DELETE FROM frames WHERE id=?", [frame["id"]])
+                bytes -= frame["bytes"]
+                removed += 1
+            }
+        }
+    }
+    if removed > 0 { audit(null, "retention_removed_" + to_string(removed)) }
+    return bytes + reserve <= limits["quota_bytes"]
+}
+
+func frame(req) {
+    let row := device(req)
+    if row == null || row["state"] != "active" { return problem(403, "device_unavailable") }
+    let now := current_timestamp()
+    let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
+    if seq <= row["sequence"] { return problem(409, "frame_sequence_reused") }
+    if now - row["last_at"] < 140 { return problem(429, "camera_frame_rate_limited") }
+    let artifact := req["body_artifact"]
+    let bytes := read_binary_file(artifact["path"])
+    let native := spawn_process(["build/watchtower-native", "jpeg", row["masks"]], {"stdin": bytes, "timeout_ms": 2000, "max_output_bytes": 1500000, "inherit_env": false})
+    if !native.success || native.stdout_truncated { return problem(422, "unsupported_jpeg") }
+    let normalized := parse_json(native.stdout)
+    let limits := settings()
+    mut motion := []
+    if limits["motion_enabled"] == 1 && row["last_grid"] != null && now - row["last_at"] < 4000 {
+        if normalized["width"] == row["width"] && normalized["height"] == row["height"] {
+            motion = movement(parse_json(row["last_grid"]), normalized["grid"], parse_json(row["zones"]))
+        }
+    }
+    let stamp := int_header(req, "x-watchtower-captured-at", 0, 1, 9007199254740991)
+    let health := {
+        "battery_percent": int_header(req, "x-watchtower-battery", -1, 0, 100),
+        "charging": int_header(req, "x-watchtower-charging", -1, 0, 1),
+        "thermal": int_header(req, "x-watchtower-thermal", -1, 0, 6),
+        "frame_bytes": artifact["bytes"]
+    }
+    let jpg := decode_base64(normalized["jpeg"])
+    let jpg_size := len(jpg)
+    if !expire(now, limits, jpg_size) { return problem(507, "media_quota_full") }
+    let id := identifier()
+    let path := root + "/media/" + id + ".jpg"
+    let until := row["last_motion"]
+    mut recorded := 0
+    if row["mode"] == "continuous" || (row["mode"] == "motion" && (len(motion) > 0 || now - until < 5000)) { recorded = 1 }
+    let saved := io_write_private_file(path, jpg, 384)
+    let digest := sha256_file(path)
+    db_begin_immediate(db)
+    try {
+        db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks) VALUES(?,?,?,?,?,?,?,?)", [id, row["id"], now, stamp, digest, jpg_size, recorded, row["masks"]])
+        let cooldown := now - until >= 3000
+        if len(motion) > 0 && cooldown {
+            for observation in motion {
+                db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)", [identifier(), row["id"], now, id, "motion", to_json(observation)])
+            }
+        }
+        if len(motion) > 0 && row["mode"] == "motion" {
+            db_execute(db, "UPDATE frames SET recorded=1 WHERE camera_id=? AND received_at>=?", [row["id"], now - 3000])
+        }
+        mut last_motion := until
+        if len(motion) > 0 && cooldown { last_motion = now }
+        db_execute(db, "UPDATE cameras SET sequence=?,last_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=? WHERE id=?", [seq, now, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], row["id"]])
+        db_commit(db)
+        return json(201, {"id": id, "received_at": now, "recorded": recorded == 1})
+    } except error {
+        db_rollback(db)
+        delete_file(path)
+        return problem(500, "recording_failed")
+    }
+}
+
+func accept_frame(req) {
+    try { return frame(req) }
+    except error { return problem(500, "ingest_failed") }
+}
+
+func jpeg(id) {
+    let path := root + "/media/" + id + ".jpg"
+    if !file_exists(path) { return problem(404, "footage_unavailable") }
+    let data := read_binary_file_beneath(root + "/media", id + ".jpg", max_frame)
+    return headers(set_header(http_response(200, data), "Content-Type", "image/jpeg"))
+}
+
+func live(req) {
+    let id := field(req["query"], "camera", "")
+    if !valid_id(id) { return problem(400, "invalid_camera") }
+    let row := one("SELECT last_frame FROM cameras WHERE id=? AND state='active' AND last_at>=?", [id, current_timestamp() - 4000])
+    if row == null { return problem(404, "frame_stale") }
+    return jpeg(row["last_frame"])
+}
+
+func page(req) {
+    let query := req["query"]
+    return int_query(query, "before", current_timestamp() + 1)
+}
+
+func int_query(query, name, fallback) {
+    let value := field(query, name, "")
+    if len(value) == 0 || len(value) > 15 || !regex_match(value, "^[0-9]+$") { return fallback }
+    return to_int(value)
+}
+
+func recordings(req) {
+    let query := req["query"]
+    let camera := field(query, "camera", "")
+    if camera != "" && !valid_id(camera) { return problem(400, "invalid_camera") }
+    let rows := db_query(db, "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,masks FROM frames WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=? ORDER BY received_at DESC,id LIMIT 251", [camera, camera, page(req), int_query(query, "since", 0)])
+    return json(200, {"frames": rows, "limit": 251})
+}
+
+func historical(req) {
+    let id := field(req["query"], "id", "")
+    if !valid_id(id) || one("SELECT id FROM frames WHERE id=? AND recorded=1", [id]) == null {
+        return problem(404, "recording_unavailable")
+    }
+    return jpeg(id)
+}
+
+func event_list(req) {
+    let rows := db_query(db, "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available FROM events e LEFT JOIN frames f ON e.frame_id=f.id WHERE e.time<? AND e.time>=? ORDER BY e.time DESC,e.id LIMIT 250", [page(req), int_query(req["query"], "since", 0)])
+    return json(200, {"events": rows})
+}
+
+func acknowledge(req) {
+    let id := field(read_json(req), "id", "")
+    if !valid_id(id) || one("SELECT id FROM events WHERE id=?", [id]) == null { return problem(404, "event_unavailable") }
+    db_execute(db, "UPDATE events SET acknowledged=1 WHERE id=?", [id])
+    return json(200, {"id": id, "acknowledged": true})
+}
+
+func evidence(req) {
+    let id := field(req["query"], "id", "")
+    if !valid_id(id) { return problem(400, "invalid_frame") }
+    let frame := one("SELECT * FROM frames WHERE id=? AND recorded=1", [id])
+    if frame == null { return problem(404, "recording_unavailable") }
+    if !file_exists(root + "/media/" + id + ".jpg") { return problem(410, "evidence_file_missing") }
+    let file := sha256_file_beneath(root + "/media", id + ".jpg", max_frame)
+    return json(200, {"schema": "watchtower.evidence/v1", "kind": "normalized_jpeg", "frame": frame, "verified": (file["sha256"] == frame["digest"] && file["bytes"] == frame["bytes"])})
+}
+
+func protect(req) {
+    let data := read_json(req)
+    let id := field(data, "id", "")
+    let protection := field(data, "protected", -1)
+    if !valid_id(id) || !bounded_int(protection, 0, 1) { return problem(400, "invalid_evidence_policy") }
+    if one("SELECT id FROM frames WHERE id=? AND recorded=1", [id]) == null { return problem(404, "recording_unavailable") }
+    db_execute(db, "UPDATE frames SET protected=? WHERE id=?", [protection, id])
+    audit(null, "evidence_protection_changed")
+    return json(200, {"id": id, "protected": protection == 1})
+}
+
+func diagnostics(req) {
+    return json(200, {
+        "schema": "watchtower.diagnostics/v1",
+        "settings": settings(),
+        "media_bytes": stored_bytes(),
+        "recorded_frames": one("SELECT count(*) AS count FROM frames WHERE recorded=1", [])["count"],
+        "unacknowledged_events": one("SELECT count(*) AS count FROM events WHERE acknowledged=0", [])["count"],
+        "camera_states": db_query(db, "SELECT source,state,count(*) AS count FROM cameras GROUP BY source,state", [])
+    })
+}
+
+func storage(req) {
+    let data := read_json(req)
+    let existing := settings()
+    let hours := field(data, "retention_hours", existing["retention_hours"])
+    let quota := field(data, "quota_bytes", existing["quota_bytes"])
+    let motion := field(data, "motion_enabled", existing["motion_enabled"])
+    if !bounded_int(hours, 1, 8760) || !bounded_int(quota, 10485760, 1099511627776) || !bounded_int(motion, 0, 1) {
+        return problem(400, "invalid_storage_policy")
+    }
+    db_execute(db, "UPDATE settings SET retention_hours=?,quota_bytes=?,motion_enabled=? WHERE id=1", [hours, quota, motion])
+    let within_quota := expire(current_timestamp(), settings(), 0)
+    audit(null, "storage_policy_applied")
+    return json(200, {"settings": settings(), "media_bytes": stored_bytes(), "within_quota": within_quota})
+}
+
+func properties(req) {
+    return json(200, {"properties": db_query(db, "SELECT * FROM properties ORDER BY updated_at DESC LIMIT 100", [])})
+}
+
+func save_property(req) {
+    let data := read_json(req)
+    let id := field(data, "id", identifier())
+    let name := field(data, "name", "")
+    let geometry := field(data, "geometry", [])
+    if !valid_id(id) || !valid_string(name, 1, 80) || type_of(geometry) != "array" || len(geometry) > 64 {
+        return problem(400, "invalid_property")
+    }
+    for feature in geometry {
+        if type_of(feature) != "dict" || !valid_string(field(feature, "label", ""), 1, 80) || !rect_valid(field(feature, "rect", [])) {
+            return problem(400, "invalid_property_feature")
+        }
+    }
+    db_execute(db, "INSERT INTO properties VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,geometry=excluded.geometry,updated_at=excluded.updated_at", [id, trim(name), to_json(geometry), current_timestamp()])
+    return json(200, {"id": id})
+}
+
+func briefing(req) {
+    let now := current_timestamp()
+    let since := int_query(req["query"], "since", now - 86400000)
+    return json(200, {
+        "schema": "watchtower.activity-report/v1",
+        "from": since, "to": now,
+        "motion": db_query(db, "SELECT camera_id,count(*) AS events,min(time) AS first_at,max(time) AS last_at FROM events WHERE time>=? GROUP BY camera_id", [since]),
+        "recording": db_query(db, "SELECT camera_id,count(*) AS frames,min(received_at) AS first_at,max(received_at) AS last_at FROM frames WHERE recorded=1 AND received_at>=? GROUP BY camera_id", [since]),
+        "method": "Counts of observed motion events and retained frames. Endpoints of a group do not establish continuous coverage."
+    })
+}
+
+func modules(req) {
+    return json(200, {"schema": "watchtower.modules/v1", "modules": [
+        {"name": "Camera Connect", "state": "running", "essential": true},
+        {"name": "Privacy", "state": "running", "essential": true},
+        {"name": "Recorder", "state": "running", "essential": true},
+        {"name": "Motion Intelligence", "enabled": settings()["motion_enabled"] == 1, "essential": false},
+        {"name": "Evidence", "state": "running", "essential": true}
+    ]})
+}
+
+func asset(req, path, mime) {
+    if header(req, "host") != host { return problem(403, "invalid_host") }
+    let response := set_headers(http_response(200, read_file(path)), {
+        "Content-Type": mime,
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    })
+    return headers(response)
+}
+
+mut server := http_listen("127.0.0.1", port)
+server = server.route("GET", "/", func(req) { return asset(req, "ui/index.html", "text/html; charset=utf-8") })
+server = server.route("GET", "/app.js", func(req) { return asset(req, "ui/app.js", "text/javascript; charset=utf-8") })
+server = server.route("GET", "/app.css", func(req) { return asset(req, "ui/app.css", "text/css; charset=utf-8") })
+server = server.route("GET", "/v1/health", func(req) {
+    if header(req, "host") != host { return problem(403, "invalid_host") }
+    return json(200, {"service": "watchtower", "api": 1})
+})
+server = server.route("POST", "/v1/device/claim", claim)
+server = server.route("POST", "/v1/device/status", status)
+server = server.route_upload("POST", "/v1/device/frame", root + "/spool", max_frame, approve_upload, accept_frame)
+server = server.route("POST", "/v1/pairing", admin_route(ticket))
+server = server.route("GET", "/v1/cameras", admin_route(cameras))
+server = server.route("POST", "/v1/cameras", admin_route(configuration))
+server = server.route("GET", "/v1/live", admin_route(live))
+server = server.route("GET", "/v1/recordings", admin_route(recordings))
+server = server.route("GET", "/v1/recordings/frame", admin_route(historical))
+server = server.route("GET", "/v1/events", admin_route(event_list))
+server = server.route("POST", "/v1/events/ack", admin_route(acknowledge))
+server = server.route("GET", "/v1/evidence", admin_route(evidence))
+server = server.route("POST", "/v1/evidence", admin_route(protect))
+server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics))
+server = server.route("POST", "/v1/storage", admin_route(storage))
+server = server.route("GET", "/v1/properties", admin_route(properties))
+server = server.route("POST", "/v1/properties", admin_route(save_property))
+server = server.route("GET", "/v1/intelligence", admin_route(briefing))
+server = server.route("GET", "/v1/modules", admin_route(modules))
+server.listen()

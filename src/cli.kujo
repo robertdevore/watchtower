@@ -1,0 +1,66 @@
+let root := env("WATCHTOWER_DATA")
+let command := args()
+let action := command[0]
+if action == "init" {
+    if !file_exists(root + "/admin.token") {
+        let secret := reveal(secure_random_token(32))
+        io_write_private_file(root + "/admin.token", secret + "\n", 384)
+    }
+    print(to_json({"initialized": true, "state": root}))
+    exit(0)
+}
+if action == "token" {
+    print(trim(read_file(root + "/admin.token")))
+    exit(0)
+}
+let token := trim(read_file(root + "/admin.token"))
+let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
+let routes := {
+    "status": ["GET", "/v1/diagnostics"],
+    "doctor": ["GET", "/v1/diagnostics"],
+    "pair": ["POST", "/v1/pairing"],
+    "cameras": ["GET", "/v1/cameras"],
+    "camera": ["POST", "/v1/cameras"],
+    "recordings": ["GET", "/v1/recordings"],
+    "events": ["GET", "/v1/events"],
+    "acknowledge": ["POST", "/v1/events/ack"],
+    "evidence": ["GET", "/v1/evidence"],
+    "protect": ["POST", "/v1/evidence"],
+    "briefing": ["GET", "/v1/intelligence"],
+    "storage": ["POST", "/v1/storage"],
+    "modules": ["GET", "/v1/modules"],
+    "properties": ["GET", "/v1/properties"],
+    "property": ["POST", "/v1/properties"]
+}
+if has_key(routes, action) == 0 {
+    print(to_json({"error": "unknown_command"}))
+    exit(2)
+}
+let route := routes[action]
+mut target := base + route[1]
+mut body := "{}"
+if len(command) > 1 {
+    if action == "evidence" {
+        if len(command[1]) != 22 || !regex_match(command[1], "^[A-Za-z0-9_-]+$") {
+            print(to_json({"error": "invalid_evidence_id"}))
+            exit(2)
+        }
+        target += "?id=" + command[1]
+    } else {
+        body = command[1]
+    }
+}
+let result := http_request(target, {
+    "method": route[0], "body": body, "headers": {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    "timeout_ms": 6000, "redirects": "none", "max_response_bytes": 1048576
+})
+match result {
+    case Ok(response): {
+        print(response["_body"])
+        if response["_status"] >= 400 { exit(1) }
+    }
+    case Err(error): {
+        print(to_json({"error": "local_service_unavailable"}))
+        exit(1)
+    }
+}

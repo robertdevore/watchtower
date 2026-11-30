@@ -1,0 +1,33 @@
+func inside(x, y, rect) {
+    return x >= rect[0] && y >= rect[1] && x < rect[2] && y < rect[3]
+}
+
+export func movement(previous, current, zones) {
+    if len(previous) != 192 || len(current) != 192 { return [] }
+    mut regions := zones
+    if len(regions) == 0 {
+        regions = [{"name": "Entire frame", "rect": [0, 0, 1000, 1000], "threshold": 25, "minimum": 0.08}]
+    }
+    mut findings := []
+    for zone in regions {
+        mut changed := 0
+        mut total := 0
+        mut sum := 0
+        mut index := 0
+        while index < 192 {
+            let x := ((index % 16) * 2 + 1) * 1000 / 32
+            let y := (floor(index / 16) * 2 + 1) * 1000 / 24
+            if inside(x, y, zone["rect"]) {
+                let delta := current[index] - previous[index]
+                total += 1
+                sum += delta
+                if abs(delta) >= zone["threshold"] { changed += 1 }
+            }
+            index += 1
+        }
+        if total > 0 && changed * 1.0 / total >= zone["minimum"] && (changed < total * 0.9 || abs(sum * 1.0 / total) < zone["threshold"]) {
+            findings = push(findings, {"zone": zone["name"], "changed_fraction": changed * 1.0 / total, "samples": total, "threshold": zone["threshold"]})
+        }
+    }
+    return findings
+}
