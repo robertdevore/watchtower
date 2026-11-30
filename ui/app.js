@@ -86,6 +86,7 @@ function retire() {
 function signOut(reason = '') {
   credential = '';
   profile = null;
+  resetCommandWorkspace();
   clearInterval(sessionTimer);
   clearInterval(alertTimer);
   setAlertCount(0);
@@ -128,6 +129,7 @@ $('#auth').addEventListener('submit', async (event) => {
       void refreshAlertCount();
       alertTimer = setInterval(refreshAlertCount, 10000);
     }
+    await loadWorkspaceOptions();
     await openPanel('live');
   } catch (error) { signOut(error.message); }
   finally { submit.disabled = false; }
@@ -139,7 +141,7 @@ $('#navigation').addEventListener('click', async (event) => {
 
 function isAdministrator() { return profile?.role === 'administrator'; }
 function canOpen(panelName) {
-  return panelName === 'live' || isAdministrator() || (profile?.recordings && ['recordings', 'events'].includes(panelName));
+  return panelName === 'live' || isAdministrator() || (profile?.recordings && ['recordings', 'syncPlayback', 'events'].includes(panelName));
 }
 
 async function openPanel(selected) {
@@ -152,7 +154,7 @@ async function openPanel(selected) {
   }
   const id = generation;
   try {
-    await ({live, cameras, recordings, events, alerts, reports, workflows, properties, storage, viewers})[panel](id);
+    await ({live, cameras, recordings, events, alerts, reports, workflows, properties, zones, storage, viewers, commandCenter, intelligenceView, syncPlayback, evidenceIndex})[panel](id);
   } catch (error) { if (current(id)) message(error.message); }
 }
 

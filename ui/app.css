@@ -79,3 +79,44 @@ code, output { font-family: monospace; overflow-wrap: anywhere; }
   .cartographer { grid-template-columns: minmax(0, 1fr); }
   .map-surface { order: -1; }
 }
+
+#workspace-controls { margin: .3rem 0 1rem; }
+#workspace-controls label { margin: 0; }
+.workspace-shortcut { align-self: end; }
+[data-workspace="minimal"] #navigation, [data-workspace="minimal"] #workspace .feed + small { display: none; }
+[data-workspace="surveillance"] #workspace .feed { min-height: 12rem; }
+.command-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; margin-top: 1rem; }
+.command-card-wide { grid-column: 1 / -1; }
+.command-card h2 { margin: 0 0 .75rem; }
+.command-card meter { width: min(100%, 26rem); }
+.command-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: .6rem; }
+.command-counts div { border: 1px solid var(--line); padding: .45rem .6rem; }
+.command-counts dt, .command-card small { color: var(--muted); }
+.command-counts dd { margin: .15rem 0 0; font: 1.3rem monospace; }
+.command-list { padding-inline-start: 1.2rem; }
+.command-list li { margin-bottom: .5rem; }
+.command-list meter { display: block; }
+.command-preview img { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #101112; }
+.command-preview { margin: .5rem 0; }
+.command-chart { margin: .8rem 0; max-width: 50rem; }
+.command-chart figcaption { font-weight: 650; }
+.command-chart svg { width: 100%; display: block; border: 1px solid var(--line); margin-top: .5rem; }
+.command-chart text { fill: var(--muted); font: 11px monospace; }
+.command-chart-grid { stroke: #404849; stroke-width: .6; fill: none; }
+.command-series-one { color: #a0dfb2; }
+.command-series-two { color: #a4beec; }
+.command-series-three { color: #f1c999; }
+.command-chart path[class^="command-series"] { stroke: currentColor; stroke-width: 2; fill: none; }
+.command-chart circle { fill: currentColor; }
+.command-legend { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; padding-inline-start: 1.3rem; font-size: .9rem; }
+.layout-panel-list { padding-inline-start: 1.3rem; }
+.layout-panel-list li { margin-bottom: .65rem; gap: .55rem; border-top: 1px solid var(--line); padding-top: .35rem; }
+.layout-panel-list li label { margin: 0; }
+.command-lineage { display: grid; gap: .55rem; padding-inline-start: 1.7rem; }
+.command-sync-grid { margin-top: 1rem; }
+@media (max-width: 750px) {
+  .command-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
