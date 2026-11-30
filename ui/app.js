@@ -38,11 +38,11 @@ function localTime(value) { return value ? new Date(value).toLocaleString() : 'U
 async function request(path, data, binary = false) {
   const issued = credential;
   const headers = {'Authorization': 'Bearer ' + issued};
-  if (data !== undefined) headers['Content-Type'] = 'application/json';
+  if (data !== undefined) headers['Content-Type'] = data instanceof Blob ? data.type : 'application/json';
   const response = await fetch('/v1/' + path, {
     headers,
     method: data === undefined ? 'GET' : 'POST',
-    body: data === undefined ? undefined : JSON.stringify(data),
+    body: data instanceof Blob || data === undefined ? data : JSON.stringify(data),
     cache: 'no-store',
     signal: AbortSignal.timeout(5000),
   });
@@ -485,53 +485,6 @@ async function events(id) {
     }));
     list.append(row);
   }
-}
-
-async function properties(id) {
-  heading('Properties');
-  const response = await request('properties');
-  if (!current(id)) return;
-  const list = element('div', undefined, 'stack');
-  workspace.append(list);
-  const svg = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const layout of response.properties) {
-    const card = element('article', undefined, 'property');
-    card.append(element('h2', layout.name), element('small', 'Operator-entered layout · relative geometry'));
-    const map = svg('svg');
-    map.classList.add('map');
-    map.setAttribute('viewBox', '0 0 1000 1000');
-    map.setAttribute('role', 'img');
-    map.setAttribute('aria-label', layout.name);
-    for (const area of JSON.parse(layout.geometry)) {
-      const [x1, y1, x2, y2] = area.rect;
-      const block = svg('rect');
-      for (const [key, value] of Object.entries({x: x1, y: y1, width: x2 - x1, height: y2 - y1})) block.setAttribute(key, value);
-      const label = svg('text');
-      label.setAttribute('x', x1 + 12);
-      label.setAttribute('y', y1 + 32);
-      label.textContent = area.label;
-      map.append(block, label);
-    }
-    card.append(map);
-    const edit = element('details');
-    edit.append(element('summary', 'Edit layout'));
-    propertyEditor(edit, layout);
-    card.append(edit);
-    list.append(card);
-  }
-  const create = element('details');
-  create.append(element('summary', 'Create property'));
-  propertyEditor(create, null);
-  workspace.append(create);
-}
-
-function propertyEditor(container, layout) {
-  const name = input(container, 'Name', layout?.name || '');
-  const geometry = input(container, 'Rectangles with label and rect fields (JSON, 0–1000)', layout?.geometry || '[]', 'textarea');
-  container.append(action('Save property', async () => {
-    await request('properties', {...(layout ? {id: layout.id} : {}), name: name.value, geometry: JSON.parse(geometry.value)});
-    await openPanel('properties');
-  }));
 }
 
 async function storage(id) {

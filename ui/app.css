@@ -52,3 +52,30 @@ code, output { font-family: monospace; overflow-wrap: anywhere; }
 
 .table { border-collapse: collapse; display: block; overflow-x: auto; margin-top: .75rem; }
 .table th, .table td { border: 1px solid var(--border, #2d3544); padding: .5rem; text-align: left; white-space: nowrap; }
+
+.cartographer { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(270px, 1fr); gap: 1rem; align-items: start; margin-top: 1rem; }
+.cartographer-map { width: 100%; max-height: 72vh; }
+.cartographer-map.map-picking { cursor: crosshair; }
+.cartographer-map text { fill: #f4f4ef; font-size: 23px; stroke: #151719; stroke-width: 5px; paint-order: stroke; pointer-events: none; }
+.cartographer-map polygon { stroke-width: 3px; stroke-linejoin: round; }
+.cartographer-map .map-area, .cartographer-map .map-room { fill: #2f554d; fill-opacity: .22; stroke: #85c4ad; }
+.cartographer-map .map-entrance { fill: #cfaa66; fill-opacity: .37; stroke: #f1ca8e; }
+.cartographer-map .map-zone { fill: #456582; fill-opacity: .18; stroke: #92bee5; }
+.cartographer-map .map-activity { fill: #c95f33; stroke: #ffba88; }
+.cartographer-map .map-heat-low { fill-opacity: .25; }
+.cartographer-map .map-heat-medium { fill-opacity: .46; }
+.cartographer-map .map-heat-high { fill-opacity: .7; }
+.cartographer-map .map-estimate { fill: #698fc7; fill-opacity: .18; stroke: #8cb2e5; stroke-dasharray: 12 8; }
+.cartographer-map .map-calibrated { fill: #43aa88; fill-opacity: .22; stroke: #a0dfb2; }
+.cartographer-map .map-blind { fill: #ffa763; stroke: #32261c; stroke-width: 1.5px; }
+.cartographer-map .map-online { fill: #a0dfb2; stroke: #15221b; stroke-width: 4px; }
+.cartographer-map .map-unavailable { fill: #e4a39e; stroke: #2e1515; stroke-width: 4px; }
+.cartographer-map .map-sensor { fill: #e1cc9a; stroke: #3b311d; }
+.map-layers { gap: .5rem 1rem; }
+.map-layers label { display: flex; flex-direction: row-reverse; align-items: center; gap: .4rem; margin: 0; }
+.cartographer-editor details, .cartographer-editor fieldset { margin-block: .75rem; }
+.cartographer-editor button { margin: .2rem .3rem .2rem 0; }
+@media (max-width: 790px) {
+  .cartographer { grid-template-columns: minmax(0, 1fr); }
+  .map-surface { order: -1; }
+}
