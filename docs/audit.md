@@ -38,3 +38,5 @@ Source baseline is Kujo checkout `0d4d2a91`. Contracts are in its `docs/STANDARD
 | AI SDK `4316452`, Agents SDK `70cd1fb`, provider-specific repos | Optional future local interpretation. Independent capture and deterministic analysis require none. |
 | Kennel `8e12896` | Distribution candidate after defining Android and native artifact installation contracts. |
 | Overwatch `65fc508`, Citadel `b6f8e17` | Overwatch registers authorized camera assets and links observations to them. Citadel verifies a dedicated authenticated Overwatch exchange format. A new Watchtower format needs an explicit recipient implementation. |
+
+Watchtower exercised the Kujo VM interfaces through its local integration suite. Spec validates the acceptance contract, Eval runs deterministic checks, and RunLedger records the verification attempt. See the [verification report](verification.md) for receipts and remaining compatibility work.

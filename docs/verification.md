@@ -1,0 +1,36 @@
+# Watchtower verification
+
+Development build on 2026-11-30. The working station and APK are ready for supervised device testing. Public release is pending.
+
+| Check | Result |
+| --- | --- |
+| Kujo VM, SQLite, local HTTP, separated TLS gateway | Passed automated synthetic runs. |
+| Enrollment and authorization | Passed concurrent ticket consumption, pending denial, revocation, separate admin/device permissions and gateway route isolation. |
+| Capture and storage | Passed FFmpeg MP4 ingestion, authenticated synthetic frame upload, freshness expiry and resumed uploads, recording, pre-event promotion, privacy masking and paused-frame isolation. |
+| Evidence and playback | Passed historical frame delivery, digest check, protection flag, JPEG plus manifest export, and H.264 clip conversion verified with ffprobe. |
+| Command | Passed a Chrome workflow covering unlock, live workspace, historical playback, evidence verification, event review, property display and sign-out. |
+| Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
+| Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
+| Physical Android | Pending. ADB listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
+| Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
+| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its four synthetic and procedure checks. |
+
+The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9f5da53a4d77cc5d12e370b2d8531504`. A rebuild may use a different development signing key or zip timestamps.
+
+## Measurements
+
+Host is a 16 GiB Intel MacBookPro16,1. In one Chrome-enabled synthetic integration run, one 320 × 240 frame traveled from the test client through the loopback TLS gateway, Kujo normalization and SQLite recording in **172.4 ms** wall time. Two file-backed demo cameras reached fresh status within **4.774 seconds** from launching the demo, including fixture generation and enrollment. These are fixture observations from this workstation. Physical-network latency, idle CPU, sustained throughput, inference accuracy and long-run reliability remain unmeasured.
+
+## Source composition
+
+Physical line counts include comments and blank lines and separate by source language. At source commit `ad2136c`, Kujo had 894 lines, including deterministic tests. Go had 706, Java 600, Swift 52, Bash 227, SQL 14, JavaScript 544 including the browser workflow, Python 210 for test orchestration, CSS 51 and HTML 30.
+
+Kujo owns data and application policy. Go supplies TLS and media adapters, Java supplies Android capture and pairing, Swift accesses system inference, and FFmpeg performs media conversions. VideoOps and the source ecosystem informed interface choices, with no dependency on a render factory. The checks use Spec, Eval and RunLedger. The device HTTP API and adapter configuration are documented without a separate SDK package.
+
+## Remaining release gates
+
+- Supply the existing command center path to finish the reuse audit. Run the [physical Android procedure](../specs/android-acceptance.md) and record all results.
+- Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Complete authenticated legacy camera discovery and interoperability, iOS and WebRTC if those platforms remain in release scope.
+- Complete viewer authorization roles, user-managed session and credential lifecycle, storage recovery and backup validation, process isolation, and longer-duration security, privacy and performance testing.
+- Complete advanced workspace and property tooling, calibrated zones, broader inference models, baseline policies, event correlation, reporting, alert delivery and authorized integration workflows. The optional conversational Analyst and remote Relay remain open.
+- Confirm recipient-side Overwatch and Citadel handling and review third-party licenses, production signing and distribution.
