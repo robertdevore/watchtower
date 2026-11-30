@@ -27,3 +27,7 @@ CREATE INDEX IF NOT EXISTS frames_report_time ON frames(recorded,received_at,cam
 CREATE TABLE IF NOT EXISTS report_schedules (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, camera_id TEXT REFERENCES cameras(id), cadence TEXT NOT NULL, weekday INTEGER NOT NULL, hour INTEGER NOT NULL, enabled INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS report_runs (id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL REFERENCES report_schedules(id), period_from INTEGER NOT NULL, period_to INTEGER NOT NULL, generated_at INTEGER NOT NULL, status TEXT NOT NULL, document TEXT, error TEXT, UNIQUE(schedule_id,period_to));
 CREATE INDEX IF NOT EXISTS report_run_history ON report_runs(generated_at DESC,id);
+CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, camera_id TEXT REFERENCES cameras(id), cadence TEXT NOT NULL, weekday INTEGER NOT NULL, hour INTEGER NOT NULL, minute INTEGER NOT NULL, options TEXT NOT NULL, enabled INTEGER NOT NULL, created_at INTEGER NOT NULL, eligible_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS workflow_camera_policy ON workflows(camera_id,kind);
+CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflows(id), scheduled_at INTEGER NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER, status TEXT NOT NULL, result TEXT, error TEXT, UNIQUE(workflow_id,scheduled_at));
+CREATE INDEX IF NOT EXISTS workflow_run_history ON workflow_runs(started_at DESC,id);

@@ -1,0 +1,86 @@
+let day := 86400000
+let catalog := {
+    "recording-window": {"scope": "camera", "destination": "recorder", "limits": {"duration_minutes": 1440}},
+    "recording-pause": {"scope": "camera", "destination": "recorder", "limits": {"duration_minutes": 1440}},
+    "camera-diagnostics": {"scope": "camera", "destination": "history", "limits": {"cameras": 1}},
+    "camera-health": {"scope": "camera", "destination": "history", "limits": {"cameras": 1}},
+    "report": {"scope": "property-or-camera", "destination": "history", "limits": {"output_bytes": 450000}},
+    "intelligence-briefing": {"scope": "property-or-camera", "destination": "history", "limits": {"output_bytes": 450000}},
+    "retention": {"scope": "station", "destination": "recording-index", "limits": {"recordings_per_pass": 256}},
+    "storage-maintenance": {"scope": "station", "destination": "recording-index", "limits": {"recordings_per_pass": 256}},
+    "evidence-verification": {"scope": "property-or-camera", "destination": "history", "limits": {"frames": 24}},
+    "backup": {"scope": "station", "destination": "private-station-backups", "limits": {"indexed_bytes": 268435456, "archives": 7, "copy_seconds": 25}},
+    "notification-summary": {"scope": "station", "destination": "authorized-local-alerts", "limits": {"external_destinations": 0}}
+}
+
+export func workflow_types() { return catalog }
+
+func option(input, key, fallback) {
+    if has_key(input, key) { return input[key] }
+    return fallback
+}
+
+func integer(value, low, high) { return type_of(value) == "int" && value >= low && value <= high }
+
+export func recording_workflow(kind) { return contains(["recording-window", "recording-pause"], kind) }
+
+export func workflow_options(kind, input) {
+    if type_of(kind) != "string" || has_key(catalog, kind) == 0 || type_of(input) != "dict" { return null }
+    if recording_workflow(kind) {
+        let duration := option(input, "duration_minutes", 0)
+        if !integer(duration, 1, 1440) || len(keys(input)) != 1 { return null }
+        return {"duration_minutes": duration}
+    }
+    if kind == "report" {
+        let report := option(input, "report_kind", "")
+        let redaction := option(input, "redaction", "identifiers")
+        if type_of(report) != "string" || !contains(["identifiers", "none"], redaction) { return null }
+        for key in keys(input) {
+            if !contains(["report_kind", "redaction"], key) { return null }
+        }
+        return {"report_kind": report, "redaction": redaction}
+    }
+    if kind == "evidence-verification" {
+        let limit := option(input, "limit", 12)
+        if !integer(limit, 1, 24) || len(keys(input)) > 1 || (len(keys(input)) == 1 && has_key(input, "limit") == 0) { return null }
+        return {"limit": limit}
+    }
+    if len(keys(input)) != 0 { return null }
+    return {}
+}
+
+export func workflow_boundary(at, plan) {
+    mut date := to_int(floor(at / 86400000.0))
+    mut stride := 1
+    if plan["cadence"] == "weekly" {
+        stride = 7
+        date -= (date + 11 - plan["weekday"]) % 7
+    }
+    let offset := plan["hour"] * 3600000 + plan["minute"] * 60000
+    let candidate := date * day + offset
+    if candidate > at { return candidate - stride * day }
+    return candidate
+}
+
+export func workflow_window(plan, at) {
+    if plan["enabled"] != 1 { return null }
+    let start := workflow_boundary(at, plan)
+    let end := start + parse_json(plan["options"])["duration_minutes"] * 60000
+    if at >= end { return null }
+    let effective := plan["eligible_at"]
+    if effective >= end || effective > at { return null }
+    return {"from": max(start, effective), "to": end}
+}
+
+export func recording_calendar(db, camera, at, scheduled) {
+    mut configured := false
+    mut open := false
+    mut paused := false
+    for plan in db_query(db, "SELECT * FROM workflows WHERE camera_id=? AND kind IN ('recording-window','recording-pause')", [camera]) {
+        if plan["kind"] == "recording-window" {
+            configured = true
+            if scheduled && workflow_window(plan, at) != null { open = true }
+        } else if workflow_window(plan, at) != null { paused = true }
+    }
+    return {"paused": paused, "custom": configured, "open": open}
+}

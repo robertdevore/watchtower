@@ -49,6 +49,9 @@ Watchtower commands
   report JSON              Generate a local report in JSON, Markdown, CSV or HTML
   report-schedules | report-schedule JSON  Manage local report jobs
   report-runs | report-run JSON  List or retrieve previous scheduled reports
+  workflows | workflow JSON  Manage local schedules and scopes
+  workflow-runs [ID]       Read local workflow execution history
+  workflow-receipt ID      Print a workflow status receipt without operational data
   exchange export KEY_FILE DESTINATION  Write an approved bundle using JSON stdin
   exchange verify RECIPIENT RECIPIENT_ID KEY_FILE BUNDLE
   exchange import-citadel EXECUTABLE RECIPIENT_ID KEY_FILE BUNDLE
@@ -196,8 +199,20 @@ HELP
                 if ! build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool" || ! ./watchtower maintain >/dev/null; then
                     echo 'Watchtower maintenance request failed' >&2
                 fi
+                if ! ./watchtower workflow-maintenance >/dev/null; then
+                    echo 'Watchtower scheduled workflows check failed' >&2
+                fi
                 if ! ./watchtower report-maintenance >/dev/null; then
                     echo 'Watchtower scheduled reports check failed' >&2
+                fi
+            done
+        ) &
+        children+=("$!")
+        (
+            builtin eval "exec ${WATCHTOWER_LOCK_FD}>&-"
+            while sleep 15 >/dev/null 2>&1; do
+                if ! ./watchtower backup-workflow-maintenance >/dev/null; then
+                    echo 'Watchtower scheduled backup check failed' >&2
                 fi
             done
         ) &

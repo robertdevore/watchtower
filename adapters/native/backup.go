@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const backupSchema = "watchtower.backup/v1"
@@ -109,15 +111,15 @@ func receive(source, destination string, limit int64) (receipt, error) {
 	return receipt{Bytes: bytes, Digest: hex.EncodeToString(hash.Sum(nil))}, nil
 }
 
-func sqliteOperation(runtime string, args ...string) *exec.Cmd {
+func sqliteOperation(ctx context.Context, runtime string, args ...string) *exec.Cmd {
 	flags := []string{"run", "--isolated-imports", "--scheduler-no-timeout", "--untrusted", "--allow-database", "--allow-fs-read", "--allow-fs-write", "src/storage.kujo", "--"}
-	cmd := exec.Command(runtime, append(flags, args...)...)
+	cmd := exec.CommandContext(ctx, runtime, append(flags, args...)...)
 	cmd.Stderr = io.Discard
 	return cmd
 }
 
-func scanRecordingIndex(runtime, action, database string, apply func(indexEntry) error) error {
-	cmd := sqliteOperation(runtime, action, database)
+func scanRecordingIndex(ctx context.Context, runtime, action, database string, apply func(indexEntry) error) error {
+	cmd := sqliteOperation(ctx, runtime, action, database)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -179,7 +181,7 @@ func traverseDirectory(path string, visit func(os.DirEntry)) error {
 
 // walkMedia compares the database index against the volume. Copy and verify
 // modes abort on any changed or missing referenced image.
-func walkMedia(runtime, action, database, media, target string, allowExtras bool) (storageReport, error) {
+func walkMedia(ctx context.Context, runtime, action, database, media, target string, allowExtras bool, maxBytes int64) (storageReport, error) {
 	report := storageReport{Sample: []string{}}
 	if err := privateDirectory(media); err != nil {
 		return report, err
@@ -199,7 +201,15 @@ func walkMedia(runtime, action, database, media, target string, allowExtras bool
 			report.Sample = append(report.Sample, id)
 		}
 	}
-	err := scanRecordingIndex(runtime, action, database, func(entry indexEntry) error {
+	var indexedBytes int64
+	err := scanRecordingIndex(ctx, runtime, action, database, func(entry indexEntry) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		indexedBytes += entry.Bytes
+		if maxBytes > 0 && indexedBytes > maxBytes {
+			return errors.New("scheduled backup recording byte limit exceeded")
+		}
 		name := entry.ID + ".jpg"
 		if station {
 			known[name] = struct{}{}
@@ -329,7 +339,7 @@ func readBackup(runtime, root, stage string) (storageReport, error) {
 	if err := verifyCredentials(databaseRoot, manifest.Files); err != nil {
 		return storageReport{}, err
 	}
-	return walkMedia(runtime, "backup-index", filepath.Join(databaseRoot, databaseName), filepath.Join(root, "media"), target, false)
+	return walkMedia(context.Background(), runtime, "backup-index", filepath.Join(databaseRoot, databaseName), filepath.Join(root, "media"), target, false, 0)
 }
 
 func stageBackup(source, destination string) (string, error) {
@@ -389,20 +399,24 @@ func stationDatabase(root string) (string, error) {
 	return path, file.Close()
 }
 
-func createBackup(runtime, root, stage string) (storageReport, error) {
+func createBackup(ctx context.Context, runtime, root, stage string, maxBytes int64) (storageReport, error) {
 	database, err := stationDatabase(root)
 	if err != nil {
 		return storageReport{}, err
 	}
 	snapshot := filepath.Join(stage, databaseName)
-	if sqliteOperation(runtime, "snapshot", database, snapshot).Run() != nil {
+	operation := []string{"snapshot", database, snapshot}
+	if maxBytes > 0 {
+		operation = append(operation, "bounded")
+	}
+	if sqliteOperation(ctx, runtime, operation...).Run() != nil {
 		return storageReport{}, errors.New("could not validate and snapshot the station database")
 	}
 	if err := os.Chmod(snapshot, 0600); err != nil {
 		return storageReport{}, err
 	}
 	manifest := backupManifest{Schema: backupSchema, Files: map[string]receipt{}}
-	sum, err := receive(snapshot, "", 0)
+	sum, err := receive(snapshot, "", maxBytes)
 	if err != nil {
 		return storageReport{}, err
 	}
@@ -423,7 +437,14 @@ func createBackup(runtime, root, stage string) (storageReport, error) {
 	if err := verifyCredentials(stage, manifest.Files); err != nil {
 		return storageReport{}, err
 	}
-	report, err := walkMedia(runtime, "backup-index", snapshot, filepath.Join(root, "media"), filepath.Join(stage, "media"), true)
+	mediaLimit := maxBytes
+	if maxBytes > 0 {
+		mediaLimit -= sum.Bytes
+		if mediaLimit < 1 {
+			return storageReport{}, errors.New("scheduled backup database byte limit exceeded")
+		}
+	}
+	report, err := walkMedia(ctx, runtime, "backup-index", snapshot, filepath.Join(root, "media"), filepath.Join(stage, "media"), true, mediaLimit)
 	if err != nil {
 		return report, err
 	}
@@ -438,7 +459,60 @@ func createBackup(runtime, root, stage string) (storageReport, error) {
 	return report, syncPaths(snapshot, path)
 }
 
+const scheduledBackupLimit = 256 << 20
+const scheduledBackupEntries = 7
+
+func scheduledBackup(runtime, root, run string) error {
+	if !frameID.MatchString(run) {
+		return errors.New("invalid scheduled backup identifier")
+	}
+	parent := filepath.Join(root, "backups")
+	if err := os.Mkdir(parent, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := privateDirectory(parent); err != nil {
+		return err
+	}
+	entries, err := os.Open(parent)
+	if err != nil {
+		return err
+	}
+	existing, err := entries.ReadDir(scheduledBackupEntries)
+	entries.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if len(existing) >= scheduledBackupEntries {
+		return errors.New("scheduled backup directory limit reached")
+	}
+	destination := filepath.Join(parent, run)
+	stage, err := os.MkdirTemp(parent, ".watchtower-stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	report, err := createBackup(ctx, runtime, root, stage, scheduledBackupLimit)
+	if err != nil {
+		return err
+	}
+	if err := syncPaths(filepath.Join(stage, "media"), stage); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := publishBackup(stage, destination); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"schema": backupSchema, "recordings_verified": report.Verified, "directory": "backups/" + run})
+}
+
 func backupCommand(runtime, action, root, destination string) error {
+	if action == "scheduled-create" {
+		return scheduledBackup(runtime, root, destination)
+	}
 	if action == "create" || action == "audit" {
 		lock, err := lockStation(root)
 		if err != nil {
@@ -451,7 +525,7 @@ func backupCommand(runtime, action, root, destination string) error {
 		if err != nil {
 			return err
 		}
-		report, err := walkMedia(runtime, "station-index", database, filepath.Join(root, "media"), "", false)
+		report, err := walkMedia(context.Background(), runtime, "station-index", database, filepath.Join(root, "media"), "", false, 0)
 		if err != nil {
 			return err
 		}
@@ -481,7 +555,7 @@ func backupCommand(runtime, action, root, destination string) error {
 	defer os.RemoveAll(stage)
 	var report storageReport
 	if action == "create" {
-		report, err = createBackup(runtime, root, stage)
+		report, err = createBackup(context.Background(), runtime, root, stage, 0)
 	} else {
 		report, err = readBackup(runtime, root, stage)
 		if err == nil {

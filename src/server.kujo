@@ -1,3 +1,4 @@
+from workflows import workflow_types, workflow_options, workflow_boundary, workflow_window, recording_workflow, recording_calendar
 from motion import movement
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
@@ -11,7 +12,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 6 { throw("station data requires a newer Watchtower release") }
+if storage_version > 7 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -31,7 +32,8 @@ add_column("cameras", "last_object", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "outage", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "capture_policy_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
-db_execute(setup_db, "PRAGMA user_version=6", [])
+db_execute(setup_db, "PRAGMA user_version=7", [])
+db_execute(setup_db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='station_restarted' WHERE status='running'", [current_timestamp()])
 let vision_available := file_exists("build/watchtower-vision")
 
 db_close(setup_db)
@@ -473,10 +475,11 @@ func frame(db, req) {
     let until := row["last_motion"]
     mut recorded := 0
     let mode := row["mode"]
+    let calendar := recording_calendar(db, row["id"], now, mode == "scheduled")
+    let scheduled := calendar["open"] || (!calendar["custom"] && alert_schedule(now, row["schedule_start"], row["schedule_end"]))
     let seen := len(inference["objects"]) > 0
-    if mode == "continuous" || (mode == "motion" && (len(motion) > 0 || now - until < 5000)) ||
-       (mode == "scheduled" && alert_schedule(now, row["schedule_start"], row["schedule_end"])) ||
-       (mode == "object" && (seen || now - row["last_object"] < 5000)) {
+    if !calendar["paused"] && (mode == "continuous" || (mode == "motion" && (len(motion) > 0 || now - until < 5000)) ||
+       (mode == "scheduled" && scheduled) || (mode == "object" && (seen || now - row["last_object"] < 5000))) {
         recorded = 1
     }
     if !publish_frame(path, jpg) {
@@ -486,7 +489,7 @@ func frame(db, req) {
     }
     let digest := sha256(jpg)
     mut buffer_mode := ""
-    if (mode == "motion" && limits["motion_enabled"] == 1) || (mode == "object" && limits["object_enabled"] == 1) {
+    if !calendar["paused"] && ((mode == "motion" && limits["motion_enabled"] == 1) || (mode == "object" && limits["object_enabled"] == 1)) {
         buffer_mode = mode
     }
     db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode) VALUES(?,?,?,?,?,?,?,?,?)", [id, row["id"], now, stamp, digest, jpg_size, recorded, row["masks"], buffer_mode])
@@ -538,7 +541,7 @@ func frame(db, req) {
         resolve_signal(db, "camera_offline", row["id"], now, "camera_recovered")
     }
     db_execute(db, "INSERT INTO coverage VALUES(?,?,1,?) ON CONFLICT(camera_id,hour) DO UPDATE SET frames=frames+1,motion_events=motion_events+excluded.motion_events", [row["id"], hour, emitted])
-    if (len(motion) > 0 && mode == "motion") || (seen && mode == "object") {
+    if !calendar["paused"] && ((len(motion) > 0 && mode == "motion") || (seen && mode == "object")) {
         db_execute(db, "UPDATE frames SET recorded=1 WHERE camera_id=? AND received_at>=? AND received_at>=? AND buffer_mode=?", [row["id"], now - 3000, row["capture_policy_at"], mode])
     }
     mut last_motion := until
@@ -834,17 +837,17 @@ func briefing(db, req) {
         "from": since, "to": now,
         "motion": db_query(db, "SELECT camera_id,count(*) AS events,min(time) AS first_at,max(time) AS last_at FROM events WHERE kind='motion' AND time>=? GROUP BY camera_id", [since]),
         "detections": db_query(db, "SELECT camera_id,count(*) AS sampled_events FROM events WHERE kind='object' AND time>=? GROUP BY camera_id", [since]),
-        "findings": findings(db, now),
+        "findings": findings(db, now, null),
         "recording": db_query(db, "SELECT camera_id,count(*) AS frames,min(received_at) AS first_at,max(received_at) AS last_at FROM frames WHERE recorded=1 AND received_at>=? GROUP BY camera_id", [since]),
         "method": "Counts of observed motion events and retained frames. Endpoints of a group do not establish continuous coverage."
     })
 }
 
-func findings(db, now) {
+func findings(db, now, scope) {
     let hour := to_int(floor(now / 3600000.0))
     mut answer := []
     for camera in camera_rows(db) {
-        if camera["source"] == "fixture" { continue }
+        if camera["source"] == "fixture" || (scope != null && camera["id"] != scope) { continue }
         let id := camera["id"]
         let history := db_query(db, "SELECT motion_events FROM coverage WHERE camera_id=? AND hour<? AND hour>=? AND hour%24=? AND frames>=120 ORDER BY hour DESC LIMIT 28", [id, hour, hour - 672, hour % 24])
         mut samples := []
@@ -993,6 +996,224 @@ func run_due_reports(db, req) {
     return json(200, {"generated": generated, "failed": failed})
 }
 
+func list_workflows(db, req) {
+    let rows := db_query(db, "SELECT w.*,(SELECT status FROM workflow_runs r WHERE r.workflow_id=w.id ORDER BY scheduled_at DESC LIMIT 1) AS last_status,(SELECT max(started_at) FROM workflow_runs r WHERE r.workflow_id=w.id) AS last_run FROM workflows w ORDER BY w.created_at,w.id", [])
+    mut plans := []
+    for plan in rows {
+        mut view := plan
+        view["options"] = parse_json(plan["options"])
+        view["permission"] = "administrator"
+        view["destination"] = workflow_types()[plan["kind"]]["destination"]
+        view["limits"] = workflow_types()[plan["kind"]]["limits"]
+        if recording_workflow(plan["kind"]) { view["active_window"] = workflow_window(plan, current_timestamp()) }
+        plans = push(plans, view)
+    }
+    return json(200, {"schema": "watchtower.workflows/v1", "workflows": plans, "types": workflow_types()})
+}
+
+func save_workflow(db, req) {
+    let input := read_json(req)
+    let action := field(input, "action", "")
+    let at := current_timestamp()
+    if action == "set_enabled" {
+        let id := field(input, "id", "")
+        let enabled := field(input, "enabled", -1)
+        if !valid_id(id) || !bounded_int(enabled, 0, 1) { return problem(400, "invalid_workflow_state") }
+        let plan := one(db, "SELECT enabled,camera_id FROM workflows WHERE id=?", [id])
+        if plan == null { return problem(404, "workflow_unavailable") }
+        if enabled == 1 && plan["camera_id"] != null && one(db, "SELECT id FROM cameras WHERE id=? AND state<>'revoked'", [plan["camera_id"]]) == null {
+            return problem(409, "workflow_camera_revoked")
+        }
+        if enabled != plan["enabled"] {
+            if enabled == 1 && field(input, "approved", false) != true { return problem(400, "workflow_approval_required") }
+            db_execute(db, "UPDATE workflows SET enabled=?,eligible_at=? WHERE id=?", [enabled, at, id])
+            audit(db, plan["camera_id"], "workflow_state_changed:" + id)
+        }
+        return json(200, {"id": id, "enabled": enabled})
+    }
+    if action != "create" { return problem(400, "invalid_workflow_action") }
+    let name := field(input, "name", "")
+    let kind := field(input, "kind", "")
+    let camera := field(input, "camera_id", null)
+    let cadence := field(input, "cadence", "daily")
+    let weekday := field(input, "weekday", 0)
+    let hour := field(input, "hour", -1)
+    let minute := field(input, "minute", 0)
+    let enabled := field(input, "enabled", 0)
+    let options := workflow_options(kind, field(input, "options", {}))
+    if !valid_string(name, 1, 80) || options == null || !contains(["daily", "weekly"], cadence) ||
+       !bounded_int(weekday, 0, 6) || !bounded_int(hour, 0, 23) || !bounded_int(minute, 0, 59) || !bounded_int(enabled, 0, 1) {
+        return problem(400, "invalid_workflow_spec")
+    }
+    if kind == "report" && !report_known(options["report_kind"]) { return problem(400, "invalid_workflow_report") }
+    let scope := workflow_types()[kind]["scope"]
+    if has_key(input, "camera_id") == 0 || (scope == "camera" && camera == null) || (scope == "station" && camera != null) ||
+       (camera != null && (!valid_id(camera) || one(db, "SELECT id FROM cameras WHERE id=? AND state<>'revoked'", [camera]) == null)) {
+        return problem(400, "invalid_workflow_scope")
+    }
+    if (camera == null || enabled == 1) && field(input, "approved", false) != true { return problem(400, "workflow_approval_required") }
+    if one(db, "SELECT count(*) AS count FROM workflows", [])["count"] >= 64 { return problem(409, "workflow_limit") }
+    let id := identifier()
+    db_execute(db, "INSERT INTO workflows VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        [id, trim(name), kind, camera, cadence, weekday, hour, minute, to_json(options), enabled, at, at])
+    audit(db, camera, "workflow_created:" + id)
+    return json(201, {"id": id, "enabled": enabled})
+}
+
+func workflow_history(db, req) {
+    let id := field(req["query"], "id", "")
+    if id == "" { return json(200, {"runs": db_query(db, "SELECT r.id,r.workflow_id,w.name,w.kind,r.scheduled_at,r.started_at,r.finished_at,r.status,r.error FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id ORDER BY r.started_at DESC,r.id LIMIT 100", [])}) }
+    if !valid_id(id) { return problem(400, "invalid_workflow_run") }
+    let row := one(db, "SELECT * FROM workflow_runs WHERE id=?", [id])
+    if row == null { return problem(404, "workflow_run_unavailable") }
+    if field(req["query"], "receipt", "") == "1" {
+        let definition := one(db, "SELECT kind FROM workflows WHERE id=?", [row["workflow_id"]])
+        return json(200, {"schema": "watchtower.workflow-receipt/v1", "run_id": row["id"], "workflow_id": row["workflow_id"],
+            "kind": definition["kind"], "scheduled_at": row["scheduled_at"], "started_at": row["started_at"],
+            "finished_at": row["finished_at"], "status": row["status"], "error": row["error"]})
+    }
+    mut result := row
+    if row["result"] != null { result["result"] = parse_json(row["result"]) }
+    return json(200, result)
+}
+
+func scheduled_camera(db, id, at, kind) {
+    let row := one(db, "SELECT state,source,mode,last_at,sequence,width,height,outage,health FROM cameras WHERE id=? AND state<>'revoked'", [id])
+    if row == null { throw("workflow_camera_unavailable") }
+    mut result := {"camera_id": id, "state": row["state"], "health": parse_json(row["health"]), "last_frame_at": row["last_at"],
+        "availability": (row["state"] == "active" && row["last_at"] >= at - 4000)}
+    if kind == "camera-diagnostics" {
+        result["source"] = row["source"]
+        result["mode"] = row["mode"]
+        result["sequence"] = row["sequence"]
+        result["width"] = row["width"]
+        result["height"] = row["height"]
+        result["outage"] = row["outage"]
+    }
+    return result
+}
+
+func scheduled_evidence(db, camera, at, limit) {
+    let rows := db_query(db, "SELECT id,camera_id,bytes,digest FROM frames WHERE recorded=1 AND received_at<? AND (? IS NULL OR camera_id=?) ORDER BY protected DESC,received_at DESC,id LIMIT ?", [at, camera, camera, limit])
+    mut entries := []
+    mut healthy := true
+    for row in rows {
+        let id := row["id"]
+        mut status := "missing_or_unreadable"
+        try {
+            let receipt := sha256_file_beneath(root + "/media", id + ".jpg", max_frame)
+            status = "digest_mismatch"
+            if receipt["sha256"] == row["digest"] && receipt["bytes"] == row["bytes"] { status = "verified" }
+        } except error {}
+        if status != "verified" { healthy = false }
+        entries = push(entries, {"frame_id": id, "camera_id": row["camera_id"], "status": status})
+    }
+    mut status := "complete"
+    if !healthy { status = "degraded" }
+    return {"status": status, "result": {"sample": entries, "checked": len(rows)}}
+}
+
+func apply_workflow(db, plan, boundary, at) {
+    let kind := plan["kind"]
+    let camera := plan["camera_id"]
+    let options := parse_json(plan["options"])
+    if camera != null && one(db, "SELECT id FROM cameras WHERE id=? AND state<>'revoked'", [camera]) == null {
+        throw("workflow_camera_unavailable")
+    }
+    if recording_workflow(kind) {
+        return {"status": "complete", "result": {"camera_id": camera, "window": workflow_window(plan, at), "evaluated_at_ingest": true}}
+    }
+    if kind == "camera-diagnostics" || kind == "camera-health" {
+        return {"status": "complete", "result": scheduled_camera(db, camera, at, kind)}
+    }
+    if kind == "evidence-verification" { return scheduled_evidence(db, camera, at, options["limit"]) }
+    if kind == "retention" || kind == "storage-maintenance" {
+        let limits := settings(db)
+        let within := expire(db, at, limits, 0)
+        report_quota(db, at, within, limits)
+        mut status := "complete"
+        if !within { status = "degraded" }
+        return {"status": status, "result": {"within_quota": within,
+            "media_bytes": stored_bytes(db), "pending_removals": one(db, "SELECT count(*) AS n FROM media_purge", [])["n"]}}
+    }
+    if kind == "notification-summary" {
+        let enabled := one(db, "SELECT count(*) AS n FROM alert_rules WHERE kind='summary' AND enabled=1", [])["n"]
+        if enabled == 0 { return {"status": "degraded", "result": {"state": "no_authorized_summary_rules"}} }
+        summarize_alerts(db, at)
+        return {"status": "complete", "result": {"state": "local_rules_evaluated", "rules": enabled}}
+    }
+    mut duration := 86400000
+    if plan["cadence"] == "weekly" { duration = 604800000 }
+    let start := max(0, boundary - duration)
+    mut document := null
+    if kind == "report" {
+        document = build_report(db, root, options["report_kind"], camera, start, boundary, at)
+        if options["redaction"] == "identifiers" { document = redact_report(document, 400) }
+    } else {
+        let activity := build_report(db, root, "daily-activity", camera, start, boundary, at)
+        document = {"schema": "watchtower.intelligence-briefing/v1", "activity": activity, "findings": findings(db, at, camera), "findings_as_of": at}
+    }
+    if byte_length(to_json(document)) > 450000 { throw("workflow_result_limit") }
+    return {"status": "complete", "result": document}
+}
+
+func run_due_workflows(db, req) {
+    let at := current_timestamp()
+    let plans := db_query(db, "SELECT * FROM workflows WHERE enabled=1 ORDER BY created_at,id LIMIT 64", [])
+    mut attempts := 0
+    for plan in plans {
+        if attempts >= 2 { break }
+        let kind := plan["kind"]
+        if kind == "backup" { continue }
+        let boundary := workflow_boundary(at, plan)
+        if boundary < plan["eligible_at"] && (!recording_workflow(kind) || workflow_window(plan, at) == null) { continue }
+        if one(db, "SELECT id FROM workflow_runs WHERE workflow_id=? AND scheduled_at=?", [plan["id"], boundary]) != null { continue }
+        attempts += 1
+        let id := identifier()
+        mut outcome := null
+        db_execute(db, "SAVEPOINT apply_workflow", [])
+        try { outcome = apply_workflow(db, plan, boundary, at) } except error {
+            db_execute(db, "ROLLBACK TO apply_workflow", [])
+        }
+        db_execute(db, "RELEASE apply_workflow", [])
+        if outcome == null {
+            db_execute(db, "INSERT INTO workflow_runs VALUES(?,?,?,?,?,'failed',NULL,'workflow_execution_failed')", [id, plan["id"], boundary, at, current_timestamp()])
+        } else {
+            db_execute(db, "INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,NULL)", [id, plan["id"], boundary, at, current_timestamp(), outcome["status"], to_json(outcome["result"])])
+        }
+    }
+    return json(200, {"attempted": attempts})
+}
+
+func run_due_backup(db, req) {
+    let at := current_timestamp()
+    db_execute(db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='backup_worker_expired' WHERE status='running' AND started_at<?", [at, at - 120000])
+    for plan in db_query(db, "SELECT * FROM workflows WHERE enabled=1 AND kind='backup' ORDER BY created_at,id", []) {
+        let boundary := workflow_boundary(at, plan)
+        if boundary < plan["eligible_at"] { continue }
+        let id := identifier()
+        db_execute(db, "INSERT OR IGNORE INTO workflow_runs SELECT ?,?,?,?,NULL,'running',NULL,NULL WHERE EXISTS(SELECT 1 FROM workflows WHERE id=? AND enabled=1 AND eligible_at<=?) AND NOT EXISTS(SELECT 1 FROM workflow_runs WHERE status='running')", [id, plan["id"], boundary, at, plan["id"], boundary])
+        if one(db, "SELECT changes() AS n", [])["n"] == 0 { continue }
+        mut runtime := "kujo"
+        let configured := env("WATCHTOWER_KUJO")
+        if configured != null && configured != "" { runtime = configured }
+        mut receipt := null
+        try {
+            let process := spawn_process(["build/watchtower-native", "backup", runtime, "scheduled-create", root, id],
+                {"timeout_ms": 30000, "max_output_bytes": 8192, "inherit_env": true})
+            if process.success && !process.stdout_truncated { receipt = parse_json(process.stdout) }
+        } except error {}
+        let finish := current_timestamp()
+        if type_of(receipt) == "dict" && receipt["schema"] == "watchtower.backup/v1" && receipt["directory"] == "backups/" + id {
+            db_execute(db, "UPDATE workflow_runs SET finished_at=?,status='complete',result=? WHERE id=? AND status='running'", [finish, to_json(receipt), id])
+        } else {
+            db_execute(db, "UPDATE workflow_runs SET finished_at=?,status='failed',error='backup_snapshot_failed' WHERE id=? AND status='running'", [finish, id])
+        }
+        return json(200, {"attempted": 1, "run_id": id})
+    }
+    return json(200, {"attempted": 0})
+}
+
 func maintain(db, req) {
     let now := current_timestamp()
     let limits := settings(db)
@@ -1011,7 +1232,7 @@ func maintain(db, req) {
     }
     if one(db, "SELECT id FROM alert_rules WHERE kind='finding' AND enabled=1 LIMIT 1", []) != null {
         mut elevated := []
-        for insight in findings(db, now) {
+        for insight in findings(db, now, null) {
             let camera := insight["camera_id"]
             elevated = push(elevated, camera)
             signal_alert(db, "finding", camera, insight["kind"], now, null, {"kind": insight["kind"], "method": insight["method"]})
@@ -1025,6 +1246,7 @@ func maintain(db, req) {
     db_execute(db, "DELETE FROM alert_windows WHERE ends_at<?", [now - 2592000000])
     db_execute(db, "DELETE FROM alerts WHERE resolved_at<?", [now - 7776000000])
     db_execute(db, "DELETE FROM report_runs WHERE generated_at<?", [now - 7776000000])
+    db_execute(db, "DELETE FROM workflow_runs WHERE started_at<?", [now - 7776000000])
     db_execute(db, "DELETE FROM coverage WHERE hour<?", [to_int(floor(now / 3600000.0)) - 744])
     db_execute(db, "DELETE FROM events WHERE time<? AND NOT EXISTS(SELECT 1 FROM frames f WHERE f.id=events.frame_id AND f.protected=1)", [now - 2592000000])
     db_execute(db, "DELETE FROM audit WHERE time<?", [now - 7776000000])
@@ -1098,6 +1320,11 @@ server = server.route("POST", "/v1/report-schedules", admin_route(save_report_sc
 server = server.route("GET", "/v1/report-runs", admin_route(list_report_runs, false))
 server = server.route("POST", "/v1/report-runs", admin_route(get_report_run, false))
 server = server.route("POST", "/v1/report-maintenance", admin_route(run_due_reports, false))
+server = server.route("GET", "/v1/workflows", admin_route(list_workflows, false))
+server = server.route("POST", "/v1/workflows", admin_route(save_workflow, true))
+server = server.route("GET", "/v1/workflow-runs", admin_route(workflow_history, false))
+server = server.route("POST", "/v1/workflow-maintenance", admin_route(run_due_workflows, true))
+server = server.route("POST", "/v1/backup-workflow-maintenance", admin_route(run_due_backup, false))
 server = server.route("POST", "/v1/maintenance", admin_route(maintain, true))
 server = server.route("GET", "/v1/modules", admin_route(modules, false))
 server.listen()

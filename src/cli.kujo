@@ -18,7 +18,9 @@ if action == "token" {
 let token := trim(read_file(root + "/admin.token"))
 let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
 func call(method, path, body, secret) {
-    let result := station_request(base, secret, method, path, body)
+    mut timeout := 6000
+    if action == "backup-workflow-maintenance" { timeout = 36000 }
+    let result := station_request(base, secret, method, path, body, timeout)
     match result {
         case Ok(response): { return response }
         case Err(error): {
@@ -142,6 +144,12 @@ let routes := {
     "report-runs": ["GET", "/v1/report-runs"],
     "report-run": ["POST", "/v1/report-runs"],
     "report-maintenance": ["POST", "/v1/report-maintenance"],
+    "workflows": ["GET", "/v1/workflows"],
+    "workflow": ["POST", "/v1/workflows"],
+    "workflow-receipt": ["GET", "/v1/workflow-runs"],
+    "workflow-runs": ["GET", "/v1/workflow-runs"],
+    "backup-workflow-maintenance": ["POST", "/v1/backup-workflow-maintenance"],
+    "workflow-maintenance": ["POST", "/v1/workflow-maintenance"],
     "storage": ["POST", "/v1/storage"],
     "maintain": ["POST", "/v1/maintenance"],
     "modules": ["GET", "/v1/modules"],
@@ -156,16 +164,18 @@ let route := routes[action]
 mut target := route[1]
 mut body := "{}"
 if len(command) > 1 {
-    if action == "evidence" {
+    if contains(["evidence", "workflow-runs", "workflow-receipt"], action) {
         if len(command[1]) != 22 || !regex_match(command[1], "^[A-Za-z0-9_-]+$") {
-            print(to_json({"error": "invalid_evidence_id"}))
-            exit(2)
+            if action == "evidence" { invalid("invalid_evidence_id") }
+            invalid("invalid_workflow_run_id")
         }
         target += "?id=" + command[1]
+        if action == "workflow-receipt" { target += "&receipt=1" }
     } else {
         body = command[1]
     }
 }
+if action == "workflow-receipt" && len(command) != 2 { invalid("expected_workflow_run_id") }
 let cli_result := call(route[0], target, body, token)
 print(cli_result["_body"])
 if cli_result["_status"] >= 400 { exit(1) }

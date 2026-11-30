@@ -32,7 +32,7 @@ func station(method, path, body) {
     let root := env("WATCHTOWER_DATA")
     let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
     let token := trim(read_file(root + "/admin.token"))
-    let result := station_request(base, token, method, path, body)
+    let result := station_request(base, token, method, path, body, 6000)
     match result {
         case Ok(response): {
             if response["_status"] != 200 { throw("station_exchange_request_rejected") }
