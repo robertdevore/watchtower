@@ -182,9 +182,17 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/live?camera=" + camera, 404, key=admin)
     submit(5, black)
     request("/v1/live?camera=" + camera, 200, key=admin)
+    # Frames displayed while recording was off must never be promoted.
+    request("/v1/cameras", 200, {"id": camera, "mode": "off", "masks": []}, admin)
+    display_only = submit(6, black)
+    request("/v1/cameras", 200, {"id": camera, "mode": "motion"}, admin)
+    time.sleep(.2)
+    promoted = submit(7, motion)
+    assert promoted["recorded"]
+    request("/v1/recordings/frame?id=" + display_only["id"], 404, key=admin)
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
-    submit(6, black, 403)
+    submit(8, black, 403)
     request("/v1/recordings/frame?id=" + frame, 200, key=admin)
     sample = root / "synthetic.mp4"
     command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-t", "2", "-c:v", "mpeg4", str(sample))

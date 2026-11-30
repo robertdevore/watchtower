@@ -25,7 +25,9 @@ add_column("cameras", "schedule_end", "INTEGER NOT NULL DEFAULT 24")
 add_column("cameras", "last_inference", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "last_object", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "outage", "INTEGER NOT NULL DEFAULT 0")
-db_execute(setup_db, "PRAGMA user_version=2", [])
+add_column("cameras", "capture_policy_at", "INTEGER NOT NULL DEFAULT 0")
+add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
+db_execute(setup_db, "PRAGMA user_version=3", [])
 let vision_available := file_exists("build/watchtower-vision")
 
 db_close(setup_db)
@@ -244,6 +246,9 @@ func configuration(db, req) {
     if encoded_masks != row["masks"] || encoded_zones != row["zones"] {
         db_execute(db, "UPDATE cameras SET last_at=0,last_grid=NULL WHERE id=?", [id])
     }
+    if mode != row["mode"] || encoded_masks != row["masks"] || encoded_zones != row["zones"] {
+        db_execute(db, "UPDATE cameras SET capture_policy_at=?,last_motion=0,last_object=0 WHERE id=?", [current_timestamp(), id])
+    }
     db_execute(db, "UPDATE cameras SET name=?,group_name=?,mode=?,masks=?,zones=?,schedule_start=?,schedule_end=? WHERE id=?", [trim(name), trim(group_name), mode, encoded_masks, encoded_zones, schedule_start, schedule_end, id])
     audit(db, id, "configured")
     return json(200, {"id": id})
@@ -363,7 +368,11 @@ func frame(db, req) {
     }
     let saved := io_write_private_file(path, jpg, 384)
     let digest := sha256_file(path)
-    db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks) VALUES(?,?,?,?,?,?,?,?)", [id, row["id"], now, stamp, digest, jpg_size, recorded, row["masks"]])
+    mut buffer_mode := ""
+    if (mode == "motion" && limits["motion_enabled"] == 1) || (mode == "object" && limits["object_enabled"] == 1) {
+        buffer_mode = mode
+    }
+    db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode) VALUES(?,?,?,?,?,?,?,?,?)", [id, row["id"], now, stamp, digest, jpg_size, recorded, row["masks"], buffer_mode])
     let cooldown := now - until >= 3000
     mut emitted := 0
     let hour := to_int(floor(now / 3600000.0))
@@ -388,7 +397,7 @@ func frame(db, req) {
     }
     db_execute(db, "INSERT INTO coverage VALUES(?,?,1,?) ON CONFLICT(camera_id,hour) DO UPDATE SET frames=frames+1,motion_events=motion_events+excluded.motion_events", [row["id"], hour, emitted])
     if (len(motion) > 0 && mode == "motion") || (seen && mode == "object") {
-        db_execute(db, "UPDATE frames SET recorded=1 WHERE camera_id=? AND received_at>=?", [row["id"], now - 3000])
+        db_execute(db, "UPDATE frames SET recorded=1 WHERE camera_id=? AND received_at>=? AND received_at>=? AND buffer_mode=?", [row["id"], now - 3000, row["capture_policy_at"], mode])
     }
     mut last_motion := until
     if len(motion) > 0 && cooldown { last_motion = now }

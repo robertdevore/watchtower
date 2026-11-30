@@ -3,9 +3,37 @@
   "description": "Deterministic motion and baseline checks, plus isolated synthetic capture integration",
   "version": "1.0.0",
   "tests": [
-    {"name": "Motion evaluation", "check": "command_succeeds", "params": {"command": "kujo run tests/motion.kujo", "timeout_seconds": 10}},
-    {"name": "Intelligence evaluation", "check": "command_succeeds", "params": {"command": "kujo run tests/intelligence.kujo", "timeout_seconds": 10}},
-    {"name": "Offline capture integration", "check": "command_succeeds", "params": {"command": "python3 tests/integration.py", "timeout_seconds": 60}},
-    {"name": "Physical acceptance procedure", "check": "file_contains", "params": {"path": "specs/android-acceptance.md", "contains": "router WAN"}}
+    {
+      "name": "Motion evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/motion.kujo",
+        "timeout_seconds": 10
+      }
+    },
+    {
+      "name": "Intelligence evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/intelligence.kujo",
+        "timeout_seconds": 10
+      }
+    },
+    {
+      "name": "Offline capture integration",
+      "check": "command_succeeds",
+      "params": {
+        "command": "python3 tests/integration.py",
+        "timeout_seconds": 60
+      }
+    },
+    {
+      "name": "Physical acceptance procedure",
+      "check": "file_contains",
+      "params": {
+        "path": "specs/android-acceptance.md",
+        "expected": "router WAN"
+      }
+    }
   ]
 }
