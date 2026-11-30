@@ -20,7 +20,6 @@ import (
 	"net/url"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -30,7 +29,7 @@ const gridHeight = 12
 
 type rectangle [4]int
 
-func normalize(input io.Reader, masks []rectangle, rotation int) error {
+func normalize(input io.Reader, masks []maskRegion, rotation int) error {
 	data, err := io.ReadAll(io.LimitReader(input, maxFrame+1))
 	if err != nil || len(data) > maxFrame {
 		return errors.New("invalid frame length")
@@ -48,23 +47,7 @@ func normalize(input io.Reader, masks []rectangle, rotation int) error {
 		return err
 	}
 	cfg.Width, cfg.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
-	for _, mask := range masks {
-		for _, v := range mask {
-			if v < 0 || v > 1000 {
-				return errors.New("invalid mask coordinate")
-			}
-		}
-		if mask[0] >= mask[2] || mask[1] >= mask[3] {
-			return errors.New("invalid mask bounds")
-		}
-		// Expand to JPEG MCU boundaries before encoding so covered pixels cannot
-		// affect neighboring color samples. Right and bottom round outward.
-		x1 := (mask[0] * cfg.Width / 1000) &^ 15
-		y1 := (mask[1] * cfg.Height / 1000) &^ 15
-		x2 := (((mask[2]*cfg.Width + 999) / 1000) + 15) &^ 15
-		y2 := (((mask[3]*cfg.Height + 999) / 1000) + 15) &^ 15
-		draw.Draw(frame, image.Rect(x1, y1, x2, y2), image.Black, image.Point{}, draw.Src)
-	}
+	applyMasks(frame, masks)
 	grid := make([]int, 0, gridWidth*gridHeight)
 	for row := 0; row < gridHeight; row++ {
 		for col := 0; col < gridWidth; col++ {
@@ -197,10 +180,10 @@ func main() {
 	case len(os.Args) == 5 && os.Args[1] == "lock-station":
 		err = runStation(os.Args[2], os.Args[3:])
 	case len(os.Args) == 4 && os.Args[1] == "jpeg":
-		var masks []rectangle
+		masks, maskErr := readMasks(os.Args[2])
 		rotation, parseErr := strconv.Atoi(os.Args[3])
-		if e := json.NewDecoder(strings.NewReader(os.Args[2])).Decode(&masks); e != nil || parseErr != nil || len(masks) > 16 {
-			err = errors.New("invalid masks")
+		if maskErr != nil || parseErr != nil {
+			err = errors.New("invalid masks or rotation")
 		} else {
 			err = normalize(os.Stdin, masks, rotation)
 		}

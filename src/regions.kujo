@@ -1,0 +1,106 @@
+func integer(value, minimum, maximum) {
+    return type_of(value) == "int" && value >= minimum && value <= maximum
+}
+
+export func valid_rectangle(rect) {
+    if type_of(rect) != "array" || len(rect) != 4 { return false }
+    for coordinate in rect {
+        if !integer(coordinate, 0, 1000) { return false }
+    }
+    return rect[0] < rect[2] && rect[1] < rect[3]
+}
+
+export func valid_point(value) {
+    return type_of(value) == "array" && len(value) == 2 && integer(value[0], 0, 1000) && integer(value[1], 0, 1000)
+}
+
+func orientation(a, b, c) {
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+func on_segment(a, b, p) {
+    return p[0] >= min(a[0], b[0]) && p[0] <= max(a[0], b[0]) && p[1] >= min(a[1], b[1]) && p[1] <= max(a[1], b[1])
+}
+
+func cross_segments(a, b, c, d) {
+    let p := orientation(a, b, c)
+    let q := orientation(a, b, d)
+    let r := orientation(c, d, a)
+    let s := orientation(c, d, b)
+    if p == 0 && on_segment(a, b, c) { return true }
+    if q == 0 && on_segment(a, b, d) { return true }
+    if r == 0 && on_segment(c, d, a) { return true }
+    if s == 0 && on_segment(c, d, b) { return true }
+    return p * q < 0 && r * s < 0
+}
+
+export func valid_polygon(points) {
+    if type_of(points) != "array" || len(points) < 3 || len(points) > 12 { return false }
+    mut seen := []
+    for item in points {
+        if !valid_point(item) || contains(seen, to_json(item)) { return false }
+        seen = push(seen, to_json(item))
+    }
+    mut area := 0
+    mut index := 0
+    while index < len(points) {
+        let a := points[index]
+        let b := points[(index + 1) % len(points)]
+        let next := points[(index + 2) % len(points)]
+        if orientation(a, b, next) == 0 { return false }
+        area += a[0] * b[1] - b[0] * a[1]
+        mut other := index + 2
+        while other < len(points) {
+            if (other + 1) % len(points) != index && cross_segments(a, b, points[other], points[(other + 1) % len(points)]) { return false }
+            other += 1
+        }
+        index += 1
+    }
+    return area != 0
+}
+
+export func shape_valid(shape) {
+    if type_of(shape) == "array" { return valid_rectangle(shape) }
+    if type_of(shape) != "dict" || len(keys(shape)) != 1 || has_key(shape, "points") == 0 { return false }
+    return valid_polygon(shape["points"])
+}
+
+func bounds_contains(bounds, x, y) {
+    return x >= bounds[0] && y >= bounds[1] && x <= bounds[2] && y <= bounds[3]
+}
+
+export func shape_contains(shape, x, y) {
+    if type_of(shape) == "array" { return bounds_contains(shape, x, y) }
+    let poly := shape["points"]
+    let target := [x, y]
+    mut inside := false
+    mut i := 0
+    while i < len(poly) {
+        let a := poly[i]
+        let b := poly[(i + 1) % len(poly)]
+        if orientation(a, b, target) == 0 && on_segment(a, b, target) { return true }
+        if (a[1] > y) != (b[1] > y) && x < a[0] + (b[0]-a[0]) * (y-a[1]) * 1.0 / (b[1]-a[1]) { inside = !inside }
+        i += 1
+    }
+    return inside
+}
+
+export func shape_intersects(shape, rect) {
+    if type_of(shape) == "array" {
+        return shape[0] <= rect[2] && shape[2] >= rect[0] && shape[1] <= rect[3] && shape[3] >= rect[1]
+    }
+    let corners := [[rect[0], rect[1]], [rect[2], rect[1]], [rect[2], rect[3]], [rect[0], rect[3]]]
+    let poly := shape["points"]
+    let origin := poly[0]
+    if bounds_contains(rect, origin[0], origin[1]) || shape_contains(shape, corners[0][0], corners[0][1]) { return true }
+    mut i := 0
+    while i < len(poly) {
+        let a := poly[i]
+        let b := poly[(i+1) % len(poly)]
+        for side in [0, 1, 2, 3] {
+            if cross_segments(a, b, corners[side], corners[(side+1)%4]) { return true }
+        }
+        i += 1
+    }
+    return false
+}

@@ -1,3 +1,5 @@
+from regions import valid_rectangle, valid_polygon, valid_point
+
 func option(data, key, fallback) {
     if has_key(data, key) != 0 { return data[key] }
     return fallback
@@ -12,63 +14,6 @@ func label(value) {
 }
 
 func camera_key(value) { return type_of(value) == "string" && regex_match(value, "^[A-Za-z0-9_-]{22}$") }
-
-export func valid_rectangle(rect) {
-    if type_of(rect) != "array" || len(rect) != 4 { return false }
-    for coordinate in rect {
-        if !integer(coordinate, 0, 1000) { return false }
-    }
-    return rect[0] < rect[2] && rect[1] < rect[3]
-}
-
-func point(value) {
-    return type_of(value) == "array" && len(value) == 2 && integer(value[0], 0, 1000) && integer(value[1], 0, 1000)
-}
-
-func orientation(a, b, c) {
-    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-func on_segment(a, b, p) {
-    return p[0] >= min(a[0], b[0]) && p[0] <= max(a[0], b[0]) && p[1] >= min(a[1], b[1]) && p[1] <= max(a[1], b[1])
-}
-
-func cross_segments(a, b, c, d) {
-    let p := orientation(a, b, c)
-    let q := orientation(a, b, d)
-    let r := orientation(c, d, a)
-    let s := orientation(c, d, b)
-    if p == 0 && on_segment(a, b, c) { return true }
-    if q == 0 && on_segment(a, b, d) { return true }
-    if r == 0 && on_segment(c, d, a) { return true }
-    if s == 0 && on_segment(c, d, b) { return true }
-    return p * q < 0 && r * s < 0
-}
-
-export func valid_polygon(points) {
-    if type_of(points) != "array" || len(points) < 3 || len(points) > 12 { return false }
-    mut seen := []
-    for item in points {
-        if !point(item) || contains(seen, to_json(item)) { return false }
-        seen = push(seen, to_json(item))
-    }
-    mut area := 0
-    mut index := 0
-    while index < len(points) {
-        let a := points[index]
-        let b := points[(index + 1) % len(points)]
-        let next := points[(index + 2) % len(points)]
-        if orientation(a, b, next) == 0 { return false }
-        area += a[0] * b[1] - b[0] * a[1]
-        mut other := index + 2
-        while other < len(points) {
-            if (other + 1) % len(points) != index && cross_segments(a, b, points[other], points[(other + 1) % len(points)]) { return false }
-            other += 1
-        }
-        index += 1
-    }
-    return area != 0
-}
 
 export func property_geometry(features) {
     if type_of(features) != "array" || len(features) > 64 { return null }
@@ -110,7 +55,7 @@ export func property_cameras(placements, at) {
         let direction := option(entry, "direction", -1)
         let field := option(entry, "field_degrees", -1)
         let reach := option(entry, "reach", -1)
-        if !camera_key(id) || contains(seen, id) || !point(location) || !integer(direction, 0, 359) ||
+        if !camera_key(id) || contains(seen, id) || !valid_point(location) || !integer(direction, 0, 359) ||
             !integer(field, 1, 179) || !integer(reach, 1, 1000) { return null }
         mut clean := {"camera_id": id, "position": location, "direction": direction, "field_degrees": field, "reach": reach}
         let calibration := option(entry, "calibration", null)
@@ -132,7 +77,7 @@ export func property_sensors(placements) {
         if type_of(entry) != "dict" { return null }
         let kind := option(entry, "kind", "")
         if option(entry, "authorized", false) != true || !label(option(entry, "label", "")) ||
-            !point(option(entry, "position", [])) || !contains(["contact", "environmental", "power", "network", "other"], kind) { return null }
+            !valid_point(option(entry, "position", [])) || !contains(["contact", "environmental", "power", "network", "other"], kind) { return null }
         result = push(result, {"label": trim(entry["label"]), "kind": kind, "position": entry["position"], "authorized": true})
     }
     return result

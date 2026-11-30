@@ -1,4 +1,5 @@
-from src.cartographer import valid_polygon, property_geometry, property_cameras, property_sensors
+from src.regions import valid_polygon
+from src.cartographer import property_geometry, property_cameras, property_sensors
 
 func require(condition, message) {
     if !condition { throw(message) }
