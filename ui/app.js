@@ -152,7 +152,7 @@ async function openPanel(selected) {
   }
   const id = generation;
   try {
-    await ({live, cameras, recordings, events, alerts, reports, properties, storage, viewers})[panel](id);
+    await ({live, cameras, recordings, events, alerts, reports, workflows, properties, storage, viewers})[panel](id);
   } catch (error) { if (current(id)) message(error.message); }
 }
 
@@ -981,5 +981,125 @@ async function reports(id) {
     await openPanel('reports');
     const refresh = workspace.querySelector('details');
     if (panel === 'reports' && refresh) refresh.open = true;
+  }
+}
+
+const workflowLabels = {
+  'recording-window': 'Recording window',
+  'recording-pause': 'Recording pause',
+  'camera-diagnostics': 'Camera diagnostics',
+  'camera-health': 'Camera health check',
+  'report': 'Report',
+  'intelligence-briefing': 'Intelligence briefing',
+  'retention': 'Recording retention',
+  'storage-maintenance': 'Storage maintenance',
+  'evidence-verification': 'Evidence verification',
+  'notification-summary': 'Local notification summary',
+  'backup': 'Private station backup',
+};
+
+async function workflows(id) {
+  heading('Workflows');
+  const [{workflows: plans, types}, {runs}, {cameras: registry}, {types: reports}] = await Promise.all([
+    request('workflows'), request('workflow-runs'), request('cameras'), request('report-schedules'),
+  ]);
+  if (!current(id)) return;
+  const names = new Map(registry.map(camera => [camera.id, camera.name]));
+  const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const configuration = element('details');
+  const form = element('section', undefined, 'setting');
+  const name = input(form, 'Workflow name');
+  const kind = selectControl(form, 'Workflow type', Object.keys(types).map(key => [key, workflowLabels[key]]));
+  const camera = selectControl(form, 'Workflow camera', []);
+  const cadence = selectControl(form, 'Workflow frequency', [['daily', 'Daily'], ['weekly', 'Weekly']]);
+  const weekday = selectControl(form, 'Workflow weekday (UTC)', weekdays.map((day, index) => [String(index), day]));
+  const hour = numberControl(form, 'Workflow hour (UTC)', 8, 0, 23);
+  const minute = numberControl(form, 'Workflow minute (UTC)', 0, 0, 59);
+  const duration = numberControl(form, 'Window length (minutes)', 60, 1, 1440);
+  const limit = numberControl(form, 'Number of evidence frames', 12, 1, 24);
+  const report = selectControl(form, 'Workflow report type', reports.map(({kind, title}) => [kind, title]));
+  const redaction = selectControl(form, 'Workflow report identifiers', [['identifiers', 'Redact identifiers'], ['none', 'Use original identifiers']]);
+  const destinationLabels = {
+    'recorder': 'Camera recorder', 'history': 'Local run history',
+    'recording-index': 'Local recording index', 'authorized-local-alerts': 'Local alert inbox',
+    'private-station-backups': 'Private station backups',
+  };
+  const destination = element('p', undefined, 'muted');
+  const approval = element('label', ' I approve this local workflow and its scope');
+  const approved = element('input');
+  approved.type = 'checkbox';
+  approval.prepend(approved);
+  const create = action('Create workflow', async () => {
+    let options = {};
+    if (kind.value.startsWith('recording-')) options = {duration_minutes: Number(duration.value)};
+    if (kind.value === 'report') options = {report_kind: report.value, redaction: redaction.value};
+    if (kind.value === 'evidence-verification') options = {limit: Number(limit.value)};
+    await request('workflows', {action: 'create', name: name.value, kind: kind.value,
+      camera_id: camera.value || null, cadence: cadence.value, weekday: Number(weekday.value),
+      hour: Number(hour.value), minute: Number(minute.value), approved: approved.checked, options});
+    if (current(id)) await openPanel('workflows');
+  });
+  const syncScope = () => {
+    const {scope, destination: target} = types[kind.value];
+    destination.textContent = destinationLabels[target];
+    const choices = scope === 'camera' ? [['', 'Choose a camera']] : [['', 'Entire station']];
+    if (scope !== 'station') choices.push(...registry.map(camera => [camera.id, camera.name]));
+    camera.replaceChildren(...choices.map(([value, name]) => {
+      const option = element('option', name);
+      option.value = value;
+      return option;
+    }));
+    camera.parentElement.hidden = scope === 'station';
+    duration.parentElement.hidden = !kind.value.startsWith('recording-');
+    report.parentElement.hidden = redaction.parentElement.hidden = kind.value !== 'report';
+    limit.parentElement.hidden = kind.value !== 'evidence-verification';
+    approved.checked = false;
+  };
+  kind.addEventListener('change', syncScope);
+  const syncFrequency = () => { weekday.parentElement.hidden = cadence.value !== 'weekly'; };
+  cadence.addEventListener('change', syncFrequency);
+  syncScope();
+  syncFrequency();
+  form.append(destination, approval, create);
+  configuration.append(element('summary', 'New workflow'), form);
+  workspace.append(configuration);
+
+  if (!plans.length) workspace.append(element('p', 'No workflows configured.'));
+  for (const plan of plans) {
+    const card = element('article', undefined, 'setting');
+    const date = plan.cadence === 'weekly' ? weekdays[plan.weekday] : 'Daily';
+    const time = [plan.hour, plan.minute].map(value => String(value).padStart(2, '0')).join(':');
+    const scope = plan.camera_id ? (names.get(plan.camera_id) || 'Unavailable camera') : 'Entire station';
+    card.append(element('strong', plan.name),
+      element('p', [workflowLabels[plan.kind], scope, date + ' ' + time + ' UTC', plan.enabled ? 'Enabled' : 'Disabled'].join(' · ')),
+      element('p', plan.last_status ? 'Last run ' + plan.last_status + ' · ' + localTime(plan.last_run) : 'No runs yet'));
+    const detail = [destinationLabels[plan.destination]];
+    if (plan.options.duration_minutes) detail.push(plan.options.duration_minutes + ' minutes');
+    if (plan.options.report_kind) detail.push(reports.find(report => report.kind === plan.options.report_kind)?.title);
+    if (plan.options.limit) detail.push('Up to ' + plan.options.limit + ' frames');
+    card.append(element('p', detail.filter(Boolean).join(' · '), 'muted'));
+    if (plan.active_window) card.append(element('p', 'Window active until ' + localTime(plan.active_window.to)));
+    card.append(action(plan.enabled ? 'Disable workflow' : 'Approve and enable workflow', async () => {
+      await request('workflows', {action: 'set_enabled', id: plan.id, enabled: plan.enabled ? 0 : 1, approved: !plan.enabled});
+      if (current(id)) await openPanel('workflows');
+    }));
+    workspace.append(card);
+  }
+
+  workspace.append(element('h2', 'Recent runs'));
+  if (!runs.length) workspace.append(element('p', 'No workflows have run.'));
+  for (const run of runs) {
+    const card = element('article', undefined, 'setting');
+    const result = element('pre');
+    result.hidden = true;
+    card.append(element('strong', run.name), element('p', run.status + ' · ' + localTime(run.started_at)),
+      action('Show run result', async () => {
+        const record = await request('workflow-runs?id=' + run.id);
+        if (current(id)) {
+          result.textContent = JSON.stringify(record.result ?? record.error ?? record.status, null, 2);
+          result.hidden = false;
+        }
+      }), result);
+    workspace.append(card);
   }
 }
