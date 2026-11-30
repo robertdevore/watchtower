@@ -49,6 +49,11 @@ Watchtower commands
   report JSON              Generate a local report in JSON, Markdown, CSV or HTML
   report-schedules | report-schedule JSON  Manage local report jobs
   report-runs | report-run JSON  List or retrieve previous scheduled reports
+  exchange export KEY_FILE DESTINATION  Write an approved bundle using JSON stdin
+  exchange verify RECIPIENT RECIPIENT_ID KEY_FILE BUNDLE
+  exchange import-citadel EXECUTABLE RECIPIENT_ID KEY_FILE BUNDLE
+  exchange extract-citadel RECIPIENT_ID KEY_FILE BUNDLE FRAME_ID DESTINATION
+  exchange correlate-overwatch EXECUTABLE KEY_FILE PACKET
   properties | property JSON  List or save property layouts
   dashboard                Print the local Command Center URL
   version                  Print the version
@@ -67,6 +72,54 @@ HELP
         ;;
     gateway-info)
         openssl x509 -in "$WATCHTOWER_DATA/device.crt" -noout -sha256 -fingerprint
+        ;;
+    exchange)
+        exchange_options=(--allow-fs-read)
+        case "${1:-}" in
+            export)
+                [[ $# == 3 ]] || { echo 'Use watchtower exchange export KEY_FILE DESTINATION.' >&2; exit 2; }
+                exchange_key=$2
+                exchange_options+=(--allow-fs-write --allow-clock --allow-env-read --allow-net-client)
+                ;;
+            verify)
+                [[ $# == 5 ]] || { echo 'Use watchtower exchange verify RECIPIENT RECIPIENT_ID KEY_FILE BUNDLE.' >&2; exit 2; }
+                exchange_key=$4
+                ;;
+            import-citadel)
+                [[ $# == 5 ]] || { echo 'Use watchtower exchange import-citadel EXECUTABLE RECIPIENT_ID KEY_FILE BUNDLE.' >&2; exit 2; }
+                exchange_key=$4
+                exchange_options+=(--allow-fs-write --allow-fs-delete --allow-random --allow-env-read --allow-process-exec)
+                ;;
+            extract-citadel)
+                [[ $# == 6 ]] || { echo 'Use watchtower exchange extract-citadel RECIPIENT_ID KEY_FILE BUNDLE FRAME_ID DESTINATION.' >&2; exit 2; }
+                exchange_key=$3
+                exchange_options+=(--allow-fs-write)
+                ;;
+            correlate-overwatch)
+                [[ $# == 4 ]] || { echo 'Use watchtower exchange correlate-overwatch EXECUTABLE KEY_FILE PACKET.' >&2; exit 2; }
+                exchange_key=$3
+                exchange_options+=(--allow-env-read --allow-clock --allow-net-client --allow-process-exec)
+                ;;
+            *) echo 'Use watchtower exchange export|verify|import-citadel|extract-citadel|correlate-overwatch.' >&2; exit 2 ;;
+        esac
+        if [[ "$exchange_key" != /* || ! -f "$exchange_key" || -L "$exchange_key" || ! -O "$exchange_key" ]]; then
+            echo 'An absolute path to an owner-only exchange key is required.' >&2
+            exit 2
+        fi
+        case "$(uname -s)" in
+            Darwin) exchange_mode=$(stat -f %Lp "$exchange_key") ;;
+            *) exchange_mode=$(stat -c %a "$exchange_key") ;;
+        esac
+        if [[ ! "$exchange_mode" =~ ^[46]00$ ]]; then
+            echo 'The exchange key must have mode 0400 or 0600.' >&2
+            exit 2
+        fi
+        case "$1" in
+            export|correlate-overwatch)
+                export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
+                ;;
+        esac
+        exec "$runtime" run --isolated-imports --untrusted "${exchange_options[@]}" src/exchange_cli.kujo -- "$@"
         ;;
     storage-check|backup)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }

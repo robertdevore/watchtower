@@ -1,0 +1,286 @@
+from client import station_request
+from exchange_protocol import exchange_digest, exchange_id, exchange_recipient, exchange_recipient_id, exchange_classification, seal_exchange, verify_exchange, exchange_receipt
+
+let arguments := args()
+
+func option(data, key, fallback) {
+    if has_key(data, key) { return data[key] }
+    return fallback
+}
+
+func bounded_file(path, limit) {
+    if !starts_with(path, "/") || !path_is_file(path) || file_size(path) > limit { throw("invalid_exchange_file") }
+    let content := read_file(path)
+    if byte_length(content) < 1 || byte_length(content) > limit { throw("invalid_exchange_file") }
+    return content
+}
+
+func key_file(path) {
+    if !path_owned(path) { throw("invalid_exchange_key") }
+    let key := trim(bounded_file(path, 128))
+    if !exchange_digest(key) { throw("invalid_exchange_key") }
+    return key
+}
+
+func operator_request() {
+    let document := parse_json(read_stdin(16384))
+    if type_of(document) != "dict" || option(document, "approved", false) != true { throw("exchange_approval_required") }
+    return document
+}
+
+func station(method, path, body) {
+    let root := env("WATCHTOWER_DATA")
+    let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
+    let token := trim(read_file(root + "/admin.token"))
+    let result := station_request(base, token, method, path, body)
+    match result {
+        case Ok(response): {
+            if response["_status"] != 200 { throw("station_exchange_request_rejected") }
+            return response
+        }
+        case Err(error): { throw("local_station_unavailable") }
+    }
+}
+
+func report_input(data, redaction) {
+    if type_of(data) != "dict" || has_key(data, "camera_id") == 0 { throw("explicit_report_camera_scope_required") }
+    mut body := {"kind": data["kind"], "camera_id": data["camera_id"], "redaction": redaction, "format": "json"}
+    for name in ["from", "to"] {
+        if has_key(data, name) { body[name] = data[name] }
+    }
+    return parse_json(station("POST", "/v1/reports", to_json(body))["_body"])
+}
+
+func media_receipts(frames, report) {
+    mut result := []
+    for id in frames {
+        if !exchange_id(id) { throw("invalid_selected_recording") }
+        let meta := parse_json(station("GET", "/v1/evidence?id=" + id, "")["_body"])
+        if meta["verified"] != true { throw("exchange_recording_unverified") }
+        let row := meta["frame"]
+        if row["received_at"] < report["from"] || row["received_at"] >= report["to"] ||
+            (report["camera_id"] != null && report["camera_id"] != row["camera_id"]) {
+            throw("exchange_attachment_out_of_scope")
+        }
+        let bytes := station("GET", "/v1/export/frame?id=" + id, "")["_body_bytes"]
+        if len(bytes) != row["bytes"] || sha256(bytes) != row["digest"] { throw("exchange_recording_changed_during_export") }
+        result = push(result, {"frame_id": id, "camera_id": row["camera_id"], "received_at": row["received_at"], "bytes": row["bytes"],
+            "sha256": row["digest"], "mime": "image/jpeg", "content_base64": encode_base64(bytes)})
+    }
+    return result
+}
+
+func create_exchange(key_path, destination) {
+    if !starts_with(destination, "/") || file_exists(destination) { throw("exchange_destination_must_be_new_and_absolute") }
+    let input := operator_request()
+    let recipient := option(input, "recipient", "")
+    let recipient_id := option(input, "recipient_id", "")
+    let classification := option(input, "classification", 0)
+    let redaction := option(input, "redaction", "identifiers")
+    let frames := option(input, "frames", [])
+    let selection := option(input, "report", {})
+    if !exchange_recipient(recipient) || !exchange_recipient_id(recipient_id) || !exchange_classification(classification) ||
+       !contains(["none", "identifiers"], redaction) || type_of(frames) != "array" || len(frames) > 3 {
+        throw("invalid_exchange_selection")
+    }
+    if len(frames) > 0 && (recipient != "citadel" || redaction != "none" || classification < 2) {
+        throw("invalid_exchange_media_policy")
+    }
+    if recipient == "overwatch" && (redaction != "identifiers" || type_of(selection) != "dict" ||
+       option(selection, "camera_id", null) == null ||
+       !contains(["weekly-health", "coverage", "infrastructure", "performance"], option(selection, "kind", ""))) {
+        throw("invalid_overwatch_scope")
+    }
+    let key := key_file(key_path)
+    let report := report_input(selection, redaction)
+    let attachments := media_receipts(frames, report)
+    let text := seal_exchange(key, recipient, recipient_id, classification, redaction, report, attachments, current_timestamp())
+    let receipt := exchange_receipt(verify_exchange(key, recipient, recipient_id, text))
+    io_write_private_file(destination, text, 384)
+    return receipt
+}
+
+func verified_packet(recipient, recipient_id, key_path, file) {
+    let text := bounded_file(file, 5000000)
+    return {"text": text, "verified": verify_exchange(key_file(key_path), recipient, recipient_id, text)}
+}
+
+func extract_citadel(recipient_id, key_path, file, frame_id, destination) {
+    if !exchange_id(frame_id) || !starts_with(destination, "/") || file_exists(destination) { throw("invalid_exchange_extract_selection") }
+    let input := operator_request()
+    let packet := verified_packet("citadel", recipient_id, key_path, file)
+    let verified := packet["verified"]
+    if option(input, "expected_file_sha256", "") != verified["file_sha256"] { throw("exchange_extract_digest_not_approved") }
+    for item in verified["payload"]["attachments"] {
+        if item["frame_id"] != frame_id { continue }
+        io_write_private_file(destination, decode_base64(item["content_base64"]), 384)
+        return {"extracted": true, "frame_id": frame_id, "sha256": item["sha256"], "bytes": item["bytes"]}
+    }
+    throw("exchange_attachment_unavailable")
+}
+
+func call_citadel(executable, group, command, request) {
+    let process := spawn_process([executable, "--json", group, command, "--stdin"],
+        {"stdin": to_json(request), "timeout_ms": 45000, "max_output_bytes": 1048576, "inherit_env": true})
+    if !process.success || process.stdout_truncated { return null }
+    let result := parse_json(process.stdout)
+    if type_of(result) != "dict" || option(result, "ok", false) != true { return null }
+    return result["result"]
+}
+
+func import_citadel(executable, recipient_id, key_path, file) {
+    if !starts_with(executable, "/") || !path_is_file(executable) { throw("invalid_citadel_executable") }
+    let input := operator_request()
+    let vault := option(input, "vault", "")
+    let compartment := option(input, "compartment", "")
+    let title := option(input, "title", "")
+    let passphrase := option(input, "passphrase", "")
+    if type_of(vault) != "string" || !regex_match(vault, "^[A-Za-z0-9_-]{24}$") ||
+       type_of(compartment) != "string" || !regex_match(compartment, "^[A-Za-z0-9_-]{24}$") ||
+       type_of(title) != "string" || byte_length(trim(title)) < 1 || byte_length(title) > 120 ||
+       type_of(passphrase) != "string" || byte_length(passphrase) < 1 || byte_length(passphrase) > 1024 {
+        throw("invalid_citadel_import_selection")
+    }
+    let packet := verified_packet("citadel", recipient_id, key_path, file)
+    let receipt := exchange_receipt(packet["verified"])
+    if option(input, "expected_file_sha256", "") != receipt["file_sha256"] { throw("citadel_import_digest_not_approved") }
+    let root := env("WATCHTOWER_DATA")
+    let staged := root + "/spool/.watchtower-exchange-" + reveal(secure_random_token(16)) + ".json"
+    io_write_private_file(staged, packet["text"], 384)
+    mut record := null
+    try {
+        let request := {"vault": vault, "compartment": compartment, "source": staged, "title": trim(title), "passphrase": passphrase,
+            "classification": receipt["classification"], "tags": ["watchtower", "verified-exchange"]}
+        record = call_citadel(executable, "import", "file", request)
+    } except error {}
+    delete_file(staged)
+    if type_of(record) != "dict" { throw("citadel_import_failed") }
+    let id := record["id"]
+    if record["object"]["sha256"] != receipt["file_sha256"] || record["classification"] < receipt["classification"] {
+        return {"imported": true, "verified": false, "record_id": id, "error": "citadel_receipt_verification_failed"}
+    }
+    mut proof := null
+    try { proof = call_citadel(executable, "evidence", "verify", {"vault": vault, "compartment": compartment, "id": id, "passphrase": passphrase}) } except error {}
+    if type_of(proof) != "dict" || proof["verified"] != true || proof["evidence"]["sha256"] != receipt["file_sha256"] {
+        return {"imported": true, "verified": false, "record_id": id, "error": "citadel_original_verification_failed"}
+    }
+    return {"imported": true, "verified": true, "recipient_id": recipient_id, "record_id": id, "classification": record["classification"],
+        "file_sha256": proof["evidence"]["sha256"], "source": receipt}
+}
+
+func overlap(rows, start, end) {
+    mut matches := []
+    for row in rows {
+        if has_key(row, "gap_ms") {
+            if row["starts_at"] < end && row["ends_at"] >= start { matches = push(matches, row) }
+        } else {
+            if row["time"] >= start && row["time"] < end { matches = push(matches, row) }
+        }
+    }
+    return matches
+}
+
+func approved_observations(packet, indices) {
+    let payload := packet["payload"]
+    if payload["producer"] != "overwatch" || !contains(["events", "findings"], payload["kind"]) { throw("overwatch_observation_packet_required") }
+    mut selected := []
+    for index in indices {
+        if type_of(index) != "int" || index < 0 || index >= len(payload["records"]) || contains(selected, index) {
+            throw("invalid_overwatch_observation_index")
+        }
+        let row := payload["records"][index]
+        if !contains(["network", "wifi"], row["module"]) { throw("overwatch_network_observation_required") }
+        selected = push(selected, index)
+    }
+    return selected
+}
+
+func report_rows(report, name) {
+    for section in report["sections"] {
+        if section["name"] == name { return section["rows"] }
+    }
+    throw("infrastructure_report_sections_missing")
+}
+
+func correlate_overwatch(executable, key_path, bundle) {
+    if !starts_with(executable, "/") || !path_is_file(executable) || !starts_with(bundle, "/") { throw("invalid_overwatch_input") }
+    let input := operator_request()
+    let cameras := option(input, "camera_ids", [])
+    let indices := option(input, "record_indices", [])
+    let tolerance := option(input, "window_seconds", 30)
+    if type_of(cameras) != "array" || len(cameras) < 1 || len(cameras) > 8 ||
+       type_of(indices) != "array" || len(indices) < 1 || len(indices) > 16 ||
+       type_of(tolerance) != "int" || tolerance < 0 || tolerance > 300 {
+        throw("invalid_overwatch_approved_scope")
+    }
+    let process := spawn_process([executable, "citadel-verify", key_path, bundle], {"timeout_ms": 10000, "max_output_bytes": 262144, "inherit_env": true})
+    if !process.success || process.stdout_truncated { throw("overwatch_verification_failed") }
+    let packet := parse_json(process.stdout)
+    if packet["verified"] != true || packet["schema"] != "overwatch.citadel-exchange/v1" || !exchange_digest(packet["digest"]) {
+        throw("invalid_overwatch_verification_receipt")
+    }
+    if option(input, "expected_overwatch_digest", "") != packet["digest"] { throw("overwatch_packet_digest_not_approved") }
+    let selected := approved_observations(packet, indices)
+    let payload := packet["payload"]
+    let now := current_timestamp()
+    let start := payload["since"] * 1000
+    mut end := payload["until"] * 1000
+    if end > now { end = now }
+    if start >= end { throw("overwatch_packet_period_unavailable") }
+    mut resolution := 1000
+    if payload["profile"] == "coarse" { resolution = 60000 }
+    mut observations := []
+    for index in selected {
+        let row := payload["records"][index]
+        let time := row["at"] * 1000
+        let detail := option(row, "event", option(row, "method", ""))
+        observations = push(observations, {"index": index,"module": row["module"],"at": time,"kind": detail,"ref": row["ref"]})
+    }
+    mut results := []
+    mut seen := []
+    for camera in cameras {
+        if !exchange_id(camera) || contains(seen, camera) { throw("invalid_overwatch_camera_scope") }
+        seen = push(seen, camera)
+        let report := report_input({"kind": "infrastructure", "camera_id": camera, "from": start, "to": end}, "none")
+        let gaps := report_rows(report, "Intervals between retained frames over five seconds")
+        let outages := report_rows(report, "Camera outage observations")
+        mut camera_matches := []
+        for observation in observations {
+            let lower := observation["at"] - tolerance * 1000
+            let to := observation["at"] + resolution + tolerance * 1000
+            camera_matches = push(camera_matches, {"overwatch_index": observation["index"], "retained_gaps": overlap(gaps, lower, to),
+                "camera_outages": overlap(outages, lower, to)})
+        }
+        results = push(results, {"camera_id": camera, "matches": camera_matches})
+    }
+    return {"schema": "watchtower.overwatch-correlation/v1", "overwatch_schema": packet["schema"], "overwatch_digest": packet["digest"],
+        "overwatch_source": payload["source"], "observations": observations, "camera_results": results, "from": start, "to": end,
+        "window_seconds": tolerance, "classification": "private", "limitation": "Matches describe temporal proximity within the retained report windows. Independent evidence is required to establish cause."}
+}
+
+let action := arguments[0]
+try {
+    mut result := null
+    if action == "export" {
+        result = create_exchange(arguments[1], arguments[2])
+    } else if action == "verify" {
+        let packet := verified_packet(arguments[1], arguments[2], arguments[3], arguments[4])
+        result = exchange_receipt(packet["verified"])
+    } else if action == "import-citadel" {
+        result = import_citadel(arguments[1], arguments[2], arguments[3], arguments[4])
+    } else if action == "extract-citadel" {
+        result = extract_citadel(arguments[1], arguments[2], arguments[3], arguments[4], arguments[5])
+    } else if action == "correlate-overwatch" {
+        result = correlate_overwatch(arguments[1], arguments[2], arguments[3])
+    } else {
+        throw("invalid_exchange_action")
+    }
+    print(to_json(result))
+    if action == "import-citadel" && result["verified"] != true { exit(1) }
+} except error {
+    # Diagnostic failures may contain foreign application details and protected input.
+    let code := error.message
+    if regex_match(code, "^[a-z][a-z0-9_]{1,80}$") { print(to_json({"error": code})) }
+    else { print(to_json({"error": "exchange_failed"})) }
+    exit(1)
+}

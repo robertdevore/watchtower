@@ -255,6 +255,14 @@ export func render_report(report, format) {
     return to_json(report)
 }
 
+let redacted_fields := ["kind", "observations", "first_at", "last_at", "retained_frames", "retained_bytes", "protected_frames",
+        "starts_at", "ends_at", "gap_ms", "state", "mode", "last_at", "outage", "sequence", "width", "height", "battery_percent", "thermal_level",
+        "charging", "time", "severity", "opened_at", "resolved_at", "resolution", "occurrences", "observation", "detections", "mean_confidence",
+        "quota_bytes", "retention_hours", "station_indexed_bytes", "pending_removals", "observed_hours", "accepted_frames", "motion_events",
+        "busiest_hour_frames", "received_at", "bytes", "protected", "result"]
+
+export func redacted_report_field(key) { return contains(redacted_fields, key) || key == "camera_id" || key == "class" }
+
 export func redact_report(report, max_rows) {
     mut aliases := {}
     mut scope := []
@@ -263,11 +271,6 @@ export func redact_report(report, max_rows) {
         aliases[camera["camera_id"]] = alias
         scope = push(scope, {"camera_id": alias, "name": alias})
     }
-    let safe_fields := ["kind", "observations", "first_at", "last_at", "retained_frames", "retained_bytes", "protected_frames",
-        "starts_at", "ends_at", "gap_ms", "state", "mode", "last_at", "outage", "sequence", "width", "height", "battery_percent", "thermal_level",
-        "charging", "time", "severity", "opened_at", "resolved_at", "resolution", "occurrences", "observation", "detections", "mean_confidence",
-        "quota_bytes", "retention_hours", "station_indexed_bytes", "pending_removals", "observed_hours", "accepted_frames", "motion_events",
-        "busiest_hour_frames", "received_at", "bytes", "protected", "result"]
     mut sections := []
     for block in report["sections"] {
         mut rows := []
@@ -279,7 +282,7 @@ export func redact_report(report, max_rows) {
                     let camera := row[key]
                     if camera != null && has_key(aliases, camera) { public[key] = aliases[camera] }
                     else { public[key] = null }
-                } else if contains(safe_fields, key) {
+                } else if contains(redacted_fields, key) {
                     public[key] = row[key]
                 } else if key == "class" {
                     if contains(["person", "animal", "package", "parcel"], row[key]) { public[key] = row[key] }
