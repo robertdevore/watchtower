@@ -1,0 +1,26 @@
+from src.cartographer import valid_polygon, property_geometry, property_cameras, property_sensors
+
+func require(condition, message) {
+    if !condition { throw(message) }
+}
+
+let triangle := [[50,50],[700,100],[500,600]]
+require(valid_polygon(triangle), "valid triangle")
+require(valid_polygon([[50,50],[700,100],[350,300],[500,600],[25,400]]), "simple concave polygon")
+require(!valid_polygon([[0,0],[50,50],[100,100]]), "reject a flat polygon")
+require(!valid_polygon([[0,0],[700,700],[0,850],[610,0]]), "reject crossing edges")
+require(!valid_polygon([[0,0],[1001,100],[100,100]]), "reject off-map point")
+
+let legacy := property_geometry([{"label": "Original", "rect": [0,0,30,50]}])
+require(legacy[0]["kind"] == "area", "legacy area remains interpretable")
+let sensor := {"kind": "power", "label": "UPS", "position": [0,1000], "authorized": false}
+require(property_sensors([sensor]) == null, "sensor requires authorization")
+
+let known := "abcdefghijklmnopqrstuv"
+let valid := {"camera_id": known, "position": [20,300], "direction": 350, "field_degrees": 66, "reach": 400}
+require(len(property_cameras([valid], 1000)) == 1, "valid placement")
+require(property_cameras([valid, valid], 1000) == null, "reject duplicate camera")
+mut future := valid
+future["calibration"] = {"checked_at": 1001, "points": triangle}
+require(property_cameras([future], 1000) == null, "reject future-dated calibration")
+print("Cartographer geometry checks passed")

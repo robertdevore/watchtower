@@ -32,7 +32,7 @@ A motion zone is a name, rectangle, luminance threshold from 1 to 255, and minim
 [{"name":"Workshop entrance","rect":[100,100,600,850],"threshold":25,"minimum":0.08}]
 ```
 
-The motion detector compares a 16 × 12 luminance grid, suppresses similar whole-frame exposure shifts, and groups bursts with a three-second cooldown. Aggregate counts refer to emitted observations. Camera movement, reflections, weather, and partial lighting shifts can still trigger motion. Property layouts accept operator-entered rectangles with `label` and `rect` fields and show relative, uncalibrated geometry.
+The motion detector compares a 16 × 12 luminance grid, suppresses similar whole-frame exposure shifts, and groups bursts with a three-second cooldown. Aggregate counts refer to emitted observations. Camera movement, reflections, weather, and partial lighting shifts can still trigger motion. Use [Cartographer](cartographer.md) to draw layouts, place registered cameras, and link map zones to observed motion.
 
 ## Optional local object detection
 

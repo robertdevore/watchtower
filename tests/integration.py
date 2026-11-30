@@ -1,5 +1,6 @@
 """Watchtower loopback and TLS integration using generated JPEGs."""
 from concurrent.futures import ThreadPoolExecutor
+import base64
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
+from cartographer import floor_plan_png, verify_cartographer
 from exchange import verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
 
@@ -106,6 +108,7 @@ os._exit(0)
         assert database.execute("SELECT status FROM report_runs LIMIT 1").fetchone() == ("complete",)
         assert database.execute("SELECT resolution FROM alerts WHERE resolution='false_positive'").fetchone() == ("false_positive",)
         assert database.execute("SELECT name FROM properties WHERE id=?", ("Q" * 22,)).fetchone() == ("Crash committed fixture",)
+        assert database.execute("SELECT f.width,f.height FROM property_floor_plans f JOIN properties p ON f.property_id=p.id WHERE p.name='Synthetic layout'").fetchone() == (64, 48)
 
     restored_port = port()
     restored_env = dict(env, WATCHTOWER_DATA=str(restored), WATCHTOWER_PORT=str(restored_port))
@@ -285,7 +288,7 @@ def run(service, root, core, gateway, env, black, motion):
     previous = request("/v1/recordings/frame?id=" + blacks["id"], 200, key=admin)
     assert masked == previous and masked != stored
 
-    request("/v1/properties", 200, {"name": "Synthetic layout", "geometry": [{"label": "Bay", "rect": [0, 0, 500, 500]}]}, admin)
+    property_id = request("/v1/properties", 200, {"name": "Synthetic layout", "geometry": [{"label": "Bay", "rect": [0, 0, 500, 500]}]}, admin)["id"]
     assert len(request("/v1/properties", 200, key=admin)["properties"]) == 1
     status = command("./watchtower", "status", env=env, capture_output=True, text=True)
     assert json.loads(status.stdout)["recorded_frames"] == 3
@@ -319,6 +322,9 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/events", 403, key=live["token"])
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
+    verify_cartographer(request, root, admin, review["token"], camera, property_id)
+    property_cli = command("./watchtower", "properties", property_id, env=env, capture_output=True, text=True)
+    assert json.loads(property_cli.stdout)["schema"] == "watchtower.property/v2"
     request("/v1/alerts", 401, key=review["token"])
     request("/v1/reports", 401, {"kind": "motion"}, key=review["token"])
     request("/v1/pairing", 401, {}, review["token"])
@@ -371,7 +377,8 @@ def run(service, root, core, gateway, env, black, motion):
     assert archived["to"] - archived["from"] == 86400000
     request("/v1/report-schedules", 200, {"action": "set_enabled", "id": schedule["id"], "enabled": 0}, admin)
     if env.get("WATCHTOWER_PLAYWRIGHT"):
-        command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin, WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}"))
+        command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
+            WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_BROWSER_PLAN_B64=base64.b64encode(floor_plan_png()).decode()))
     module_status = request("/v1/modules", 200, key=admin)["modules"]
     if any(module.get("available") for module in module_status):
         request("/v1/storage", 200, {"object_enabled": 1}, admin)

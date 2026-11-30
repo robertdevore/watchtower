@@ -57,6 +57,35 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await newWorkflow.getByRole('button', {name: 'Approve and enable workflow'}).waitFor();
     await page.getByRole('button', {name: 'Properties', exact: true}).click();
     await page.getByRole('img', {name: 'Synthetic layout'}).waitFor();
+    await page.locator('.cartographer-map image').waitFor();
+    assert.equal(await page.locator('.map-calibrated').count(), 1);
+    await page.getByLabel('Zone motion', {exact: true}).check();
+    assert.equal(await page.locator('.map-activity').count(), 1);
+    await page.getByLabel('Estimated blind spots', {exact: true}).check();
+    assert.ok(await page.locator('.map-blind').count() > 0);
+    await page.getByLabel('Add map item').selectOption('room');
+    await page.getByLabel('Map item label').fill('Browser utility room');
+    await page.getByRole('button', {name: 'Draw rectangle on map'}).click();
+    const drawing = page.getByRole('img', {name: 'Synthetic layout'});
+    await drawing.click({position: {x: 330, y: 180}});
+    await drawing.click({position: {x: 420, y: 245}});
+    await page.getByRole('button', {name: 'Apply map item'}).click();
+    await page.getByRole('button', {name: 'Save property'}).click();
+    await page.getByRole('img', {name: 'Synthetic layout'}).locator('text').filter({hasText: 'Browser utility room'}).waitFor();
+    await page.getByText('Create property', {exact: true}).click();
+    await page.getByLabel('New property name').fill('Second browser layout');
+    await page.getByRole('button', {name: 'Create layout'}).click();
+    await page.getByRole('img', {name: 'Second browser layout'}).waitFor();
+    await page.getByText('Manage floor plan', {exact: true}).click();
+    await page.getByLabel('Floor plan image').setInputFiles({
+      name: 'synthetic-plan.png', mimeType: 'image/png', buffer: Buffer.from(process.env.WATCHTOWER_BROWSER_PLAN_B64, 'base64'),
+    });
+    await page.getByRole('button', {name: 'Upload floor plan'}).click();
+    await page.getByRole('img', {name: 'Second browser layout'}).locator('image').waitFor();
+
+    await page.getByLabel('Property layout').selectOption({label: 'Synthetic layout'});
+    await page.getByRole('img', {name: 'Synthetic layout'}).locator('text').filter({hasText: 'Browser utility room'}).waitFor();
+
     await page.getByRole('button', {name: 'Sign out'}).click();
     await page.getByRole('heading', {name: 'Unlock Command'}).waitFor();
     await page.getByLabel('Access token').fill(process.env.WATCHTOWER_TEST_TOKEN);
@@ -78,6 +107,7 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     assert.equal(await page.getByRole('button', {name: /^Alerts/}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Reports', exact: true}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Workflows', exact: true}).count(), 0);
+    assert.equal(await page.getByRole('button', {name: 'Properties', exact: true}).count(), 0);
     await page.getByRole('button', {name: 'Timeline'}).click();
     await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     assert.equal(await page.getByRole('button', {name: 'Verify evidence'}).count(), 0);

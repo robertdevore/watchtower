@@ -1,55 +1,63 @@
 {
   "name": "watchtower-synthetic",
-  "description": "Deterministic motion, baseline, alerts and reporting plus synthetic capture, approved workflows, and restore integration",
+  "description": "Deterministic motion, activity, alerts, reporting and geometry plus synthetic capture, private workflows, and restore integration",
   "version": "1.0.0",
   "tests": [
     {
       "name": "Motion evaluation",
       "check": "command_succeeds",
       "params": {
-        "command": "env KUJO_MODULE_PATH=. kujo run tests/motion.kujo",
-        "timeout_seconds": 10
-      }
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/motion.kujo"
+      },
+      "timeout_seconds": 10
     },
     {
       "name": "Intelligence evaluation",
       "check": "command_succeeds",
       "params": {
-        "command": "env KUJO_MODULE_PATH=. kujo run tests/intelligence.kujo",
-        "timeout_seconds": 10
-      }
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/intelligence.kujo"
+      },
+      "timeout_seconds": 10
     },
     {
       "name": "Alert policy evaluation",
       "check": "command_succeeds",
       "params": {
-        "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read --allow-random tests/alerts.kujo",
-        "timeout_seconds": 10
-      }
+        "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read --allow-random tests/alerts.kujo"
+      },
+      "timeout_seconds": 10
     },
     {
       "name": "Reporting evaluation",
       "check": "command_succeeds",
       "params": {
-        "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read tests/reports.kujo",
-        "timeout_seconds": 10
-      }
+        "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read tests/reports.kujo"
+      },
+      "timeout_seconds": 10
     },
     {
       "name": "Workflow calendar evaluation",
       "check": "command_succeeds",
       "params": {
-        "command": "env KUJO_MODULE_PATH=. kujo run tests/workflow-calendar.kujo",
-        "timeout_seconds": 10
-      }
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/workflow-calendar.kujo"
+      },
+      "timeout_seconds": 10
+    },
+    {
+      "name": "Cartographer geometry evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/cartographer.kujo"
+      },
+      "timeout_seconds": 10
     },
     {
       "name": "Offline capture integration",
       "check": "command_succeeds",
       "params": {
-        "command": "python3 tests/integration.py",
-        "timeout_seconds": 90
-      }
+        "command": "python3 tests/integration.py"
+      },
+      "timeout_seconds": 90
     },
     {
       "name": "Physical acceptance procedure",

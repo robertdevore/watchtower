@@ -11,4 +11,5 @@
 - Added ten manual report types, daily or weekly local schedules, export redaction and printable, CSV, JSON, Markdown and PackWrite formats.
 - Added authenticated report and JPEG exchange, verified Citadel file import, and scoped Overwatch correlation.
 - Added administrator-approved local workflows with calendar recording and pause policies, execution history, evidence sampling, and bounded private backups.
+- Added Cartographer floor plans, interactive property drawing, camera and sensor placements, and scoped observation layers.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.
