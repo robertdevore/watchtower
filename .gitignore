@@ -1,0 +1,6 @@
+/build/
+/.watchtower/
+/artifacts/private/
+*.jks
+*.keystore
+.DS_Store

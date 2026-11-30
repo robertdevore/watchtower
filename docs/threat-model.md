@@ -1,0 +1,13 @@
+# Watchtower threat model
+
+The operator owns the workstation, camera endpoints, and LAN address selection. Separate the browser administrator, the per-camera device, the LAN transport adapter, and the local data directory. Treat uploaded bytes, claimed timestamps and Android health metadata as untrusted. A compromised paired device can fabricate or omit its own observations.
+
+- The Kujo API listens on loopback. The optional LAN gateway terminates TLS 1.2 or greater and dispatches only device routes. Android requires a fingerprint acquired directly from the operator and disables redirect following.
+- The camera receives a short-lived, random, one-use enrollment ticket. Claim and administrative approval are separate steps. A pending or revoked camera cannot upload.
+- Device tokens are isolated from administrator access and stored hashed at the server. The Android app encrypts its credentials using an Android Keystore key. The administrator token is a private local file. Browser requests require an explicit bearer header.
+- JPEG upload preflight checks authorization, media type, and size. Decode dimensions, processes, and simultaneous gateway requests are bounded. Native image code re-encodes and strips metadata after applying configured server-side masks. The LAN TLS connection carries the input frame to the workstation, and masking happens before persistence, display and export.
+- Replays of old frame sequences are rejected. Server receive time controls freshness and retention. Camera capture time is reported separately.
+- Private data files and a private data directory depend on the host account, OS permissions, and disk protection. A malicious process running as the same account is outside this isolation boundary. Protect backups under the same policy.
+- Evidence verification compares exact stored bytes to the digest committed at ingest. The digest alone cannot demonstrate completeness or scene accuracy. Frame references can outlive retained bytes.
+- Use private LAN or operator-configured VPN transport, with a deliberately chosen listener address. No router or external provider is configured by this application.
+- Parser resource limits reduce impact. Full process sandboxing, deployment rate budgets, device time attestation, independent forensic verification, and secure deletion remain separate requirements.
