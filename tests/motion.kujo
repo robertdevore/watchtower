@@ -1,0 +1,25 @@
+from src.motion import movement
+
+mut baseline := []
+mut subject := []
+mut bright := []
+mut noise := []
+mut i := 0
+while i < 192 {
+    baseline = push(baseline, 5)
+    mut local_value := 5
+    if i % 16 < 6 { local_value = 105 }
+    subject = push(subject, local_value)
+    bright = push(bright, 105)
+    noise = push(noise, 8 + i % 3)
+    i += 1
+}
+assert(len(movement(baseline, baseline, [])) == 0, "stationary scene")
+assert(len(movement([], baseline, [])) == 0, "missing baseline")
+assert(len(movement(baseline, bright, [])) == 0, "full field exposure shift")
+assert(len(movement(baseline, noise, [])) == 0, "subthreshold noise")
+assert(len(movement(baseline, subject, [])) == 1, "localized motion")
+assert(len(movement(baseline, subject, [{"name":"Right","rect":[500,0,1000,1000],"threshold":20,"minimum":0.1}])) == 0, "outside zone")
+let left := movement(baseline, subject, [{"name":"Left","rect":[0,0,500,1000],"threshold":20,"minimum":0.1}])
+assert(len(left) == 1 && left[0]["zone"] == "Left", "inside zone")
+print("Motion evaluation passed")

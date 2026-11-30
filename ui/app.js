@@ -1,0 +1,485 @@
+'use strict';
+
+const $ = (selector) => document.querySelector(selector);
+const workspace = $('#workspace');
+let administrator = '';
+let panel = 'live';
+let generation = 0;
+let refreshTimer = null;
+let playbackTimer = null;
+let playbackRequest = 0;
+let liveGroup = '';
+let liveCards = new Map();
+const urls = new Set();
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function action(text, handler) {
+  const button = element('button', text);
+  button.type = 'button';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try { await handler(); } catch (error) { message(error.message); }
+    finally { button.disabled = false; }
+  });
+  return button;
+}
+function message(text = '') { $('#message').textContent = text; }
+function localTime(value) { return value ? new Date(value).toLocaleString() : 'Unavailable'; }
+
+async function request(path, data, binary = false) {
+  const headers = {'Authorization': 'Bearer ' + administrator};
+  if (data !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch('/v1/' + path, {
+    headers,
+    method: data === undefined ? 'GET' : 'POST',
+    body: data === undefined ? undefined : JSON.stringify(data),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) {
+    let code = 'request_failed';
+    try { code = (await response.json()).error || code; } catch {}
+    if (response.status === 401 && administrator) signOut('Session expired or token rejected.');
+    const error = new Error(code.replaceAll('_', ' ') + ' (' + response.status + ')');
+    error.status = response.status;
+    throw error;
+  }
+  return binary ? response.blob() : response.json();
+}
+
+function current(id) { return administrator && generation === id; }
+function clearImage(img) {
+  if (img.src.startsWith('blob:')) {
+    URL.revokeObjectURL(img.src);
+    urls.delete(img.src);
+  }
+  img.removeAttribute('src');
+  img.hidden = true;
+}
+function paint(img, blob) {
+  clearImage(img);
+  const url = URL.createObjectURL(blob);
+  urls.add(url);
+  img.src = url;
+  img.hidden = false;
+}
+function retire() {
+  generation++;
+  playbackRequest++;
+  clearTimeout(refreshTimer);
+  clearTimeout(playbackTimer);
+  for (const url of urls) URL.revokeObjectURL(url);
+  urls.clear();
+  workspace.replaceChildren();
+}
+
+function signOut(reason = '') {
+  administrator = '';
+  $('#token').value = '';
+  retire();
+  $('#command').hidden = true;
+  $('#signout').hidden = true;
+  $('#unlock').hidden = false;
+  $('#connection').textContent = 'Signed out';
+  message(reason);
+}
+$('#signout').addEventListener('click', () => signOut());
+$('#auth').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  administrator = $('#token').value.trim();
+  try {
+    await request('diagnostics');
+    $('#token').value = '';
+    $('#unlock').hidden = true;
+    $('#signout').hidden = false;
+    $('#command').hidden = false;
+    $('#connection').textContent = 'Local administrator';
+    await openPanel('live');
+  } catch (error) { signOut(error.message); }
+});
+$('#navigation').addEventListener('click', async (event) => {
+  const selected = event.target.dataset.panel;
+  if (selected) await openPanel(selected);
+});
+
+async function openPanel(selected) {
+  retire();
+  panel = selected;
+  message();
+  for (const button of document.querySelectorAll('nav button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.panel === panel));
+  }
+  const id = generation;
+  try {
+    await ({live, cameras, recordings, events, properties, storage})[panel](id);
+  } catch (error) { if (current(id)) message(error.message); }
+}
+
+function cameraBox(camera) {
+  const card = element('article', undefined, 'card');
+  const title = element('h2', camera.name);
+  const status = element('span', '', 'badge');
+  const head = element('header');
+  head.append(title, status);
+  const feed = element('div', undefined, 'feed');
+  const unavailable = element('span', 'Waiting for a fresh frame');
+  const img = element('img');
+  img.alt = 'View from ' + camera.name;
+  img.hidden = true;
+  feed.append(unavailable, img);
+  const health = element('small');
+  const full = action('Full screen', () => feed.requestFullscreen());
+  full.disabled = true;
+  card.append(head, feed, health);
+  const buttons = element('div', undefined, 'row');
+  buttons.append(full, action('Save displayed frame', async () => {
+    if (img.hidden) throw new Error('Wait for a fresh frame.');
+    const a = element('a');
+    a.href = img.src;
+    a.download = camera.id + '.jpg';
+    a.click();
+  }));
+  card.append(buttons);
+  return {card, status, health, img, unavailable, full, time: 0};
+}
+
+async function live(id) {
+  const title = element('h1', 'Live view');
+  const meters = element('div', '', 'metrics');
+  const groups = element('select');
+  groups.setAttribute('aria-label', 'Camera group');
+  groups.addEventListener('change', () => { liveGroup = groups.value; });
+  const grid = element('div', undefined, 'grid');
+  workspace.append(title, meters, groups, grid);
+  liveCards = new Map();
+
+  const conceal = (card, text) => {
+    clearImage(card.img);
+    card.unavailable.hidden = false;
+    card.unavailable.textContent = text;
+    card.status.classList.remove('fresh');
+    card.status.textContent = 'Unavailable';
+    card.full.disabled = true;
+    card.time = 0;
+  };
+  const update = async () => {
+    if (!current(id)) return;
+    try {
+      const {cameras: rows} = await request('cameras');
+      if (!current(id)) return;
+      const names = [...new Set(rows.map((c) => c.group_name).filter(Boolean))];
+      groups.replaceChildren(...[['', 'All groups'], ...names.map((name) => [name, name])].map(([value, label]) => {
+        const option = element('option', label);
+        option.value = value;
+        return option;
+      }));
+      if (!names.includes(liveGroup)) liveGroup = '';
+      groups.value = liveGroup;
+      const selected = rows.filter((c) => c.state === 'active' && (!liveGroup || c.group_name === liveGroup));
+      meters.textContent = rows.length + ' registered · ' + rows.filter((c) => c.freshness === 'fresh').length + ' receiving frames';
+      const visible = new Set(selected.map((c) => c.id));
+      for (const [key, card] of liveCards) {
+        if (visible.has(key)) continue;
+        clearImage(card.img);
+        card.card.remove();
+        liveCards.delete(key);
+      }
+      if (!selected.length) grid.replaceChildren(element('p', 'No active cameras in this group.', 'muted'));
+      else for (const empty of grid.querySelectorAll(':scope > p')) empty.remove();
+
+      await Promise.all(selected.map(async (camera) => {
+        let card = liveCards.get(camera.id);
+        if (!card) {
+          card = cameraBox(camera);
+          liveCards.set(camera.id, card);
+          grid.append(card.card);
+        }
+        if (camera.freshness !== 'fresh') { conceal(card, 'No fresh footage'); return; }
+        const report = JSON.parse(camera.health);
+        card.health.textContent = (camera.width + ' × ' + camera.height) + ' · ' + camera.mode +
+          (report.battery_percent >= 0 ? ' · Battery ' + report.battery_percent + '%' : '');
+        if (card.time === camera.last_at) return;
+        try {
+          const blob = await request('live?camera=' + camera.id, undefined, true);
+          if (!current(id)) return;
+          paint(card.img, blob);
+          card.time = camera.last_at;
+          card.unavailable.hidden = true;
+          card.full.disabled = false;
+          card.status.classList.add('fresh');
+          card.status.textContent = camera.source === 'fixture' ? 'Synthetic fixture' : 'Live';
+        } catch (error) { if (current(id)) conceal(card, 'Frame unavailable'); }
+      }));
+      if (current(id)) message();
+    } catch (error) {
+      if (current(id)) {
+        for (const card of liveCards.values()) conceal(card, 'Connection unavailable');
+        message(error.message);
+      }
+    } finally {
+      if (current(id)) refreshTimer = setTimeout(update, 500);
+    }
+  };
+  await update();
+}
+
+function labeled(section, text, control) {
+  const label = element('label');
+  label.append(element('span', text), element('br'), control);
+  section.append(label);
+  return control;
+}
+function input(section, text, value = '', tag = 'input') {
+  const control = element(tag);
+  control.value = value;
+  return labeled(section, text, control);
+}
+function heading(title) { workspace.append(element('h1', title)); }
+
+async function cameras(id) {
+  heading('Cameras');
+  const pairing = element('output');
+  workspace.append(action('Create pairing ticket', async () => {
+    const data = await request('pairing', {});
+    pairing.textContent = data.ticket + ' · Expires ' + localTime(data.expires_at);
+  }));
+  workspace.append(pairing, element('p', 'Approve pending cameras after checking the name on the device.'), action('Refresh cameras', () => openPanel('cameras')));
+  const {cameras: rows} = await request('cameras');
+  if (!current(id)) return;
+  const list = element('div', undefined, 'stack');
+  workspace.append(list);
+  for (const camera of rows) {
+    const card = element('article', undefined, 'setting');
+    card.append(element('h2', camera.name), element('p', camera.source + ' · ' + camera.state + ' · Last frame ' + localTime(camera.last_at), 'muted'));
+    const controls = element('div', undefined, 'row');
+    for (const [label, operation] of [['Approve', 'approve'], ['Disable', 'disable'], ['Enable', 'enable'], ['Revoke', 'revoke']]) {
+      if ({approve: 'pending', disable: 'active', enable: 'disabled'}[operation] &&
+          {approve: 'pending', disable: 'active', enable: 'disabled'}[operation] !== camera.state) continue;
+      controls.append(action(label, async () => {
+        if (operation === 'revoke' && !window.confirm('Revoke this camera credential?')) return;
+        await request('cameras', {id: camera.id, action: operation});
+        await openPanel('cameras');
+      }));
+    }
+    card.append(controls);
+    const config = element('details');
+    config.append(element('summary', 'Configure recording and regions'));
+    const name = input(config, 'Camera name', camera.name);
+    const group = input(config, 'Group', camera.group_name);
+    const mode = labeled(config, 'Recording mode', element('select'));
+    for (const value of ['off', 'continuous', 'motion']) mode.append(element('option', value));
+    mode.value = camera.mode;
+    const masks = input(config, 'Privacy rectangles (JSON, 0–1000)', camera.masks, 'textarea');
+    const zones = input(config, 'Motion zones (JSON)', camera.zones, 'textarea');
+    config.append(action('Save camera settings', async () => {
+      await request('cameras', {id: camera.id, name: name.value, group: group.value, mode: mode.value, masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
+      await openPanel('cameras');
+    }));
+    card.append(config);
+    list.append(card);
+  }
+}
+
+async function recordings(id) {
+  heading('Timeline');
+  const filter = element('div', undefined, 'row');
+  const camera = labeled(filter, 'Camera', element('select'));
+  camera.append(element('option', 'All cameras'));
+  camera.firstChild.value = '';
+  const since = input(filter, 'From');
+  since.type = 'datetime-local';
+  const list = element('div', undefined, 'stack');
+  const player = element('section', undefined, 'player');
+  const time = element('h2', 'Historical playback');
+  const feed = element('div', undefined, 'feed');
+  const img = element('img');
+  img.alt = 'Historical recording';
+  img.hidden = true;
+  feed.append(img);
+  const controls = element('div', undefined, 'row');
+  const slider = element('input');
+  slider.type = 'range';
+  slider.min = '0';
+  slider.max = '0';
+  slider.value = '0';
+  slider.setAttribute('aria-label', 'Recorded frame');
+  const speed = element('select');
+  speed.setAttribute('aria-label', 'Playback speed');
+  for (const value of ['0.5', '1', '2']) { const option = element('option', value + '×'); option.value = value; speed.append(option); }
+  speed.value = '1';
+  const evidence = element('output');
+  let rows = [];
+  const stopPlayback = () => clearTimeout(playbackTimer);
+  async function show(index) {
+    const serial = ++playbackRequest;
+    evidence.textContent = '';
+    if (!rows[index]) return;
+    const frame = rows[index];
+    try {
+      const blob = await request('recordings/frame?id=' + frame.id, undefined, true);
+      if (!current(id) || serial !== playbackRequest) return;
+      paint(img, blob);
+      slider.value = index;
+      time.textContent = 'Historical · ' + localTime(frame.received_at);
+    } catch (error) {
+      if (current(id) && serial === playbackRequest) { clearImage(img); time.textContent = 'Historical frame unavailable'; message(error.message); }
+    }
+  }
+  async function play(index) {
+    if (!current(id) || index >= rows.length - 1) return;
+    const delay = rows[index + 1].received_at - rows[index].received_at;
+    if (delay > 5000) {
+      message('Recording gap. Select a later frame to continue.');
+      return;
+    }
+    await show(index + 1);
+    if (current(id)) playbackTimer = setTimeout(() => play(index + 1), Math.max(100, delay / Number(speed.value)));
+  }
+  slider.addEventListener('input', () => { stopPlayback(); void show(Number(slider.value)); });
+  controls.append(action('Play', () => { stopPlayback(); return play(Number(slider.value)); }),
+    action('Pause', stopPlayback), slider, speed, action('Verify evidence', async () => {
+      const frame = rows[Number(slider.value)];
+      if (!frame) return;
+      const result = await request('evidence?id=' + frame.id);
+      evidence.textContent = (result.verified ? 'Verified · ' : 'Digest mismatch · ') + result.frame.digest;
+    }), action('Protect frame', async () => {
+      const frame = rows[Number(slider.value)];
+      if (!frame) return;
+      await request('evidence', {id: frame.id, protected: 1});
+      evidence.textContent = 'Frame protected from automatic retention.';
+    }));
+  player.append(time, feed, controls, evidence);
+  player.hidden = true;
+  async function load() {
+    stopPlayback();
+    playbackRequest++;
+    clearImage(img);
+    player.hidden = true;
+    const search = new URLSearchParams();
+    if (camera.value) search.set('camera', camera.value);
+    if (since.value) search.set('since', Date.parse(since.value));
+    const response = await request('recordings?' + search);
+    if (!current(id)) return;
+    rows = response.frames.reverse();
+    list.textContent = rows.length ? rows.length + ' retained frames · ' + localTime(rows[0].received_at) + ' to ' + localTime(rows.at(-1).received_at) : 'No recordings in this range.';
+    if (!rows.length) return;
+    slider.max = rows.length - 1;
+    player.hidden = false;
+    await show(0);
+  }
+  filter.append(action('Load recordings', load));
+  workspace.append(filter, list, player);
+  const response = await request('cameras');
+  if (!current(id)) return;
+  for (const row of response.cameras) {
+    const option = element('option', row.name);
+    option.value = row.id;
+    camera.append(option);
+  }
+  await load();
+}
+
+async function events(id) {
+  heading('Events');
+  const [observations, summary, registry] = await Promise.all([request('events'), request('intelligence'), request('cameras')]);
+  if (!current(id)) return;
+  const names = new Map(registry.cameras.map((camera) => [camera.id, camera.name]));
+  workspace.append(element('p', summary.motion.reduce((sum, row) => sum + row.events, 0) + ' observed motion events in the last 24 hours.', 'metrics'));
+  const list = element('div', undefined, 'stack');
+  workspace.append(list);
+  if (!observations.events.length) list.append(element('p', 'No motion events.'));
+  for (const observation of observations.events) {
+    const detail = JSON.parse(observation.detail);
+    const row = element('article', undefined, 'record');
+    row.append(element('h2', detail.zone), element('span', names.get(observation.camera_id) || observation.camera_id),
+      element('small', localTime(observation.time)), element('span', Math.round(detail.changed_fraction * 100) + '% of samples changed'));
+    if (observation.footage_available) row.append(action('Show frame', async () => {
+      const blob = await request('recordings/frame?id=' + observation.frame_id, undefined, true);
+      if (!current(id)) return;
+      let img = row.querySelector('img');
+      if (!img) { img = element('img'); img.width = 240; img.alt = 'Historical motion frame'; row.append(img); }
+      paint(img, blob);
+    }));
+    if (!observation.acknowledged) row.append(action('Acknowledge', async () => {
+      await request('events/ack', {id: observation.id});
+      await openPanel('events');
+    }));
+    list.append(row);
+  }
+}
+
+async function properties(id) {
+  heading('Properties');
+  const response = await request('properties');
+  if (!current(id)) return;
+  const list = element('div', undefined, 'stack');
+  workspace.append(list);
+  const svg = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const layout of response.properties) {
+    const card = element('article', undefined, 'property');
+    card.append(element('h2', layout.name), element('small', 'Operator-entered layout · relative geometry'));
+    const map = svg('svg');
+    map.classList.add('map');
+    map.setAttribute('viewBox', '0 0 1000 1000');
+    map.setAttribute('role', 'img');
+    map.setAttribute('aria-label', layout.name);
+    for (const area of JSON.parse(layout.geometry)) {
+      const [x1, y1, x2, y2] = area.rect;
+      const block = svg('rect');
+      for (const [key, value] of Object.entries({x: x1, y: y1, width: x2 - x1, height: y2 - y1})) block.setAttribute(key, value);
+      const label = svg('text');
+      label.setAttribute('x', x1 + 12);
+      label.setAttribute('y', y1 + 32);
+      label.textContent = area.label;
+      map.append(block, label);
+    }
+    card.append(map);
+    const edit = element('details');
+    edit.append(element('summary', 'Edit layout'));
+    propertyEditor(edit, layout);
+    card.append(edit);
+    list.append(card);
+  }
+  const create = element('details');
+  create.append(element('summary', 'Create property'));
+  propertyEditor(create, null);
+  workspace.append(create);
+}
+
+function propertyEditor(container, layout) {
+  const name = input(container, 'Name', layout?.name || '');
+  const geometry = input(container, 'Rectangles with label and rect fields (JSON, 0–1000)', layout?.geometry || '[]', 'textarea');
+  container.append(action('Save property', async () => {
+    await request('properties', {...(layout ? {id: layout.id} : {}), name: name.value, geometry: JSON.parse(geometry.value)});
+    await openPanel('properties');
+  }));
+}
+
+async function storage(id) {
+  heading('Storage & diagnostics');
+  const data = await request('diagnostics');
+  if (!current(id)) return;
+  workspace.append(element('p', data.media_bytes.toLocaleString() + ' bytes of media · ' + data.recorded_frames + ' recorded frames · ' + data.unacknowledged_events + ' unacknowledged events', 'metrics'));
+  const config = element('section', undefined, 'setting');
+  const hours = input(config, 'Retention hours', data.settings.retention_hours);
+  hours.type = 'number';
+  const quota = input(config, 'Media quota in bytes', data.settings.quota_bytes);
+  quota.type = 'number';
+  const motion = element('input');
+  motion.type = 'checkbox';
+  motion.checked = data.settings.motion_enabled === 1;
+  labeled(config, 'Motion processing', motion);
+  config.append(action('Apply storage policy', async () => {
+    const result = await request('storage', {retention_hours: Number(hours.value), quota_bytes: Number(quota.value), motion_enabled: Number(motion.checked)});
+    await openPanel('storage');
+    if (!result.within_quota) message('Protected footage prevents reaching the quota.');
+  }));
+  const counts = element('ul');
+  for (const cameras of data.camera_states) counts.append(element('li', cameras.source + ' · ' + cameras.state + ' · ' + cameras.count));
+  workspace.append(config, counts);
+}
