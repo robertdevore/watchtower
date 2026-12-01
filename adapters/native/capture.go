@@ -310,10 +310,9 @@ func (b *boundedCaptureOutput) Write(data []byte) (int, error) {
 	return b.data.Write(data)
 }
 
-func warmBuiltinVision() {
+func warmBuiltinVision(detector string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
-	const detector = "./build/watchtower-vision"
 	probe := exec.CommandContext(ctx, detector, "--capabilities")
 	probe.Env = []string{}
 	output := &boundedCaptureOutput{}

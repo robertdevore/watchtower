@@ -6,9 +6,41 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestWarmBuiltinVisionRequiresDetectorCapability(t *testing.T) {
+	t.Setenv("WATCHTOWER_DATA", "/private/fixture")
+	for _, capability := range []string{"false", "true"} {
+		t.Run(capability, func(t *testing.T) {
+			detector := filepath.Join(t.TempDir(), "vision")
+			script := `#!/bin/sh
+case "$1" in
+--capabilities) printf '%s' '{"builtin_warmup":` + capability + `}' ;;
+--warm)
+	test -z "${WATCHTOWER_DATA:-}" && printf '%s' warmed > "$0.warmed"
+	exit 1
+	;;
+esac
+`
+			if err := os.WriteFile(detector, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			warmBuiltinVision(detector)
+			output, err := os.ReadFile(detector + ".warmed")
+			if capability == "true" {
+				if err != nil || string(output) != "warmed" {
+					t.Fatalf("expected a warmup without the station environment: %v", err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("unexpected warmup on an unsupported detector: %v", err)
+			}
+		})
+	}
+}
 
 func TestCaptureWorkerUsesStationCredentialAndBoundedOutput(t *testing.T) {
 	secret := strings.Repeat("a", 64)
