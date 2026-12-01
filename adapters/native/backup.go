@@ -377,7 +377,7 @@ func syncPaths(paths ...string) error {
 	return nil
 }
 
-func publishBackup(stage, destination string) error {
+func publishDirectory(stage, destination string) error {
 	if err := renameWithoutReplacement(stage, destination); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return errors.New("destination already exists")
@@ -503,7 +503,7 @@ func scheduledBackup(runtime, root, run string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := publishBackup(stage, destination); err != nil {
+	if err := publishDirectory(stage, destination); err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"schema": backupSchema, "recordings_verified": report.Verified, "directory": "backups/" + run})
@@ -571,7 +571,7 @@ func backupCommand(runtime, action, root, destination string) error {
 	if err := syncPaths(filepath.Join(stage, "media"), stage); err != nil {
 		return err
 	}
-	if err := publishBackup(stage, destination); err != nil {
+	if err := publishDirectory(stage, destination); err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"schema": backupSchema, "action": action, "recordings_verified": report.Verified})

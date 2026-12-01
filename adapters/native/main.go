@@ -173,6 +173,8 @@ func gateway(bind, upstream, cert, key string) error {
 func main() {
 	var err error
 	switch {
+	case len(os.Args) >= 2 && os.Args[1] == "model":
+		err = modelCommand(os.Args[2:])
 	case len(os.Args) == 2 && os.Args[1] == "floor-plan":
 		err = floorPlan(os.Stdin)
 	case len(os.Args) == 6 && os.Args[1] == "backup":

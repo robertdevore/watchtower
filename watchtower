@@ -43,6 +43,11 @@ Watchtower commands
   evidence ID              Verify a recorded frame
   protect JSON             Change retention protection
   storage JSON             Configure retention, quota or inference
+  detectors                List installed models, hardware and inference metrics
+  model-compile SOURCE DESTINATION  Compile an absolute .mlmodel into a new .mlmodelc
+  model-digest DIRECTORY   Compute the digest of an absolute .mlmodelc directory
+  model-install DIRECTORY SHA256 VERSION LICENSE LABELS  Install an approved detector offline
+  model-remove SHA256 --confirm  Remove a detector from an offline station
   maintain                 Run retention and check for camera outages
   storage-check            Validate the offline database and recording index
   backup create DIRECTORY  Snapshot the offline station to a new directory
@@ -126,6 +131,24 @@ HELP
                 ;;
         esac
         exec "$runtime" run --isolated-imports --untrusted "${exchange_options[@]}" src/exchange_cli.kujo -- "$@"
+        ;;
+    model-compile)
+        [[ $# == 2 && $1 == /* && $2 == /* && -x build/watchtower-vision ]] || { echo 'Use watchtower model-compile ABSOLUTE_SOURCE ABSOLUTE_NEW_DESTINATION after building Vision.' >&2; exit 2; }
+        exec build/watchtower-vision --compile "$1" "$2"
+        ;;
+    model-digest|model-install|model-remove)
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        if [[ $command == model-digest && $# == 1 && $1 == /* ]]; then
+            exec build/watchtower-native model digest "$1"
+        fi
+        if [[ $command == model-install && $# == 5 && $1 == /* ]]; then
+            exec build/watchtower-native model install "$WATCHTOWER_DATA" "$@"
+        fi
+        if [[ $command == model-remove && $# == 2 && $2 == --confirm ]]; then
+            exec build/watchtower-native model remove "$WATCHTOWER_DATA" "$@"
+        fi
+        echo 'Use watchtower help for offline model management syntax.' >&2
+        exit 2
         ;;
     storage-check|backup)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
