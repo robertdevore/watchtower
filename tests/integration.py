@@ -241,6 +241,16 @@ os._exit(0)
                               cwd=ROOT, env=env, capture_output=True, text=True)
     assert mismatch.returncode != 0 and "disagrees with the current index" in mismatch.stderr
     assert frame_path.read_bytes() == evidence["bytes"]
+    frame_path.write_bytes(b"damaged before a blocked publish")
+    stage_path = frame_path.with_name("." + evidence["id"] + ".tmp")
+    stage_path.touch(mode=0o600)
+    failed = subprocess.run(["./watchtower", *repair, "--confirm"], cwd=ROOT, env=env, capture_output=True, text=True)
+    receipt = json.loads(failed.stdout)
+    assert failed.returncode == 1 and receipt["status"] == "publish_failed" and not frame_path.exists()
+    assert (station / receipt["previous_file"]).read_bytes() == b"damaged before a blocked publish"
+    stage_path.unlink()
+    assert offline(*repair, "--confirm")["status"] == "restored"
+    assert frame_path.read_bytes() == evidence["bytes"]
     (backup / "media" / filename).write_bytes(b"tampered backup frame")
     frame_path.unlink()
     rejected = subprocess.run(["./watchtower", *repair, "--confirm"], cwd=ROOT, env=env, capture_output=True, text=True)
