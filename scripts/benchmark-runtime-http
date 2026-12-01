@@ -3,10 +3,12 @@
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import statistics
 import subprocess
@@ -100,16 +102,28 @@ def run(runtime, mode, block_count, requests):
                     process.wait()
 
 
+def runtime_digest(runtime):
+    digest = hashlib.sha256()
+    with open(runtime, "rb") as binary:
+        for block in iter(lambda: binary.read(128 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blocks", type=int, default=8, choices=range(2, 21), metavar="2..20")
     parser.add_argument("--requests-per-block", type=int, default=1000, choices=range(1, 2001), metavar="1..2000")
     args = parser.parse_args()
-    runtime = os.environ.get("WATCHTOWER_KUJO", "kujo")
+    runtime = shutil.which(os.environ.get("WATCHTOWER_KUJO", "kujo"))
+    if runtime is None:
+        parser.error("Kujo runtime is unavailable")
+    runtime = str(Path(runtime).resolve())
     report = {
         "schema": "watchtower.runtime-http-benchmark/v1",
         "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "runtime": subprocess.check_output([runtime, "--version"], text=True).strip(),
+        "runtime_sha256": runtime_digest(runtime),
         "requests_per_block": args.requests_per_block,
         "profiles": [run(runtime, mode, args.blocks, args.requests_per_block)
                      for mode in ("vm", "interpreter")],
