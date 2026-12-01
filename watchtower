@@ -80,6 +80,7 @@ Watchtower commands
   motion-baselines CAMERA  Inspect the camera and zone motion references
   motion-baseline JSON     Freeze, resume or reset a scoped reference
   report JSON              Generate a local report in JSON, Markdown, CSV or HTML
+  report-pack PACKWRITE DIRECTORY JSON --confirm  Create a private, validated review pack
   report-schedules | report-schedule JSON  Manage local report jobs
   report-runs | report-run JSON  List or retrieve previous scheduled reports
   workflows | workflow JSON  Manage local schedules and scopes
@@ -99,6 +100,7 @@ HELP
     version) echo 'Watchtower 0.1.0-dev' ;;
     dashboard) printf 'http://127.0.0.1:%s/\n' "$WATCHTOWER_PORT" ;;
     preflight) exec scripts/preflight "$@" ;;
+    report-pack) exec scripts/report-pack "$@" ;;
     init|rotate-admin)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
         if [[ $command == init && $# == 0 ]]; then

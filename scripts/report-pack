@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+if [[ $# != 4 || "$4" != --confirm || "$1" != /* || "$2" != /* ]]; then
+    fail 'Use watchtower report-pack /absolute/packwrite /absolute/new-directory JSON --confirm.'
+fi
+packwrite=$1
+destination=$2
+[[ -f "$packwrite" && -x "$packwrite" ]] || fail 'Select an installed PackWrite executable.'
+[[ -x build/watchtower-native ]] || fail 'Run scripts/build-native first.'
+[[ ! -e "$destination" && ! -L "$destination" ]] || fail 'Select a new review pack directory.'
+[[ -d "$(dirname "$destination")" ]] || fail 'Create the destination parent directory first.'
+runtime=$(command -v "${WATCHTOWER_KUJO:-kujo}") || fail 'Install Kujo before validating a report pack.'
+runtime="$(cd -P "$(dirname "$runtime")" && pwd)/$(basename "$runtime")"
+
+stage=$(mktemp -d "$(dirname "$destination")/.watchtower-pack.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/home" "$stage/project/agent/phases"
+project="$stage/project"
+pack="$project/agent"
+if ! ./watchtower report-pack-brief "$3" > "$pack/REPORT.md"; then
+    fail 'Could not prepare the redacted brief. Choose a report with a valid, explicit camera scope.'
+fi
+
+cat > "$project/packwrite.toml" <<'EOF'
+[pack]
+min_phases = 1
+max_phases = 1
+include_deepseek_prompt = false
+include_codex_review_prompt = false
+include_review_checklist = false
+EOF
+cat > "$pack/MASTER.md" <<'EOF'
+# Review a Watchtower report
+
+Review the selected period and redacted camera scope in [REPORT.md](REPORT.md).
+Use the local station to corroborate a claim only with operator authorization.
+Keep timing, counts, and any review notes private.
+EOF
+cat > "$pack/TODO.md" <<'EOF'
+# Investigation
+
+- [ ] [Review the observations](phases/01-review.md)
+EOF
+cat > "$pack/HANDOFF.md" <<'EOF'
+# Handoff
+
+## Current Status
+Watchtower generated the redacted brief. Review is pending.
+
+## Completed Phases
+None.
+
+## Known Issues
+Read the limitations in the report and note any unverified observations.
+
+## Next Agent Notes
+Follow the review phase using only operator-approved local evidence.
+EOF
+cat > "$pack/DECISIONS.md" <<'EOF'
+# Decisions
+
+## Confirmed
+The exported brief uses report-local camera aliases and omits recording identifiers.
+
+## Open
+Record which observations need corroboration and what the available evidence supports.
+
+## Log
+No review decisions recorded.
+EOF
+cat > "$pack/phases/01-review.md" <<'EOF'
+# Review the observations
+
+## Goal
+Summarize the evidence and uncertainty in the selected Watchtower report.
+
+## Scope
+Use the reporting period, camera scope and data sources in the brief.
+
+## Out of scope
+Identity inference, external delivery, station policy changes and unattended access.
+
+## Read before starting
+Read [REPORT.md](../REPORT.md) and its limitations.
+
+## Implementation notes
+Separate observed events from inferred findings. Consider retention and recording
+mode before interpreting gaps.
+
+## Suggested checks
+Check the selected period, source coverage and the support for each conclusion.
+
+## Acceptance criteria
+- [ ] State the selected period, scope and available sources.
+- [ ] Link each conclusion to a source and record uncertainty or missing coverage.
+
+## Handoff requirements
+Record findings and unresolved questions in HANDOFF.md without adding identifiers.
+EOF
+
+if ! (cd "$project" && env -i PATH="$PATH" HOME="$stage/home" KUJO="$runtime" \
+        "$packwrite" validate --config packwrite.toml) > "$stage/validation.log" 2>&1; then
+    fail 'PackWrite validation failed. No review pack was published.'
+fi
+build/watchtower-native publish-report-pack "$project" "$destination" || fail 'Could not publish the review pack.'
+printf '%s\n' "$destination"

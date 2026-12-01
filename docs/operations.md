@@ -69,6 +69,15 @@ Each report states the date range, observation sources, limits and recommendatio
 
 Export as JSON, Markdown, CSV or printable HTML. Open the HTML file in a browser to print or save a PDF. **Redact identifiers** replaces camera IDs and names with report-local aliases and withholds zone names, evidence references and digests. Timing and aggregate data remain private. The PackWrite brief is a bounded, redacted Markdown export for planning a local follow-up investigation. Generating it is a local operation.
 
+Use an installed PackWrite executable to generate a private review pack from the station. Choose an explicit registered camera ID or set `camera_id` to `null` to approve the whole property. The command always uses the bounded, identifier-redacted brief, even if the JSON specifies another format. Select a new destination in an existing private parent directory.
+
+```sh
+./watchtower report-pack /absolute/packwrite/bin/packwrite /absolute/new-review \
+  '{"kind":"coverage","camera_id":"0123456789012345678901"}' --confirm
+```
+
+The command runs PackWrite's local validator before publishing the directory. It reads neither your PackWrite provider configuration nor model credentials. Open `agent/MASTER.md` to start the review. Keep the generated report and review notes private. You can revalidate the completed directory by running `packwrite validate --config packwrite.toml` from inside it.
+
 Create a daily or weekly job in **Report schedules**. The station checks schedules about every 15 seconds while running and generates at most two due reports per check. Each job selects the latest elapsed UTC schedule boundary and the complete day or week preceding it. Results are written once per schedule and period to local history and are retained for 90 days. The interface records complete and failed results. Automatic jobs save report documents locally.
 
 Use [Local workflows](workflows.md) for approved UTC recording and pause windows, scheduled checks, private backups and workflow history.

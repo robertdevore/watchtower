@@ -646,6 +646,28 @@ def run(service, root, core, gateway, env, black, motion):
     assert all("frame_id" not in row and "digest" not in row for row in protected_report["sections"][0]["rows"])
     brief = request("/v1/reports", 200, {"kind": "motion", "camera_id": camera, "format": "packwrite"}, admin)
     assert b"# Watchtower investigation brief" in brief and camera.encode() not in brief and b"Synthetic evaluation" not in brief
+    if env.get("WATCHTOWER_PACKWRITE"):
+        review_pack = root.parent / "review-pack"
+        bridge = ["./watchtower", "report-pack", env["WATCHTOWER_PACKWRITE"], str(review_pack)]
+        missing_scope = subprocess.run([*bridge, '{"kind":"motion"}', "--confirm"], cwd=ROOT,
+                                       env=env, capture_output=True, timeout=15)
+        assert missing_scope.returncode != 0 and not review_pack.exists()
+        selection = json.dumps({"kind": "motion", "camera_id": camera, "format": "json", "redaction": "none"})
+        refused_path = root.parent / "refused-pack"
+        refused = subprocess.run(["./watchtower", "report-pack", "/usr/bin/false", str(refused_path),
+                                  selection, "--confirm"], cwd=ROOT, env=env, capture_output=True, timeout=15)
+        assert refused.returncode != 0 and b"PackWrite validation failed" in refused.stderr
+        assert not refused_path.exists()
+        command(*bridge, selection, "--confirm", env=env, timeout=20)
+        pack_report = review_pack / "agent" / "REPORT.md"
+        report_text = pack_report.read_bytes()
+        assert b"# Watchtower investigation brief" in report_text and b"Camera 1" in report_text
+        assert camera.encode() not in report_text and b"Synthetic evaluation" not in report_text
+        assert (review_pack.stat().st_mode & 0o777) == 0o700
+        assert (pack_report.stat().st_mode & 0o777) == 0o600
+        duplicate = subprocess.run([*bridge, selection, "--confirm"], cwd=ROOT, env=env,
+                                   capture_output=True, timeout=15)
+        assert duplicate.returncode != 0 and pack_report.read_bytes() == report_text
     cli_report = command("./watchtower", "report", '{"kind":"storage"}', env=env, capture_output=True, text=True)
     assert json.loads(cli_report.stdout)["kind"] == "storage"
     schedule = request("/v1/report-schedules", 201, {"name": "Nightly review", "kind": "daily-activity", "camera_id": camera, "cadence": "daily", "hour": 0}, admin)

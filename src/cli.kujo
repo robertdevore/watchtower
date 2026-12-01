@@ -71,6 +71,21 @@ func invalid(code) {
     exit(2)
 }
 
+if action == "report-pack-brief" {
+    if len(command) != 2 || len(command[1]) > 4096 { invalid("invalid_report_selection") }
+    mut report_selection := null
+    try { report_selection = parse_json(command[1]) } except error {}
+    if type_of(report_selection) != "dict" || has_key(report_selection, "camera_id") == 0 {
+        invalid("explicit_report_camera_scope_required")
+    }
+    report_selection["format"] = "packwrite"
+    report_selection["redaction"] = "identifiers"
+    let brief := call("POST", "/v1/reports", to_json(report_selection), token)
+    require_success(brief)
+    print(brief["_body"])
+    exit(0)
+}
+
 if action == "adapter-enroll" {
     if (len(command) != 5 && len(command) != 6) || !contains(["file", "snapshot", "mjpeg", "rtsp", "avfoundation", "v4l2"], command[1]) {
         invalid("expected_adapter_kind_input_name_and_config_path")

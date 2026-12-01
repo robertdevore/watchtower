@@ -13,7 +13,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ("LICENSE", "watchtower", "scripts/preflight", "src", "ui")
+RUNTIME = ("LICENSE", "watchtower", "scripts/preflight", "scripts/report-pack", "src", "ui")
 BUILD = ("adapters/native", "docs/station-bundle.md")
 
 

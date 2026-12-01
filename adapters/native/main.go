@@ -244,6 +244,8 @@ func main() {
 			fmt.Fprintln(os.Stdout, publicationCategory(failure))
 			err = errors.New("recording write failed")
 		}
+	case len(os.Args) == 4 && os.Args[1] == "publish-report-pack":
+		err = renameWithoutReplacement(os.Args[2], os.Args[3])
 	case len(os.Args) >= 5 && os.Args[1] == "lock-station":
 		err = runStation(os.Args[2], os.Args[3:])
 	case len(os.Args) == 4 && os.Args[1] == "jpeg":
