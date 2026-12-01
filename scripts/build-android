@@ -8,8 +8,10 @@ app=apps/android-camera
 mkdir -p build
 work=$(mktemp -d "$PWD/build/android.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/classes" "$work/dex"
+mkdir "$work/classes" "$work/dex" "$work/tests"
 javac --release 17 -Xlint:all -classpath "$jar" -d "$work/classes" "$app"/src/org/kujolang/watchtower/*.java
+javac --release 17 -Xlint:all -classpath "$jar:$work/classes" -d "$work/tests" tests/android/CameraTuningTest.java
+java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.CameraTuningTest
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
 "$tools/aapt2" link -I "$jar" --manifest "$app/AndroidManifest.xml" -o "$work/unsigned.apk"

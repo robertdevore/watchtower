@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.*;
@@ -16,16 +17,20 @@ import android.text.InputType;
 import android.util.Size;
 import android.view.Surface;
 import android.view.TextureView;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +41,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean();
     private final AtomicLong sequence = new AtomicLong();
+    private final ArrayDeque<Long> acknowledgments = new ArrayDeque<>();
     private volatile int generation;
     private volatile boolean streaming;
     private volatile long retryAt;
@@ -46,17 +52,27 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
     private ImageReader reader;
     private Surface previewSurface;
     private TextureView preview;
+    private View previewCover;
+    private ScrollView scroll;
+    private LinearLayout settings;
     private TextView state;
     private TextView health;
+    private TextView station;
+    private TextView format;
+    private TextView connection;
+    private TextView tuningStatus;
     private EditText address, pin, ticket, name;
-    private Spinner lens, resolution, fps, quality;
-    private Button pair, start, stop;
+    private Spinner lens, resolution, fps, quality, rotation, focus, exposure, lighting;
+    private Button pair, start, stop, dim;
     private DeviceLink link;
     private String credential = "";
-    private String activeDescription = "";
+    private String pairedName = "";
+    private CameraTuning tuning;
+    private Float previousBrightness;
     private int interval;
     private int jpegQuality;
     private int orientation;
+    private int streamRotation;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -68,43 +84,62 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = getResources().getDisplayMetrics().densityDpi / 10;
         form.setPadding(pad, pad, pad, pad);
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.addView(form);
         setContentView(scroll);
         TextView title = label(form, "WATCHTOWER CAMERA");
         title.setTextSize(24);
         label(form, "Share video from this visible screen with your own Watchtower. Capture stops when you leave the app. Audio is off.");
         state = label(form, "Camera stopped");
+        station = label(form, "Pairing · Not paired");
         health = label(form, "");
         refreshHealth();
+        format = label(form, "");
+        connection = label(form, "");
+        tuningStatus = label(form, "");
+        stop = button(form, "Stop camera", view -> stopCapture("Camera stopped"));
+        dim = button(form, "Dim display", view -> toggleDimming());
+        stop.setEnabled(false);
+        for (View control : new View[]{format, connection, tuningStatus, stop, dim}) control.setVisibility(View.GONE);
         preview = new TextureView(this);
         preview.setSurfaceTextureListener(this);
+        FrameLayout previewBox = new FrameLayout(this);
+        previewBox.addView(preview, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        previewCover = new View(this);
+        previewCover.setBackgroundColor(Color.BLACK);
+        previewBox.addView(previewCover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         int height = (int) (240 * getResources().getDisplayMetrics().density);
-        form.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height));
-        name = input(form, "Camera name", false);
+        form.addView(previewBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height));
+        settings = new LinearLayout(this);
+        settings.setOrientation(LinearLayout.VERTICAL);
+        form.addView(settings);
+        name = input(settings, "Camera name", false);
         name.setText("Android camera");
-        address = input(form, "HTTPS camera address", false);
+        address = input(settings, "HTTPS camera address", false);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        pin = input(form, "Certificate SHA-256 fingerprint", false);
-        ticket = input(form, "Single-use pairing ticket", true);
-        pair = button(form, "Request pairing", view -> requestPairing());
-        lens = options(form, "Camera", "Rear", "Front");
-        resolution = options(form, "Maximum capture size", "640 × 480", "1280 × 720");
-        fps = options(form, "Target frame rate", "2 fps", "4 fps");
-        quality = options(form, "JPEG quality", "60%", "80%");
-        start = button(form, "Start camera", view -> requestCapture());
-        stop = button(form, "Stop camera", view -> stopCapture("Camera stopped"));
-        stop.setEnabled(false);
-        label(form, "Android " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL);
+        pin = input(settings, "Certificate SHA-256 fingerprint", false);
+        ticket = input(settings, "Single-use pairing ticket", true);
+        pair = button(settings, "Request pairing", view -> requestPairing());
+        lens = options(settings, "Camera", "Rear", "Front");
+        resolution = options(settings, "Maximum capture size", "640 × 480", "1280 × 720");
+        fps = options(settings, "Target frame rate", "2 fps", "4 fps");
+        quality = options(settings, "JPEG quality", "60%", "80%");
+        rotation = options(settings, "Stream rotation", "Camera orientation", "+90°", "+180°", "+270°");
+        focus = options(settings, "Focus", "Camera default", "Continuous autofocus", "Fixed at infinity");
+        exposure = options(settings, "Exposure", "Automatic", "Darker", "Brighter");
+        lighting = options(settings, "Lighting", "Automatic", "Low-light boost (if supported)", "Torch (if supported)");
+        start = button(settings, "Start camera", view -> requestCapture());
+        label(settings, "Android " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL);
         try {
             JSONObject savedPair = DeviceLink.load(this);
             if (savedPair.has("credential")) {
                 link = new DeviceLink(savedPair.getString("address"), savedPair.getString("pin"));
                 credential = savedPair.getString("credential");
-                name.setText(savedPair.getString("name"));
+                pairedName = savedPair.getString("name");
+                name.setText(pairedName);
                 address.setText(link.address());
                 pin.setText(link.fingerprint);
-                state.setText("Pairing saved · Camera stopped");
+                showPairing("Pairing saved");
             }
         } catch (Exception ignored) {
             state.setText("Pairing could not be read. Request a new pairing.");
@@ -173,6 +208,8 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                 runOnUiThread(() -> {
                     link = candidate;
                     credential = newCredential;
+                    pairedName = cameraName;
+                    showPairing("Approval pending");
                     ticket.setText("");
                     state.setText("Pairing pending · Approve this camera in Command");
                 });
@@ -200,17 +237,27 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         final int run = ++generation;
         DeviceLink configuredLink = link;
         String configuredCredential = credential;
+        enterDedicatedMode();
         state.setText("Checking pairing…");
         network.execute(() -> {
             try {
                 DeviceLink.Reply reply = configuredLink.post("/v1/device/status", configuredCredential,
                         "application/json", new byte[]{'{', '}'}, new LinkedHashMap<>());
-                if (reply.status() != 200 || !"active".equals(reply.json().optString("state"))) {
-                    runOnUiThread(() -> { if (run == generation) stopCapture("Camera unavailable · Check approval in Command"); });
+                String pairing = reply.status() == 200 ? reply.json().optString("state") : "";
+                if (!"active".equals(pairing)) {
+                    runOnUiThread(() -> {
+                        if (run != generation) return;
+                        showPairing("pending".equals(pairing) ? "Approval pending" : "Pairing unavailable");
+                        stopCapture("Camera unavailable · Check approval in Command");
+                    });
                     return;
                 }
                 sequence.set(reply.json().getLong("sequence"));
-                runOnUiThread(() -> { if (run == generation) openCamera(run, configuredLink, configuredCredential); });
+                runOnUiThread(() -> {
+                    if (run != generation) return;
+                    showPairing("Approved");
+                    openCamera(run, configuredLink, configuredCredential);
+                });
             } catch (Exception error) {
                 runOnUiThread(() -> { if (run == generation) stopCapture("Connection unavailable · Check the server and network"); });
             }
@@ -232,11 +279,13 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         }
         final int facing = lens.getSelectedItemPosition() == 0 ? CameraCharacteristics.LENS_FACING_BACK : CameraCharacteristics.LENS_FACING_FRONT;
         final boolean large = resolution.getSelectedItemPosition() == 1;
+        final int focusChoice = focus.getSelectedItemPosition();
+        final int exposureChoice = exposure.getSelectedItemPosition();
+        final int lightChoice = lighting.getSelectedItemPosition();
+        final int requestedRotation = rotation.getSelectedItemPosition() * 90;
         interval = fps.getSelectedItemPosition() == 0 ? 500 : 250;
         jpegQuality = quality.getSelectedItemPosition() == 0 ? 60 : 80;
         SurfaceTexture texture = preview.getSurfaceTexture();
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        stop.setEnabled(true);
         state.setText("Starting camera…");
         captureHandler.post(() -> {
             if (run != generation) return;
@@ -249,12 +298,22 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                     if (config == null) continue;
                     Size size = selectSize(config.getOutputSizes(ImageFormat.JPEG), large ? 1280 : 640, large ? 720 : 480);
                     Size display = selectSize(config.getOutputSizes(SurfaceTexture.class), 1280, 720);
-                    orientation = capabilities.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                    Integer sensorOrientation = capabilities.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                    orientation = sensorOrientation == null ? 0 : sensorOrientation;
+                    streamRotation = requestedRotation;
+                    tuning = CameraTuning.from(capabilities, focusChoice, exposureChoice, lightChoice);
                     texture.setDefaultBufferSize(display.getWidth(), display.getHeight());
                     previewSurface = new Surface(texture);
                     reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.JPEG, 2);
                     int selectedRate = 1000 / interval;
-                    activeDescription = size.getWidth() + " × " + size.getHeight() + " · up to " + selectedRate + " fps";
+                    String dimensions = size.getWidth() + " × " + size.getHeight() + " JPEG · Target " + selectedRate + " fps";
+                    String unavailable = String.join(", ", tuning.unavailable());
+                    runOnUiThread(() -> {
+                        if (run != generation) return;
+                        format.setText(dimensions);
+                        tuningStatus.setText("Unavailable on this camera · " + unavailable);
+                        tuningStatus.setVisibility(unavailable.isEmpty() ? View.GONE : View.VISIBLE);
+                    });
                     reader.setOnImageAvailableListener(source -> sendFrame(run, source, configuredLink, configuredCredential), captureHandler);
                     manager.openCamera(id, new CameraDevice.StateCallback() {
                         @Override public void onOpened(CameraDevice device) {
@@ -299,10 +358,15 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                     try {
                         CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                         request.addTarget(previewSurface);
+                        tuning.apply(request);
                         session.setRepeatingRequest(request.build(), null, captureHandler);
                         streaming = true;
                         retryAt = 0;
-                        update(run, "Preview active · waiting for first frame");
+                        runOnUiThread(() -> {
+                            if (run != generation) return;
+                            previewCover.setVisibility(View.GONE);
+                            state.setText("Preview active · Waiting for first frame");
+                        });
                         captureNext(run);
                     } catch (CameraAccessException error) {
                         fail(run, "Camera preview failed");
@@ -326,6 +390,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                 request.addTarget(reader.getSurface());
                 request.set(CaptureRequest.JPEG_QUALITY, (byte) jpegQuality);
                 request.set(CaptureRequest.JPEG_ORIENTATION, orientation);
+                tuning.apply(request);
                 session.capture(request.build(), null, captureHandler);
             }
             captureHandler.postDelayed(() -> captureNext(run), interval);
@@ -348,14 +413,21 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             long id = sequence.incrementAndGet();
             Map<String, String> metadata = healthHeaders();
             metadata.put("X-Watchtower-Sequence", String.valueOf(id));
-            metadata.put("X-Watchtower-Rotation", String.valueOf(jpegRotation(jpg)));
+            metadata.put("X-Watchtower-Rotation", String.valueOf((jpegRotation(jpg) + streamRotation) % 360));
             metadata.put("X-Watchtower-Captured-At", String.valueOf(System.currentTimeMillis()));
             network.execute(() -> {
                 try {
                     if (run != generation) return;
+                    long sentAt = SystemClock.elapsedRealtime();
                     DeviceLink.Reply result = configuredLink.post("/v1/device/frame", configuredCredential, "image/jpeg", jpg, metadata);
-                    if (result.status() == 201) update(run, "Streaming · " + activeDescription);
-                    else if (result.status() == 401 || result.status() == 403 || result.status() == 409) fail(run, "Connection refused · Check camera approval");
+                    long receivedAt = SystemClock.elapsedRealtime();
+                    if (result.status() == 201) runOnUiThread(() -> frameAcknowledged(run, sentAt, receivedAt, metadata));
+                    else if (result.status() == 401 || result.status() == 403) runOnUiThread(() -> {
+                        if (run != generation) return;
+                        showPairing("Pairing unavailable");
+                        stopCapture("Connection refused · Check camera approval");
+                    });
+                    else if (result.status() == 409) fail(run, "Frame sequence rejected · Restart the camera to synchronize");
                     else {
                         retryAt = SystemClock.elapsedRealtime() + 1500;
                         update(run, "Server could not accept frame (" + result.status() + ") · Retrying");
@@ -404,7 +476,10 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
     }
 
     private void refreshHealth() {
-        Map<String, String> values = healthHeaders();
+        refreshHealth(healthHeaders());
+    }
+
+    private void refreshHealth(Map<String, String> values) {
         String battery = values.get("X-Watchtower-Battery");
         String thermal = values.get("X-Watchtower-Thermal");
         String suffix = "1".equals(values.get("X-Watchtower-Charging")) ? " · Charging" : "";
@@ -413,7 +488,63 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
     }
 
     private void update(int run, String text) {
-        runOnUiThread(() -> { if (run == generation) { state.setText(text); refreshHealth(); } });
+        runOnUiThread(() -> {
+            if (run != generation) return;
+            acknowledgments.clear();
+            connection.setText("Waiting for an upload acknowledgment");
+            state.setText(text);
+            refreshHealth();
+        });
+    }
+
+    private void frameAcknowledged(int run, long sentAt, long receivedAt, Map<String, String> values) {
+        if (run != generation) return;
+        acknowledgments.addLast(receivedAt);
+        while (receivedAt - acknowledgments.getFirst() > 5000) acknowledgments.removeFirst();
+        long span = receivedAt - acknowledgments.getFirst();
+        String rate = span == 0 ? "" : String.format(Locale.getDefault(), " · %.1f acknowledged fps", 1000.0 * (acknowledgments.size() - 1) / span);
+        connection.setText("Upload acknowledged in " + (receivedAt - sentAt) + " ms" + rate);
+        state.setText("Streaming");
+        refreshHealth(values);
+    }
+
+    private void showPairing(String status) {
+        station.setText(pairedName + " · " + status + "\n" + link.address());
+    }
+
+    private void enterDedicatedMode() {
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(scroll.getWindowToken(), 0);
+        settings.setVisibility(View.GONE);
+        stop.setVisibility(View.VISIBLE);
+        stop.setEnabled(true);
+        dim.setVisibility(View.VISIBLE);
+        format.setText("");
+        format.setVisibility(View.VISIBLE);
+        connection.setText("Waiting for an upload acknowledgment");
+        connection.setVisibility(View.VISIBLE);
+        scroll.smoothScrollTo(0, 0);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void toggleDimming() {
+        if (previousBrightness != null) {
+            restoreBrightness();
+            return;
+        }
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        previousBrightness = attributes.screenBrightness;
+        attributes.screenBrightness = 0.15f;
+        getWindow().setAttributes(attributes);
+        dim.setText("Restore display brightness");
+    }
+
+    private void restoreBrightness() {
+        if (previousBrightness == null) return;
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.screenBrightness = previousBrightness;
+        getWindow().setAttributes(attributes);
+        previousBrightness = null;
+        dim.setText("Dim display");
     }
 
     private void fail(int run, String text) {
@@ -428,7 +559,12 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             start.setEnabled(true);
             pair.setEnabled(true);
             stop.setEnabled(false);
+            for (View control : new View[]{format, connection, tuningStatus, stop, dim}) control.setVisibility(View.GONE);
+            settings.setVisibility(View.VISIBLE);
+            previewCover.setVisibility(View.VISIBLE);
+            acknowledgments.clear();
         }
+        restoreBrightness();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         captureHandler.post(() -> {
             if (session != null) session.close();
@@ -443,7 +579,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
     }
 
     @Override protected void onPause() {
-        if (streaming || stop.isEnabled() || !start.isEnabled() && !pair.isEnabled()) stopCapture("Camera stopped · App left foreground");
+        if (stop.isEnabled()) stopCapture("Camera stopped · App left foreground");
         else generation++;
         super.onPause();
     }
