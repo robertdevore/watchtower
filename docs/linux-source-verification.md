@@ -28,6 +28,14 @@ The verified Linux ARM64 bundle from `8ce7b38b47e8` ran the ARM64 native adapter
 
 The same core acceptance fixture passed through TLS capture and backup, restore, and playback. Its normalized JPEG SHA-256 matched the x86-64 result above. Physical ARM deployment and performance await hardware.
 
+The current Linux ARM64 development archive from `7f2aead92d7d` also passed the core fixture under QEMU 7.0.0. The Linux 6.8.0-117-generic x86-64 guest executed both ARM64 binaries, using Ubuntu Base 24.04.5 ARM64 libraries for Kujo 1.10.0. The test ran as UID 65534 in a private network namespace with only loopback and used a temporary RAM filesystem. Runtime preflight, camera probes, TLS enrollment and recording, live and historical JPEG playback, and backup and restore passed. The fixture playback digest matched the x86-64 result above. [Candidate archive checksums](release-candidates/7f2aead92d7d/SHA256SUMS)
+
+To exercise an unpacked bundle with the fixture, run the following from a source checkout with the matching Kujo runtime on the path.
+
+```sh
+python3 tests/core_install.py /absolute/synthetic.jpg --bundle /absolute/unpacked-station
+```
+
 ## Linux bundles with Citadel clip exchange
 
 Both Linux station archives from candidate `cd094b3c0170` matched the [candidate checksums](release-candidates/cd094b3c0170/SHA256SUMS) and passed the core install fixture on December 1, 2026. Both tests used Kujo 1.10.0 from upstream archives verified against their published SHA-256 digests.
