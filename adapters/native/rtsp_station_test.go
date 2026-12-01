@@ -46,13 +46,24 @@ func checkRTSPStation(t *testing.T, ctx context.Context, config sourceConfig) {
 		return out
 	}
 	start := func(args ...string) {
-		child := command(args...)
+		child := exec.Command("./watchtower", args...)
+		child.Dir, child.Env = root, env
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
 			_ = child.Process.Signal(syscall.SIGTERM)
-			_ = child.Wait()
+			stopped := make(chan struct{})
+			go func() {
+				_ = child.Wait()
+				close(stopped)
+			}()
+			select {
+			case <-stopped:
+			case <-time.After(6 * time.Second):
+				_ = child.Process.Kill()
+				<-stopped
+			}
 		})
 	}
 	run("init")
