@@ -36,6 +36,11 @@ function action(text, handler) {
 }
 function message(text = '') { $('#message').textContent = text; }
 function localTime(value) { return value ? new Date(value).toLocaleString() : 'Unavailable'; }
+function focusView() {
+  const heading = workspace.querySelector('h1');
+  if (heading) heading.tabIndex = -1;
+  (heading || workspace).focus();
+}
 
 async function request(path, data, binary = false) {
   const issued = credential;
@@ -105,6 +110,10 @@ function signOut(reason = '') {
   $('#token').focus({preventScroll: true});
 }
 $('#signout').addEventListener('click', () => signOut());
+$('.skip-link').addEventListener('click', (event) => {
+  event.preventDefault();
+  focusView();
+});
 $('#auth').addEventListener('submit', async (event) => {
   event.preventDefault();
   const submit = event.currentTarget.querySelector('button');
@@ -137,8 +146,8 @@ $('#auth').addEventListener('submit', async (event) => {
     const initialGeneration = generation;
     await loadWorkspaceOptions();
     if (!current(initialGeneration)) return;
-    await openPanel('live');
-    if (profile && panel === 'live') $('#navigation button[data-panel="live"]').focus({preventScroll: true});
+    $('#navigation button[data-panel="live"]').focus({preventScroll: true});
+    await openPanel('live', {focusContent: false});
   } catch (error) { signOut(error.message); }
   finally { submit.disabled = false; }
 });
@@ -152,7 +161,7 @@ function canOpen(panelName) {
   return panelName === 'live' || isAdministrator() || (profile?.recordings && ['recordings', 'syncPlayback', 'events', 'analyst'].includes(panelName));
 }
 
-async function openPanel(selected) {
+async function openPanel(selected, {focusContent = true} = {}) {
   if (!canOpen(selected)) return;
   retire();
   panel = selected;
@@ -161,9 +170,13 @@ async function openPanel(selected) {
     button.setAttribute('aria-pressed', String(button.dataset.panel === panel));
   }
   const id = generation;
+  if (focusContent) workspace.focus();
   try {
     await ({live, cameras, recordings, events, alerts, reports, analyst, workflows, properties, zones, storage, viewers, commandCenter, intelligenceView, syncPlayback, evidenceIndex})[panel](id);
-  } catch (error) { if (current(id)) message(error.message); }
+  } catch (error) {
+    if (current(id)) message(error.message);
+  }
+  if (focusContent && current(id) && document.activeElement === workspace) focusView();
 }
 
 function cameraBox(camera) {

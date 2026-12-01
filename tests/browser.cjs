@@ -107,6 +107,37 @@ async function desktopAlertFixture(page) {
       const liveNav = page.getByRole('button', {name: 'Live view', pressed: true});
       await page.waitForFunction(() => document.activeElement?.dataset.panel === 'live');
       assert.equal(await liveNav.getAttribute('aria-pressed'), 'true');
+
+      const skip = page.getByRole('link', {name: 'Skip to current view'});
+      await skip.focus();
+      assert.equal(await skip.evaluate(el => getComputedStyle(el).clipPath), 'none');
+      await skip.press('Enter');
+      await page.waitForFunction(() => document.activeElement?.matches('#workspace h1'));
+      await page.keyboard.press('Tab');
+      assert.equal(await page.getByLabel('Camera group').evaluate(el => el === document.activeElement), true);
+
+      const camerasNav = page.getByRole('button', {name: 'Cameras', exact: true});
+      await camerasNav.press('Enter');
+      await page.waitForFunction(() => document.activeElement?.matches('#workspace h1') && document.activeElement.textContent === 'Cameras');
+      assert.equal(await camerasNav.getAttribute('aria-pressed'), 'true');
+
+      const cameraRequestPaused = Promise.withResolvers();
+      const finishCameraRequest = Promise.withResolvers();
+      await page.route('**/v1/cameras', async route => {
+        cameraRequestPaused.resolve();
+        await finishCameraRequest.promise;
+        await route.continue();
+      }, {times: 1});
+      await camerasNav.press('Enter');
+      await cameraRequestPaused.promise;
+      const signOut = page.getByRole('button', {name: 'Sign out'});
+      await signOut.focus();
+      finishCameraRequest.resolve();
+      await page.locator('#workspace > .stack').waitFor({state: 'attached'});
+      assert.equal(await signOut.evaluate(el => el === document.activeElement), true);
+
+      await page.getByRole('button', {name: 'Live view', exact: true}).press('Enter');
+      await page.waitForFunction(() => document.activeElement?.matches('#workspace h1') && document.activeElement.textContent === 'Live view');
     }
     if (process.env.WATCHTOWER_RELAY_BROWSER) {
       await page.getByText('Relay review fixture · Relay', {exact: true}).waitFor();

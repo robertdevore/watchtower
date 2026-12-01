@@ -55,7 +55,7 @@ function renderWorkspaceOptions() {
   if (isAdministrator()) choices.push(...savedCommandLayouts.map(layout => [layout.id, layout.name]));
   const picker = selectControl(host, 'Workspace layout', choices);
   picker.value = selectedWorkspace;
-  picker.addEventListener('change', () => { void activateWorkspace(picker.value).then(() => $('#workspace-controls select')?.focus()); });
+  picker.addEventListener('change', () => { void activateWorkspace(picker.value); });
   $('#command').dataset.workspace = selectedWorkspace;
   const shortcuts = workspacePresets[selectedWorkspace]?.[2] || [];
   for (const page of shortcuts.filter(canOpen)) {
@@ -71,7 +71,8 @@ async function activateWorkspace(key) {
   if (!canOpen(view)) return;
   selectedWorkspace = key;
   renderWorkspaceOptions();
-  await openPanel(view);
+  $('#workspace-controls select').focus({preventScroll: true});
+  await openPanel(view, {focusContent: false});
 }
 
 function defaultDashboardPanels(mode) {

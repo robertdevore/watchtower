@@ -25,6 +25,8 @@ button { cursor: pointer; }
 button:hover, button[aria-pressed="true"] { background: #272e2b; border-color: var(--active); }
 button:disabled { cursor: default; color: var(--muted); }
 :focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+.skip-link { display: inline-block; margin-bottom: .75rem; padding: .58rem .72rem; color: var(--active); background: var(--panel); }
+.skip-link:not(:focus) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 label { display: block; margin-top: .8rem; margin-bottom: .25rem; }
 textarea, #token { width: min(100%, 33rem); }
 textarea { min-height: 5.5rem; font-family: monospace; }
