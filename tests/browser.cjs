@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const {readFile} = require('node:fs/promises');
 const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
 
 (async () => {
@@ -168,6 +169,14 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await page.getByText(/^Station peak resident memory ·/).waitFor();
     await page.getByText(/^Station CPU since start ·/).waitFor();
     await page.getByText(/^LAN gateway ·/).waitFor();
+    const receiptDownload = page.waitForEvent('download');
+    await page.getByRole('button', {name: 'Download diagnostic receipt'}).click();
+    const receiptFile = await receiptDownload;
+    assert.equal(receiptFile.suggestedFilename(), 'watchtower-diagnostic-receipt.json');
+    const receipt = JSON.parse(await readFile(await receiptFile.path(), 'utf8'));
+    assert.equal(receipt.schema, 'watchtower.diagnostic-receipt/v1');
+    assert.equal(receipt.gateway.state, 'online');
+    assert.equal(receipt.recording_volume.state, 'read_write_mount');
     const inference = page.getByLabel('Inference interval (ms)');
     await inference.fill('9000');
     const savedPolicy = page.waitForResponse(response =>

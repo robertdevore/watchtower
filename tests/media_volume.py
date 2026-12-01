@@ -165,6 +165,9 @@ def verify(root, mounted):
             volume.detach()
             offline_status = status()
             assert not offline_status["media_available"] and offline_status["media_filesystem"] is None
+            receipt = request("/v1/diagnostic-receipt", 200)
+            assert receipt["recording_volume"] == {"state":"unavailable","free_percent":None}
+            assert receipt["recommended_checks"] == ["reconnect_recording_volume"]
             fake_marker.write_text("b" * 64)
             fake_marker.chmod(0o600)
             queued_file.write_bytes(b"wrong volume")
@@ -194,6 +197,9 @@ def verify(root, mounted):
             volume.attach(readonly=True)
             with run_station():
                 assert_filesystem(True)
+                receipt = request("/v1/diagnostic-receipt", 200)
+                assert receipt["recording_volume"]["state"] == "read_only_mount"
+                assert "check_recording_volume_mount_permissions" in receipt["recommended_checks"]
                 assert hashlib.sha256(original.read_bytes()).hexdigest() == checksum
                 assert upload(2, 507)["error"] == "frame_write_failed"
                 stats = status()

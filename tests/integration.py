@@ -525,6 +525,21 @@ def run(service, root, core, gateway, env, black, motion):
     assert json.loads(analyst_cli.stdout)["count"] == history["count"]
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
+    receipt_path = "/v1/diagnostic-receipt"
+    request(receipt_path, 401, key=review["token"])
+    request(receipt_path, 401, key=key)
+    request(receipt_path, 404, key=admin, lan=True)
+    receipt = request(receipt_path, 200, key=admin)
+    assert receipt["schema"] == "watchtower.diagnostic-receipt/v1"
+    assert set(receipt) == {"schema", "recording_volume", "station_process", "gateway", "pending_media_removals", "recommended_checks"}
+    assert set(receipt["recording_volume"]) == {"state", "free_percent"}
+    assert 0 <= receipt["recording_volume"]["free_percent"] <= 100
+    assert set(receipt["station_process"]) == {"average_cpu_percent_one_core", "peak_rss_bytes"}
+    assert set(receipt["gateway"]) == {"state", "ingress", "vision_workers", "upstream_errors"}
+    assert set(receipt["gateway"]["ingress"]) == {"capacity", "in_flight", "busy_responses"}
+    assert not any(value in json.dumps(receipt) for value in (admin, key, camera, frame, str(root), "Synthetic evaluation", "127.0.0.1"))
+    exported = json.loads(command("./watchtower", "diagnostic-receipt", env=env, capture_output=True).stdout)
+    assert exported.keys() == receipt.keys() and exported["schema"] == receipt["schema"]
     request("/v1/zones?camera=" + camera, 401, key=review["token"])
     verify_cartographer(request, root, admin, review["token"], camera, property_id)
     verify_command_center(request, admin, review["token"], camera, frame, len(black) + 2 * len(motion))

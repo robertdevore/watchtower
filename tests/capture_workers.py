@@ -135,6 +135,8 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         assert snapshot["state"] == "online" and snapshot["upstream_errors"] == 0
         assert snapshot["ingress"]["capacity"] == 8 and snapshot["ingress"]["in_flight"] >= 1
         assert snapshot["vision_workers"] == {"capacity":1,"in_flight":1,"busy_responses":1,"sampled":0,"failed":0}
+        receipt = request("/v1/diagnostic-receipt", 200, token=admin)
+        assert receipt["gateway"] == snapshot
         request("/v1/cameras", 200, {"id":camera, "masks":[[0,0,1000,1000]]}, admin)
 
     rejected, _ = change_during_sample(change_masks, 429)
