@@ -1,4 +1,5 @@
 from media_index import install_media_index, stored_bytes, retention_candidates
+from capture_rate import next_frame_slot
 from analyst import analyst_question, analyst_camera, analyst_answer
 from admin import admin_credential
 from detectors import discover_models, detector_capabilities, detector_named, verified_detector, note_inference
@@ -63,6 +64,7 @@ add_column("cameras", "exclusions", "TEXT NOT NULL DEFAULT '[]'")
 add_column("cameras", "excluded_cells", "TEXT NOT NULL DEFAULT ''")
 add_column("cameras", "motion_cells", "TEXT NOT NULL DEFAULT ''")
 add_column("cameras", "zone_state", "TEXT NOT NULL DEFAULT '{}'")
+add_column("cameras", "next_frame_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
@@ -698,10 +700,9 @@ func capture_authorized(req) {
     return len(candidate) == 64 && hmac_sha256_verify(capture_key,"watchtower-capture/v1",hmac_sha256(candidate,"watchtower-capture/v1"))
 }
 
-func frame_rejection(row, req, now) {
+func frame_rejection(row, req) {
     if row == null || row["state"] != "active" { return problem(403, "device_unavailable") }
     if int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991) <= row["sequence"] { return problem(409, "frame_sequence_reused") }
-    if now - row["last_at"] < 140 { return problem(429, "camera_frame_rate_limited") }
     return null
 }
 
@@ -721,9 +722,10 @@ func vision_policy(row, limits, zones) {
 
 func capture_plan(db, req) {
     let at := current_timestamp()
-    let row := device(db, req, "id,state,sequence,last_at,masks,exclusions,zones,last_inference,capture_policy_at")
-    let rejected := frame_rejection(row, req, at)
+    let row := device(db, req, "id,state,sequence,last_at,next_frame_at,masks,exclusions,zones,last_inference,capture_policy_at")
+    let rejected := frame_rejection(row, req)
     if rejected != null { return rejected }
+    if next_frame_slot(at, row["last_at"], row["next_frame_at"]) == 0 { return problem(429, "camera_frame_rate_limited") }
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
     let limits := settings(db)
     let zones := active_zones(parse_json(row["zones"]), at)
@@ -747,8 +749,10 @@ func frame(db, req, prepared) {
         now = field(prepared,"received_at",0)
         if !bounded_int(now,commit_at - 7500,commit_at) { return problem(429,"capture_plan_expired") }
     }
-    let rejected := frame_rejection(row, req, now)
+    let rejected := frame_rejection(row, req)
     if rejected != null { return rejected }
+    let next_at := next_frame_slot(now, row["last_at"], row["next_frame_at"])
+    if next_at == 0 { return problem(429, "camera_frame_rate_limited") }
     let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
     let rotation := int_header(req, "x-watchtower-rotation", 0, 0, 270)
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
@@ -893,8 +897,8 @@ func frame(db, req, prepared) {
     if emitted>0 { last_motion=now }
     let zone_state := {"motion":motion["state"], "retention":reactive["state"], "objects":tracking["objects"], "measurements":observations,
         "sampled_at":tracking["sampled_at"], "object_signature":tracking["object_signature"], "object_emitted_at":tracking["object_emitted_at"]}
-    db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=? WHERE id=?",
-        [seq, now, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells, row["id"]])
+    db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,next_frame_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=? WHERE id=?",
+        [seq, now, next_at, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells, row["id"]])
     if new_motion_cells != "" { db_execute(db, "UPDATE cameras SET motion_cells=? WHERE id=?", [new_motion_cells,row["id"]]) }
     observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-commit_at), health)
     return json(201, {"id": id, "received_at": now, "recorded": recorded == 1})

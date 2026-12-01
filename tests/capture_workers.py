@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -118,6 +119,10 @@ def exercise(checkout, root, service, core, lan, entered, pause):
             "X-Watchtower-Captured-At":str(round(time.time()*1000)),
         }, response_headers=response_headers)
 
+    def cadence():
+        with sqlite3.connect(root / "state.sqlite") as database:
+            return database.execute("SELECT sequence,last_at,next_frame_at FROM cameras WHERE id=?", (camera,)).fetchone()
+
     def timing_headers(headers, *, vision):
         stages = dict(stage.strip().split(";dur=") for stage in headers["server-timing"].split(","))
         expected = {"body", "plan", "jpeg", "store", "store_wait", "store_work", "gateway"}
@@ -158,6 +163,7 @@ def exercise(checkout, root, service, core, lan, entered, pause):
 
     rejected, _ = change_during_sample(change_masks, 429)
     assert rejected["error"] == "frame_policy_changed"
+    assert cadence() == (0, 0, 0), "a failed commit does not spend frame credit"
     request("/v1/live?camera=" + camera, 404, token=admin)
     assert not list((root / "media").glob("*.jpg")) and not list((root / "spool").iterdir())
 
@@ -165,6 +171,7 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         lambda: request("/v1/storage", 200, {"object_enabled":0}, admin), 201
     )
     assert posted["recorded"] and posted["received_at"] <= reached_detector
+    assert cadence() == (1, posted["received_at"], posted["received_at"] + 140)
     expected = subprocess.run([str(ROOT / "build" / "watchtower-native"), "jpeg", "[[0,0,1000,1000]]", "0"], cwd=checkout,
                               input=jpg, capture_output=True, check=True)
     masked = base64.b64decode(json.loads(expected.stdout)["jpeg"])

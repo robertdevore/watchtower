@@ -1,0 +1,10 @@
+let frame_interval_ms := 140
+
+export func next_frame_slot(received_at, last_at, next_at) {
+    if received_at <= last_at { return 0 }
+    if last_at == 0 { return received_at + frame_interval_ms }
+    let reserved_until := max(last_at + frame_interval_ms, next_at)
+    // One frame of burst credit absorbs arrival jitter without raising the sustained rate.
+    if received_at + frame_interval_ms < reserved_until { return 0 }
+    return max(received_at, reserved_until) + frame_interval_ms
+}

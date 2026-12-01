@@ -84,6 +84,14 @@
       "timeout_seconds": 10
     },
     {
+      "name": "Bounded capture cadence evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/capture_rate.kujo"
+      },
+      "timeout_seconds": 10
+    },
+    {
       "name": "Bounded LAN capture worker and privacy policy evaluation",
       "check": "command_succeeds",
       "params": {
