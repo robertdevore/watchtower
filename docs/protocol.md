@@ -52,6 +52,8 @@ When a frame intended for retention fails with `frame_write_failed` or `media_qu
 
 A `frame_write_failed` response can include `write_category` with a bounded value such as `volume_unavailable`, `space_exhausted`, `read_only`, or `unclassified`. The station records this category with recording and storage incident details. Administrator diagnostics count recorded incidents by category for the last 24 hours. Consecutive retries remain part of one recording incident. Paths and raw error text stay out of these fields.
 
+The shareable diagnostic receipt recommends `review_recording_volume_headroom` after a recorded space-exhaustion incident in the last 24 hours, even if space is available when the receipt is generated. If the volume currently has zero available bytes, the receipt recommends `free_space_on_recording_volume`.
+
 ## Alert API
 
 Administrator access is required. `GET /v1/alerts?state=active|resolved|all` returns up to 100 incidents, newest first. `GET /v1/alerts/count` returns unread count and latest notice metadata. To change an active incident, POST `{"id":"...","action":"acknowledge"}`, `resolve`, or `false_positive` to `/v1/alerts`.

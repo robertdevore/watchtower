@@ -18,6 +18,8 @@ CPU uses the difference between macOS `ps -S` CPU times for the station process 
 
 Timed receipts include acknowledgment and offer-delay distributions for each minute. Worker-mode receipts also separate ordinary frames from Vision samples and include gateway and station timing stages. Store wait combines JSON decode, connection setup, and SQLite write admission. Store work ends before the final database commit. Host load snapshots record the one-, five-, and fifteen-minute system load averages at each minute boundary.
 
+Receipts with `filesystem_available_by_minute_bytes` record the observed range of available space from samples taken approximately every two seconds. Brief dips between samples can still cause write failures.
+
 ## Measured short profiles
 
 Each row targets 20 seconds. The JSON evidence records startup, configured and observed duration, latency distributions, storage bytes, and per-camera capture and rejection counts. [Short-profile measurements](benchmarks/intel-mac-2026-11-30-profiles.json)

@@ -1336,6 +1336,11 @@ func diagnostic_receipt(db, req) {
             if disk["available_bytes"] == 0 { actions = push(actions,"free_space_on_recording_volume") }
         }
     } else { actions = push(actions,"reconnect_recording_volume") }
+    let exhausted := one(db, "SELECT 1 AS found FROM events WHERE kind='recording_write_failure' AND time>=? AND json_extract(detail,'$.write_category')='space_exhausted' LIMIT 1",
+        [current_timestamp()-86400000])
+    if exhausted != null && !contains(actions,"free_space_on_recording_volume") {
+        actions = push(actions,"review_recording_volume_headroom")
+    }
     let gateway := diagnostics_gateway()
     mut transport := {"state":gateway["state"]}
     if gateway["state"] == "unavailable" { actions = push(actions,"check_local_gateway_status") }

@@ -565,6 +565,24 @@ def run(service, root, core, gateway, env, black, motion):
     assert not any(value in json.dumps(receipt) for value in (admin, key, camera, frame, str(root), "Synthetic evaluation", "127.0.0.1"))
     exported = json.loads(command("./watchtower", "diagnostic-receipt", env=env, capture_output=True).stdout)
     assert exported.keys() == receipt.keys() and exported["schema"] == receipt["schema"]
+    headroom_check = "review_recording_volume_headroom"
+    assert headroom_check not in receipt["recommended_checks"]
+    incident_id = "T" * 22
+    incident_time = int(time.time() * 1000)
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES (?,?,?,'','recording_write_failure',?)",
+                         (incident_id, camera, incident_time, '{"reason":"frame_write_failed","write_category":"space_exhausted"}'))
+    try:
+        after_exhaustion = request(receipt_path, 200, key=admin)
+        assert after_exhaustion["recording_volume"]["state"] == "read_write_mount"
+        assert after_exhaustion["recommended_checks"].count(headroom_check) == 1
+        assert incident_id not in json.dumps(after_exhaustion)
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("UPDATE events SET time=? WHERE id=?", (incident_time - 86400001, incident_id))
+        assert headroom_check not in request(receipt_path, 200, key=admin)["recommended_checks"]
+    finally:
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("DELETE FROM events WHERE id=?", (incident_id,))
     request("/v1/zones?camera=" + camera, 401, key=review["token"])
     verify_cartographer(request, root, admin, review["token"], camera, property_id)
     verify_command_center(request, admin, review["token"], camera, frame, len(black) + 2 * len(motion))
