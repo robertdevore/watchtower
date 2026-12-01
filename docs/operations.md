@@ -105,6 +105,8 @@ Backups contain the administrator token, paired-device credential digests and th
 
 Storage & diagnostics also shows active LAN requests, capacity, busy responses and transport errors to the station. When enabled, native Vision workers show their own slot usage, busy responses and sample outcomes. Active counts are snapshots. Busy and outcome counters accumulate for the life of the gateway. Ingress and native Vision use bounded slots with immediate backpressure.
 
+Use **Download diagnostic receipt** in Storage & diagnostics or run `./watchtower diagnostic-receipt` to save an administrative support snapshot. It contains aggregate process and gateway counters, volume availability, whole-percent free space, pending removals and suggested checks for detected conditions. It excludes camera identities, media, credentials, host paths, network addresses and configuration.
+
 ### Dedicated media volume
 
 Keep the station data directory on permanent local storage. To dedicate a second volume to recordings, stop Watchtower and mount the intended volume directly at `$WATCHTOWER_DATA/media`. Use an owner-accessible local filesystem that supports mode 0700 directories, mode 0600 files, hard links, and file and directory synchronization. Preserve any existing indexed files when moving to the volume.

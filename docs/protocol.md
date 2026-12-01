@@ -74,6 +74,8 @@ The administrator’s `GET /v1/diagnostics` includes `media_filesystem` with `to
 
 The same administrator response includes `gateway.state` as `disabled`, `unavailable` or `online`. An online gateway reports ingress `in_flight`, `capacity` and `busy_responses`, plus `upstream_errors`. When native Vision workers are enabled, `vision_workers` adds the corresponding slot counts and successful or failed sample totals. The gateway rejects work when slots are full. Counters reset at each gateway start.
 
+Administrator-only `GET /v1/diagnostic-receipt` returns `watchtower.diagnostic-receipt/v1`. The receipt contains volume state and whole-percent free space, station process and gateway aggregates, pending media removals, and a list of recommended check codes. The server builds this response from selected aggregate fields.
+
 ## Camera adapter contract
 
 1. Obtain an administrator-issued five-minute ticket.

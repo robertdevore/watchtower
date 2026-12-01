@@ -23,6 +23,7 @@
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
 - Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.
 - Improved keyboard focus through Command sign-in, sign-out, and access-token rejection.
+- Added shareable administrator diagnostic receipts with volume and gateway checks.
 - Added administrator-only LAN gateway and native Vision worker health counters.
 - Added recording filesystem capacity and read-only status, average station CPU and peak resident memory to administrative diagnostics.
 - Added targeted repair of indexed recordings from a verified backup.
