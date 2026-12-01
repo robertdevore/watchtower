@@ -23,4 +23,5 @@
 - Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.
 - Improved keyboard focus through Command sign-in, sign-out, and access-token rejection.
 - Added transactional media byte accounting, bounded indexed expiry, and a release checklist with a per-scenario physical receipt.
+- Moved scheduled LAN Vision samples into bounded native workers and revalidated authorization and privacy policy before saving the frame.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.
