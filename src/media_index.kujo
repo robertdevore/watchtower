@@ -28,5 +28,14 @@ export func retention_candidates(db, now, default_hours, over_quota) {
     if len(db_query(db, "SELECT 1 FROM cameras WHERE retention_hours IS NOT NULL LIMIT 1", [])) == 0 {
         return db_query(db, buffered + expired + " AND recorded=1 AND received_at<? ORDER BY recorded,received_at LIMIT 256", [buffer_cutoff,now-default_hours*3600000])
     }
-    return db_query(db, buffered + "SELECT f.id,f.bytes,f.received_at,f.recorded,1 AS expired FROM cameras c CROSS JOIN frames f INDEXED BY frames_camera_time ON f.camera_id=c.id AND f.received_at<?-coalesce(c.retention_hours,?)*3600000 WHERE f.protected=0 AND f.recorded=1 ORDER BY recorded,received_at LIMIT 256", [buffer_cutoff,now,default_hours])
+    mut selected := db_query(db, expired + " AND recorded=0 AND received_at<? ORDER BY received_at LIMIT 256", [buffer_cutoff])
+    if len(selected) == 256 { return selected }
+    # Probe each camera's time range before fetching a bounded batch of expired recordings.
+    let policies := db_query(db, "SELECT c.id, ?-coalesce(c.retention_hours,?)*3600000 AS cutoff FROM cameras c WHERE EXISTS(SELECT 1 FROM frames f INDEXED BY frames_camera_time WHERE f.camera_id=c.id AND f.received_at<?-coalesce(c.retention_hours,?)*3600000 AND f.recorded=1 AND f.protected=0) ORDER BY c.id LIMIT 256", [now,default_hours,now,default_hours])
+    for policy in policies {
+        let due := db_query(db, "SELECT id,bytes,received_at,recorded,1 AS expired FROM frames INDEXED BY frames_camera_time WHERE camera_id=? AND received_at<? AND recorded=1 AND protected=0 ORDER BY received_at LIMIT ?", [policy["id"],policy["cutoff"],256-len(selected)])
+        for frame in due { selected = push(selected,frame) }
+        if len(selected) == 256 { break }
+    }
+    return selected
 }
