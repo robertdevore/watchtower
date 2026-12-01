@@ -606,16 +606,18 @@ def run(service, root, core, gateway, env, black, motion):
     row = next(row for row in request("/v1/cameras", 200, key=admin)["cameras"] if row["id"] == camera)
     assert json.loads(row["tags"]) == ["Gate", "North"]
     submit(1, b"invalid JPEG", 422)
-    blacks = submit(1, black)
-    assert blacks["recorded"] is False
-    # An older station or a restart can leave the compiled zone cell cache empty.
-    with sqlite3.connect(root / "state.sqlite") as database:
-        database.execute("UPDATE cameras SET motion_cells='' WHERE id=?", (camera,))
-    time.sleep(.23)
     with webhook_receiver(env) as webhook:
+        # Start the receiver before the frame pair so startup cannot age out the motion reference.
+        blacks = submit(1, black)
+        assert blacks["recorded"] is False
+        # An older station or a restart can leave the compiled zone cell cache empty.
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("UPDATE cameras SET motion_cells='' WHERE id=?", (camera,))
+        time.sleep(.23)
         start = time.perf_counter()
         moving = submit(2, motion)
         duration = time.perf_counter() - start
+        assert moving["recorded"] is True, "motion fixture did not create a recording"
         observed_headers = {}
         request("/v1/live?camera=" + camera, 401, response_headers=observed_headers)
         assert "x-watchtower-frame" not in observed_headers
@@ -628,7 +630,6 @@ def run(service, root, core, gateway, env, black, motion):
             assert path == "/alerts" and len(identifier) == 64 and authorization is None
             assert payload == {"schema": "watchtower.alert-notice/v1",
                                "message": "Open Command to review a new alert."}
-    assert moving["recorded"] is True
     with sqlite3.connect(root / "state.sqlite") as database:
         cached, = database.execute("SELECT motion_cells FROM cameras WHERE id=?", (camera,)).fetchone()
         assert json.loads(cached)["Near wall"]
