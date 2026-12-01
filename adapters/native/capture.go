@@ -1,0 +1,228 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type capturePlan struct {
+	Pixels       json.RawMessage `json:"pixels"`
+	Analysis     json.RawMessage `json:"analysis"`
+	Rotation     int             `json:"rotation"`
+	MediaPolicy  string          `json:"media_policy"`
+	VisionPolicy string          `json:"vision_policy"`
+	Model        string          `json:"model"`
+}
+
+type preparedCapture struct {
+	Frame        normalizedFrame `json:"frame"`
+	MediaPolicy  string          `json:"media_policy"`
+	VisionPolicy string          `json:"vision_policy"`
+	InputBytes   int             `json:"input_bytes"`
+	PrepareMS    int64           `json:"prepare_ms"`
+	Elapsed      int64           `json:"inference_elapsed"`
+	State        string          `json:"inference_state"`
+	Detection    json.RawMessage `json:"detection,omitempty"`
+}
+
+type captureWorker struct {
+	target *url.URL
+	client *http.Client
+	key    string
+	root   string
+	slots  chan struct{}
+}
+
+func newCaptureWorker(target *url.URL, transport *http.Transport) (*captureWorker, error) {
+	key := os.Getenv("WATCHTOWER_CAPTURE_KEY")
+	if !validDigest(key) {
+		return nil, errors.New("start the gateway with the Watchtower station launcher")
+	}
+	count := 2
+	if value := os.Getenv("WATCHTOWER_FRAME_WORKERS"); value != "" {
+		var err error
+		count, err = strconv.Atoi(value)
+		if err != nil || count < 1 || count > 4 {
+			return nil, errors.New("WATCHTOWER_FRAME_WORKERS must be between 1 and 4")
+		}
+	}
+	return &captureWorker{
+		target: target, client: &http.Client{Transport: transport, CheckRedirect: rejectRedirect},
+		key: key, root: os.Getenv("WATCHTOWER_DATA"), slots: make(chan struct{}, count),
+	}, nil
+}
+
+var captureHeaders = [...]string{
+	"Authorization", "X-Watchtower-Sequence", "X-Watchtower-Rotation", "X-Watchtower-Captured-At",
+	"X-Watchtower-Battery", "X-Watchtower-Charging", "X-Watchtower-Thermal",
+}
+
+func (c *captureWorker) exchange(r *http.Request, path string, data []byte, limit int64) (int, []byte, error) {
+	address := c.target.ResolveReference(&url.URL{Path: path})
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, address.String(), bytes.NewReader(data))
+	if err != nil {
+		return 0, nil, err
+	}
+	for _, name := range captureHeaders {
+		if value := r.Header.Get(name); value != "" {
+			request.Header.Set(name, value)
+		}
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Watchtower-Internal", c.key)
+	response, err := c.client.Do(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err == nil && int64(len(body)) > limit {
+		err = errors.New("station capture response exceeds limit")
+	}
+	return response.StatusCode, body, err
+}
+
+func captureResponse(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	w.Write(body)
+}
+
+func captureError(w http.ResponseWriter, status int, code string) {
+	body, _ := json.Marshal(map[string]string{"error": code})
+	captureResponse(w, status, body)
+}
+
+func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	if r.Header.Get("Content-Type") != "image/jpeg" {
+		captureError(w, http.StatusForbidden, "device_unavailable")
+		return
+	}
+	status, body, err := c.exchange(r, "/_capture/prepare", nil, 65536)
+	if err != nil {
+		captureError(w, http.StatusBadGateway, "station_unavailable")
+		return
+	}
+	if status != http.StatusOK {
+		captureResponse(w, status, body)
+		return
+	}
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	default:
+		captureError(w, http.StatusTooManyRequests, "frame_workers_busy")
+		return
+	}
+	var plan capturePlan
+	if json.Unmarshal(body, &plan) != nil || !validDigest(plan.MediaPolicy) {
+		captureError(w, http.StatusBadGateway, "invalid_capture_plan")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxFrame+1))
+	if err != nil || len(raw) == 0 || len(raw) > maxFrame {
+		captureError(w, http.StatusUnprocessableEntity, "unsupported_jpeg")
+		return
+	}
+	masks, err := readMasks(string(plan.Pixels))
+	if err != nil {
+		captureError(w, http.StatusBadGateway, "invalid_capture_plan")
+		return
+	}
+	frame, err := normalizeFrame(raw, masks, plan.Rotation)
+	if err != nil {
+		captureError(w, http.StatusUnprocessableEntity, "unsupported_jpeg")
+		return
+	}
+	prepared := preparedCapture{
+		Frame: frame, MediaPolicy: plan.MediaPolicy, VisionPolicy: plan.VisionPolicy,
+		InputBytes: len(raw), State: "disabled",
+	}
+	if plan.Model != "" {
+		c.detect(r.Context(), raw, plan, &prepared)
+	}
+	prepared.PrepareMS = time.Since(started).Milliseconds()
+	data, err := json.Marshal(prepared)
+	if err != nil {
+		captureError(w, http.StatusBadGateway, "invalid_prepared_frame")
+		return
+	}
+	status, body, err = c.exchange(r, "/_capture/commit", data, 8192)
+	if err != nil {
+		captureError(w, http.StatusBadGateway, "station_unavailable")
+		return
+	}
+	captureResponse(w, status, body)
+}
+
+type boundedCaptureOutput struct{ data bytes.Buffer }
+
+func (b *boundedCaptureOutput) Write(data []byte) (int, error) {
+	if b.data.Len()+len(data) > 32768 {
+		return 0, errors.New("detector output exceeds limit")
+	}
+	return b.data.Write(data)
+}
+
+func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan, prepared *preparedCapture) {
+	start := time.Now()
+	defer func() { prepared.Elapsed = time.Since(start).Milliseconds() }()
+	prepared.State = "unavailable"
+	analysis := prepared.Frame.JPEG
+	if len(plan.Analysis) != 0 {
+		masks, err := readMasks(string(plan.Analysis))
+		if err != nil {
+			return
+		}
+		frame, err := normalizeFrame(raw, masks, plan.Rotation)
+		if err != nil {
+			return
+		}
+		analysis = frame.JPEG
+	}
+	timeout := 1800 * time.Millisecond
+	var args []string
+	if plan.Model != "apple-vision" {
+		if !validDigest(plan.Model) || !filepath.IsAbs(c.root) {
+			prepared.State = "integrity_failed"
+			return
+		}
+		check, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+		command := exec.CommandContext(check, "./build/watchtower-native", "model", "verify", c.root, plan.Model)
+		command.Env = []string{}
+		verified := command.Run()
+		cancel()
+		if verified != nil {
+			prepared.State = "integrity_failed"
+			return
+		}
+		timeout = 2500 * time.Millisecond
+		args = []string{"--model", filepath.Join(c.root, "models", plan.Model, "network.mlmodelc")}
+	}
+	run, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	command := exec.CommandContext(run, "./build/watchtower-vision", args...)
+	// The detector needs the platform frameworks and frame bytes, not station secrets.
+	command.Env = []string{}
+	command.Stdin = bytes.NewReader(analysis)
+	output := &boundedCaptureOutput{}
+	command.Stdout = output
+	if command.Run() == nil && json.Valid(output.data.Bytes()) && strings.HasPrefix(strings.TrimSpace(output.data.String()), "{") {
+		prepared.Detection = output.data.Bytes()
+		prepared.State = "sampled"
+	}
+}

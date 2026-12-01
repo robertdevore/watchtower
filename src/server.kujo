@@ -16,6 +16,7 @@ let root := env("WATCHTOWER_DATA")
 let port := to_int(env("WATCHTOWER_PORT"))
 let host := "127.0.0.1:" + to_string(port)
 let admin := admin_credential(root)
+let capture_key := env("WATCHTOWER_CAPTURE_KEY")
 let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
@@ -521,6 +522,26 @@ func normalize_jpeg(bytes, masks, rotation) {
     return parse_json(native.stdout)
 }
 
+func filter_inference(decoded, zones, exclusions, detector, floor_percent) {
+    let imported := detector["id"] != "apple-vision"
+    try {
+        if type_of(decoded["detections"]) == "array" && valid_string(decoded["model"],1,120) {
+            mut detections := []
+            for object in decoded["detections"] {
+                if type_of(object) != "dict" { continue }
+                let confidence := field(object,"confidence",0)
+                if !contains(["float","int"],type_of(confidence)) || confidence < floor_percent / 100.0 { continue }
+                if imported && !contains(detector["labels"],field(object,"label","")) { continue }
+                detections = push(detections,object)
+            }
+            mut source := decoded["model"]
+            if imported { source = "coreml/" + detector["version"] + "/" + detector["id"] }
+            return {"state":"sampled","objects":scoped_detections(detections,zones,exclusions),"model":source}
+        }
+    } except error {}
+    return {"state":"unavailable", "objects":[], "model":""}
+}
+
 func infer(jpg, zones, exclusions, detector, floor_percent) {
     let unavailable := {"state":"unavailable", "objects":[], "model":""}
     try {
@@ -536,20 +557,7 @@ func infer(jpg, zones, exclusions, detector, floor_percent) {
         }
         let result := spawn_process(command, {"stdin":jpg,"timeout_ms":timeout,"max_output_bytes":32768,"inherit_env":false})
         if result.success && !result.stdout_truncated {
-            let decoded := parse_json(result.stdout)
-            if type_of(decoded["detections"]) == "array" && valid_string(decoded["model"],1,120) {
-                mut detections := []
-                for object in decoded["detections"] {
-                    if type_of(object) != "dict" { continue }
-                    let confidence := field(object,"confidence",0)
-                    if !contains(["float","int"],type_of(confidence)) || confidence < floor_percent / 100.0 { continue }
-                    if imported && !contains(detector["labels"],field(object,"label","")) { continue }
-                    detections = push(detections,object)
-                }
-                mut source := decoded["model"]
-                if imported { source = "coreml/" + detector["version"] + "/" + detector["id"] }
-                return {"state":"sampled","objects":scoped_detections(detections,zones,exclusions),"model":source}
-            }
+            return filter_inference(parse_json(result.stdout), zones, exclusions, detector, floor_percent)
         }
     } except error {}
     return unavailable
@@ -607,19 +615,81 @@ func observe_objects(db, camera, at, id, configured, zones, inference, prior) {
     return latest
 }
 
-func frame(db, req) {
-    let row := device(db, req)
+func capture_authorized(req) {
+    if type_of(capture_key) != "string" || len(capture_key) != 64 || header(req,"host") != host { return false }
+    let candidate := header(req,"x-watchtower-internal")
+    return len(candidate) == 64 && hmac_sha256_verify(capture_key,"watchtower-capture/v1",hmac_sha256(candidate,"watchtower-capture/v1"))
+}
+
+func frame_rejection(row, req, now) {
     if row == null || row["state"] != "active" { return problem(403, "device_unavailable") }
-    let now := current_timestamp()
-    let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
-    if seq <= row["sequence"] { return problem(409, "frame_sequence_reused") }
+    if int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991) <= row["sequence"] { return problem(409, "frame_sequence_reused") }
     if now - row["last_at"] < 140 { return problem(429, "camera_frame_rate_limited") }
-    let artifact := req["body_artifact"]
-    let bytes := read_binary_file(artifact["path"])
+    return null
+}
+
+func media_policy(row) {
+    return sha256(to_json([row["id"], row["masks"], row["exclusions"], row["capture_policy_at"]]))
+}
+
+func vision_due(row, limits, zones, detector, at) {
+    return detector != null && len(zones)>0 && limits["object_enabled"] == 1 && at-row["last_inference"] >= limits["object_interval_ms"]
+}
+
+func vision_policy(row, limits, zones) {
+    return sha256(to_json([row["last_inference"],row["zones"],zones,limits["object_model"],limits["object_interval_ms"],limits["object_confidence_percent"]]))
+}
+
+func capture_prepare(db, req) {
+    let row := device(db, req)
+    let at := current_timestamp()
+    let rejected := frame_rejection(row, req, at)
+    if rejected != null { return rejected }
+    let limits := settings(db)
+    let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
+    let zones := active_zones(parse_json(row["zones"]), at)
+    let detector := detector_named(detectors,limits["object_model"])
+    mut plan := {"pixels":masks["pixels"],"rotation":int_header(req,"x-watchtower-rotation",0,0,270),"media_policy":media_policy(row)}
+    if vision_due(row,limits,zones,detector,at) {
+        plan["model"] = detector["id"]
+        plan["vision_policy"] = vision_policy(row,limits,zones)
+        if len(masks["analytics"])>len(masks["pixels"]) { plan["analysis"] = masks["analytics"] }
+    }
+    return json(200,plan)
+}
+
+func frame(db, req, prepared) {
+    let row := device(db, req)
+    let now := current_timestamp()
+    let rejected := frame_rejection(row, req, now)
+    if rejected != null { return rejected }
+    let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
     let rotation := int_header(req, "x-watchtower-rotation", 0, 0, 270)
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
-    let normalized := normalize_jpeg(bytes, masks["pixels"], rotation)
-    if normalized == null { return problem(422, "unsupported_jpeg") }
+    mut bytes := null
+    mut normalized := null
+    mut input_bytes := 0
+    mut prepare_ms := 0
+    if prepared == null {
+        let artifact := req["body_artifact"]
+        bytes = read_binary_file(artifact["path"])
+        input_bytes = artifact["bytes"]
+        normalized = normalize_jpeg(bytes, masks["pixels"], rotation)
+        if normalized == null { return problem(422, "unsupported_jpeg") }
+    } else {
+        if field(prepared,"media_policy","") != media_policy(row) { return problem(429,"frame_policy_changed") }
+        normalized = field(prepared,"frame",null)
+        input_bytes = field(prepared,"input_bytes",0)
+        prepare_ms = field(prepared,"prepare_ms",0)
+        if type_of(normalized) != "dict" || !valid_string(field(normalized,"jpeg",""),1,1398104) ||
+            !bounded_int(field(normalized,"width",0),16,1920) ||
+            !bounded_int(field(normalized,"height",0),12,1920) ||
+            normalized["width"] * normalized["height"] > 2073600 ||
+            type_of(field(normalized,"grid",null)) != "array" || len(normalized["grid"]) != 192 ||
+            !bounded_int(input_bytes,1,max_frame) || !bounded_int(prepare_ms,0,10000) {
+            return problem(422,"invalid_prepared_frame")
+        }
+    }
     let limits := settings(db)
     let configured := parse_json(row["zones"])
     let zones := active_zones(configured, now)
@@ -639,15 +709,28 @@ func frame(db, req) {
         "battery_percent": int_header(req, "x-watchtower-battery", -1, 0, 100),
         "charging": int_header(req, "x-watchtower-charging", -1, 0, 1),
         "thermal": int_header(req, "x-watchtower-thermal", -1, 0, 6),
-        "frame_bytes": artifact["bytes"]
+        "frame_bytes": input_bytes
     }
     let jpg := decode_base64(normalized["jpeg"])
     let jpg_size := len(jpg)
     mut inference := {"state": "disabled", "objects": [], "model": ""}
     let selected_detector := detector_named(detectors,limits["object_model"])
-    let scan := selected_detector != null && len(zones)>0 && limits["object_enabled"] == 1 && now-row["last_inference"] >= limits["object_interval_ms"]
+    let due := vision_due(row,limits,zones,selected_detector,now)
+    let scan := due && (prepared == null || field(prepared,"vision_policy","") == vision_policy(row,limits,zones))
     let inference_started := current_timestamp()
-    if scan {
+    mut inference_elapsed := 0
+    if scan && prepared != null {
+        let state := field(prepared,"inference_state","")
+        let elapsed := field(prepared,"inference_elapsed",0)
+        if bounded_int(elapsed,0,5000) { inference_elapsed = elapsed }
+        if state == "sampled" {
+            inference = filter_inference(field(prepared,"detection",{}), zones, masks["analytics"], selected_detector, limits["object_confidence_percent"])
+        } else {
+            inference["state"] = "unavailable"
+            if state == "integrity_failed" { inference["state"] = state }
+        }
+    }
+    if scan && prepared == null {
         mut analysis := jpg
         if len(masks["analytics"])>len(masks["pixels"]) {
             let isolated := normalize_jpeg(bytes, masks["analytics"], rotation)
@@ -656,8 +739,8 @@ func frame(db, req) {
         }
         if analysis == null { inference["state"]="unavailable" }
         else { inference = infer(analysis, zones, masks["analytics"], selected_detector, limits["object_confidence_percent"]) }
+        inference_elapsed = max(0,current_timestamp()-inference_started)
     }
-    let inference_elapsed := max(0,current_timestamp()-inference_started)
     if !expire(db, now, limits, jpg_size) {
         report_quota(db, now, false, limits)
         return problem(507, "media_quota_full")
@@ -709,12 +792,23 @@ func frame(db, req) {
         "sampled_at":tracking["sampled_at"], "object_signature":tracking["object_signature"], "object_emitted_at":tracking["object_emitted_at"]}
     db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=? WHERE id=?",
         [seq, now, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells, row["id"]])
-    observe_ingest(db, row["id"], now, artifact["bytes"], max(0, current_timestamp()-now), health)
+    observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-now), health)
     return json(201, {"id": id, "received_at": now, "recorded": recorded == 1})
 }
 
 func accept_frame(req) {
-    return connected(frame, req, true)
+    return connected(func(db, request) { return frame(db,request,null) }, req, true)
+}
+
+func gateway_prepare(req) {
+    if !capture_authorized(req) { return problem(404,"route_unavailable") }
+    return connected(capture_prepare,req,false)
+}
+
+func gateway_commit(req) {
+    if !capture_authorized(req) { return problem(404,"route_unavailable") }
+    let prepared := read_json_limited(req,1500000)
+    return connected(func(db, request) { return frame(db,request,prepared) },req,true)
 }
 
 func jpeg(id, digest) {
@@ -1720,6 +1814,8 @@ server = server.route("GET", "/v1/health", func(req) {
 })
 server = server.route("POST", "/v1/device/claim", func(req) { return connected(claim, req, true) })
 server = server.route("POST", "/v1/device/status", func(req) { return connected(status, req, false) })
+server = server.route("POST", "/_capture/prepare", gateway_prepare)
+server = server.route("POST", "/_capture/commit", gateway_commit)
 server = server.route_upload("POST", "/v1/device/frame", root + "/spool", max_frame, approve_upload, accept_frame)
 server = server.route("GET", "/_relay/v1/session", scoped_viewer_route(current_session, "", true))
 server = server.route("GET", "/_relay/v1/cameras", scoped_viewer_route(cameras, "", true))

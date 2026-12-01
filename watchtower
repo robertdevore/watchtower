@@ -217,7 +217,10 @@ HELP
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
         build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool"
         options=(run --isolated-imports --scheduler-no-timeout --untrusted --allow-net-server --allow-database --allow-env-read --allow-clock --allow-random --allow-fs-read --allow-fs-write --allow-fs-delete --allow-process-exec)
+        unset WATCHTOWER_CAPTURE_KEY
         if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
+            WATCHTOWER_CAPTURE_KEY=$(openssl rand -hex 32)
+            export WATCHTOWER_CAPTURE_KEY
             cert="$WATCHTOWER_DATA/device.crt"
             key="$WATCHTOWER_DATA/device.key"
             if [[ -L "$cert" || -L "$key" ]]; then
@@ -257,6 +260,7 @@ HELP
             build/watchtower-native gateway "$WATCHTOWER_LAN" "127.0.0.1:$WATCHTOWER_PORT" "$cert" "$key" &
             children+=("$!")
         fi
+        unset WATCHTOWER_CAPTURE_KEY
         (
             # This client may sleep after shutdown. Only the station owns the lock.
             builtin eval "exec ${WATCHTOWER_LOCK_FD}>&-"

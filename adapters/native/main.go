@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,22 +28,37 @@ const gridHeight = 12
 
 type rectangle [4]int
 
+type normalizedFrame struct {
+	JPEG   []byte `json:"jpeg"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Grid   []int  `json:"grid"`
+}
+
 func normalize(input io.Reader, masks []maskRegion, rotation int) error {
 	data, err := io.ReadAll(io.LimitReader(input, maxFrame+1))
 	if err != nil || len(data) > maxFrame {
 		return errors.New("invalid frame length")
 	}
+	result, err := normalizeFrame(data, masks, rotation)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func normalizeFrame(data []byte, masks []maskRegion, rotation int) (normalizedFrame, error) {
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width < gridWidth || cfg.Height < gridHeight || cfg.Width > 1920 || cfg.Height > 1920 || cfg.Width*cfg.Height > 1920*1080 {
-		return errors.New("unsupported JPEG size")
+		return normalizedFrame{}, errors.New("unsupported JPEG size")
 	}
 	original, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
-		return errors.New("invalid JPEG")
+		return normalizedFrame{}, errors.New("invalid JPEG")
 	}
 	frame, err := upright(original, rotation)
 	if err != nil {
-		return err
+		return normalizedFrame{}, err
 	}
 	cfg.Width, cfg.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
 	applyMasks(frame, masks)
@@ -64,12 +78,9 @@ func normalize(input io.Reader, masks []maskRegion, rotation int) error {
 	}
 	var output bytes.Buffer
 	if err := jpeg.Encode(&output, frame, &jpeg.Options{Quality: 78}); err != nil || output.Len() > maxFrame {
-		return errors.New("normalized frame exceeds limit")
+		return normalizedFrame{}, errors.New("normalized frame exceeds limit")
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{
-		"jpeg":  base64.StdEncoding.EncodeToString(output.Bytes()),
-		"width": cfg.Width, "height": cfg.Height, "grid": grid,
-	})
+	return normalizedFrame{JPEG: output.Bytes(), Width: cfg.Width, Height: cfg.Height, Grid: grid}, nil
 }
 
 func upright(original image.Image, rotation int) (*image.RGBA, error) {
@@ -126,16 +137,21 @@ func gateway(bind, upstream, cert, key string) error {
 	if err != nil || target.Hostname() != "127.0.0.1" || target.Port() == "" {
 		return errors.New("gateway upstream must be IPv4 loopback")
 	}
+	transport := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+		ResponseHeaderTimeout: 6 * time.Second,
+		MaxConnsPerHost:       8,
+	}
+	capture, err := newCaptureWorker(target, transport)
+	if err != nil {
+		return err
+	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.SetURL(target)
 			request.Out.Host = target.Host
 		},
-		Transport: &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
-			ResponseHeaderTimeout: 6 * time.Second,
-			MaxConnsPerHost:       8,
-		},
+		Transport: transport,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			http.Error(w, "Camera service unavailable", http.StatusBadGateway)
 		},
@@ -164,6 +180,10 @@ func gateway(bind, upstream, cert, key string) error {
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			if r.URL.Path == "/v1/device/frame" {
+				capture.ServeHTTP(w, r)
+				return
+			}
 			proxy.ServeHTTP(w, r)
 		}),
 	}
