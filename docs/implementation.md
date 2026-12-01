@@ -20,7 +20,7 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 - The existing MDOT command center remains unavailable. The [baseline audit](audit.md) records the search and the application areas that need source-level reuse and licensing review.
 - Kujo Spec and Eval validate product contracts and the deterministic integration suite. RunLedger received status-only workflow receipts. Citadel and Overwatch authenticated scoped test exchanges through their existing CLIs. See [peer exchange](exchange.md).
 - The Kujo core already exposes TLS socket primitives alongside its routed HTTP server. An integrated TLS listener with upload and authorization parity would reduce the amount of custom gateway code.
-- Ordinary frame normalization uses a bounded child process. Due LAN Vision frames are normalized in the gateway before a bounded Vision child process runs. A supervised resident adapter interface with cancellation, frame-size limits and queue telemetry could reduce process startup work and make saturation visible. See the [performance report](performance.md).
+- Inline JPEG normalization uses a bounded child process. With native LAN workers enabled, the gateway normalizes JPEGs within its HTTP admission limit and runs scheduled Vision samples in separate bounded slots. Kujo issues the preparation policy and rechecks it in the recording transaction. See the [performance report](performance.md).
 
 ## Measured source composition
 

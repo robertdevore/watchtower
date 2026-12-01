@@ -83,11 +83,7 @@ func (c *captureWorker) exchange(r *http.Request, path string, data []byte, limi
 			request.Header.Set(name, value)
 		}
 	}
-	mediaType := "application/json"
-	if path == "/v1/device/frame" {
-		mediaType = "image/jpeg"
-	}
-	request.Header.Set("Content-Type", mediaType)
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Watchtower-Internal", c.key)
 	response, err := c.client.Do(request)
 	if err != nil {
@@ -125,28 +121,31 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		captureError(w, http.StatusUnprocessableEntity, "unsupported_jpeg")
 		return
 	}
-	status, body, err := c.exchange(r, "/v1/device/frame", raw, 65536)
+	status, body, err := c.exchange(r, "/_capture/prepare", nil, 65536)
 	if err != nil {
 		c.upstream.Add(1)
 		captureError(w, http.StatusBadGateway, "station_unavailable")
 		return
 	}
-	if status != http.StatusAccepted {
+	if status != http.StatusOK {
 		captureResponse(w, status, body)
 		return
 	}
-	select {
-	case c.slots <- struct{}{}:
-		defer func() { <-c.slots }()
-	default:
-		c.busy.Add(1)
-		captureError(w, http.StatusTooManyRequests, "frame_workers_busy")
-		return
-	}
 	var plan capturePlan
-	if json.Unmarshal(body, &plan) != nil || !validDigest(plan.MediaPolicy) || plan.Model == "" {
+	if json.Unmarshal(body, &plan) != nil || !validDigest(plan.MediaPolicy) ||
+		plan.ReceivedAt <= 0 || (plan.Model != "" && !validDigest(plan.VisionPolicy)) {
 		captureError(w, http.StatusBadGateway, "invalid_capture_plan")
 		return
+	}
+	if plan.Model != "" {
+		select {
+		case c.slots <- struct{}{}:
+			defer func() { <-c.slots }()
+		default:
+			c.busy.Add(1)
+			captureError(w, http.StatusTooManyRequests, "frame_workers_busy")
+			return
+		}
 	}
 	masks, err := readMasks(string(plan.Pixels))
 	if err != nil {
@@ -162,11 +161,13 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Frame: frame, MediaPolicy: plan.MediaPolicy, VisionPolicy: plan.VisionPolicy,
 		InputBytes: len(raw), ReceivedAt: plan.ReceivedAt, State: "disabled",
 	}
-	c.detect(r.Context(), raw, plan, &prepared)
-	if prepared.State == "sampled" {
-		c.sampled.Add(1)
-	} else {
-		c.failed.Add(1)
+	if plan.Model != "" {
+		c.detect(r.Context(), raw, plan, &prepared)
+		if prepared.State == "sampled" {
+			c.sampled.Add(1)
+		} else {
+			c.failed.Add(1)
+		}
 	}
 	prepared.PrepareMS = time.Since(started).Milliseconds()
 	data, err := json.Marshal(prepared)

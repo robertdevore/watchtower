@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import ssl
 import subprocess
@@ -23,7 +24,11 @@ def verify(root):
     shutil.copy2(ROOT / "watchtower", checkout)
     build = checkout / "build"
     build.mkdir()
-    (build / "watchtower-native").symlink_to(ROOT / "build" / "watchtower-native")
+    native = build / "watchtower-native"
+    native.write_text("#!/bin/sh\n"
+                      'if [ "$1" = jpeg ]; then exit 1; fi\n'
+                      f'exec {shlex.quote(str(ROOT / "build" / "watchtower-native"))} "$@"\n')
+    native.chmod(0o700)
     entered, pause = root / "entered", root / "pause"
     detector = build / "watchtower-vision"
     detector.write_text(f"""#!{sys.executable}
@@ -96,6 +101,7 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     key, camera = device["credential"], device["camera_id"]
     request("/v1/diagnostics", 404, token=key, gateway=True)
     request("/v1/diagnostics", 401, token=key)
+    request("/_capture/prepare", 404, {}, key)
     request("/v1/cameras", 200, {"id":camera, "action":"approve"}, admin)
     request("/v1/cameras", 200, {"id":camera, "mode":"continuous"}, admin)
     request("/v1/storage", 200, {"object_enabled":1, "object_interval_ms":4000}, admin)
@@ -148,20 +154,24 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         lambda: request("/v1/storage", 200, {"object_enabled":0}, admin), 201
     )
     assert posted["recorded"] and posted["received_at"] <= reached_detector
-    expected = subprocess.run(["./build/watchtower-native", "jpeg", "[[0,0,1000,1000]]", "0"], cwd=checkout,
+    expected = subprocess.run([str(ROOT / "build" / "watchtower-native"), "jpeg", "[[0,0,1000,1000]]", "0"], cwd=checkout,
                               input=jpg, capture_output=True, check=True)
     masked = base64.b64decode(json.loads(expected.stdout)["jpeg"])
     assert request("/v1/live?camera=" + camera, 200, token=admin) == masked and masked != jpg
     assert not request("/v1/detectors", 200, token=admin)["metrics"]
     assert not any(row["kind"] == "object" for row in request("/v1/events", 200, token=admin)["events"])
     assert upload(1, 409)["error"] == "frame_sequence_reused"
+    time.sleep(.16)
+    ordinary = upload(2, 201)
+    assert ordinary["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) == masked
+    assert not request("/v1/detectors", 200, token=admin)["metrics"]
     request("/v1/storage", 200, {"object_enabled":1}, admin)
     time.sleep(.15)
     revoked, _ = change_during_sample(
-        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=2
+        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=3
     )
     assert revoked["error"] == "device_unavailable"
-    assert len(list((root / "media").glob("*.jpg"))) == 1
+    assert len(list((root / "media").glob("*.jpg"))) == 2
 
     ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
     narrow = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Rotated fixture", "source":"fixture"}, gateway=True)
