@@ -40,6 +40,8 @@ def station_bundle(candidate, commit, platform, arch):
         binary = bundle.extractfile(root + "/build/watchtower-native").read()
         actual_notices = {}
         for member in bundle.getmembers():
+            if not member.name.startswith(root + "/"):
+                continue
             relative = member.name.removeprefix(root + "/")
             if member.isfile() and (relative == "LICENSE" or relative.startswith("licenses/")):
                 if relative in actual_notices:

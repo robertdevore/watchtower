@@ -8,6 +8,8 @@ Use a clean tracked checkout and set up Go, Python 3, JDK 17, Android API 35, an
 
 The builder extracts Android source from the selected Git commit, verifies the APK and sideload ZIP, and checks each station archive's source revision, target, and digests. It reuses the configured development keystore or the checkout's existing development keystore when available. The candidate records the signer fingerprint and contains no signing key. Keep the candidate private until release authorization and physical acceptance are recorded.
 
+The candidate builder verifies the exact project license in the signed APK, sideload ZIP, and station archives. It checks the Android compiler notice in both Android artifacts and checks archived Go and module notices against the station manifest. Record the redistribution review before publishing. [Distribution and dependency license review](distribution-licenses.md)
+
 ## Acceptance evidence
 
 | Criterion | Evidence and release status |

@@ -38,7 +38,7 @@ Install JDK 17, Android SDK API 35, Build Tools 35.0.0 and Platform Tools. Insta
 scripts/build-android
 ```
 
-The build runs the camera capability selection tests on the JDK and produces `build/watchtower-camera.apk` and `build/watchtower-camera-sideload.zip`. The ZIP contains the same APK, an installation guide, the MIT license, and `verification.json` with the APK and signer SHA-256 digests, signature schemes, package version, SDK levels, and declared permissions.
+The build runs the camera capability selection tests on the JDK and produces `build/watchtower-camera.apk` and `build/watchtower-camera-sideload.zip`. The signed APK contains the MIT license and D8 compiler notice at `assets/LICENSE` and `assets/LICENSE-R8`. The ZIP contains the same APK, an installation guide, readable copies of both notices, and `verification.json` with the APK and signer SHA-256 digests, signature schemes, package version, SDK levels, and declared permissions.
 
 Verify an extracted or transferred APK with the digests supplied through a trusted channel:
 
