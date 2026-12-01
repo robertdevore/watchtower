@@ -59,7 +59,7 @@ An exploratory Kujo 1.10.0 loopback probe ran 2,400 requests against a JSON-only
 
 ## LAN Vision worker trials
 
-The station can run scheduled LAN Vision samples in bounded native workers. The default remains inline processing. Set `WATCHTOWER_FRAME_WORKERS=2` before the benchmark to measure the two-worker configuration on the same checkout.
+The station can run scheduled LAN Vision samples in bounded native workers. The default remains inline processing. Set `WATCHTOWER_FRAME_WORKERS=2` before the benchmark to measure the two-worker configuration on the same checkout. Receipts in this section predate gateway normalization of ordinary worker-mode frames.
 
 In the initial ten-minute trial, sending every LAN frame through native preparation produced rejected fixture uploads. In the follow-up at `1ad1a11`, only frames due for Vision used native workers. A fixture client timed out after six seconds waiting for a TLS frame response. Both attempts exited before producing complete benchmark receipts. The host ran other compute-heavy workloads during the follow-up, so the trial cannot identify the cause of the timeout or isolate the throughput effect. The sustained combined-workload gate remains open. The benchmark now records per-camera transport errors, acknowledgment totals and the station's independent accepted count, and writes its receipt before failing transport or recovery checks.
 
@@ -93,3 +93,11 @@ The final minute accepted 186 frames inline and 199 with workers from 240 offere
 At `3e71a5f`, two Vision workers and two generated feeds used the same 4 FPS combined target. Uploads continued while the separate viewer checked each sampled frame. The station retained 2,315 of 2,400 scheduled slots (3.851 FPS). The clients skipped 84 slots and recorded one `camera_frame_rate_limited` response. The final minute retained 205 of 240 slots. The independent station total matched the client acknowledgments.
 
 Upload acknowledgment p95 was 714 ms. Of 232 live attempts, 154 matched the exact frame and 78 returned a newer frame. The matched samples had a p95 of 1,028 ms. There were no stale or busy live samples, upload or live transport errors, gateway busy responses, or failed Vision attempts. The station recorded outage and recovery. The reconnected frame matched in 1.60 seconds. The harness exited with a capture gate failure because one submission was rejected. The run also missed the full scheduled target. [Independent sampling receipt](benchmarks/intel-mac-2026-11-30-independent-live-soak.json)
+
+## Worker-mode gateway JPEG normalization
+
+At `a74f328`, the native gateway used the existing ingress limit to normalize ordinary LAN JPEGs and reserved its Vision slots for frames scheduled for inference. The station issued capture policy without receiving the JPEG and rechecked the credential, sequence, and policy in the recording transaction. The worker fixture accepted a regular frame with the station JPEG subprocess intentionally disabled. It also checked mask changes and credential revocation during Vision sampling. Inline remains the default.
+
+The 30-second two-worker smoke retained 118 of 120 slots. The ten-minute two-worker run retained 2,172 of 2,400 (3.614 FPS). All 2,172 submitted frames were accepted and the station count matched, but the clients skipped 228 slots. The final minute retained 164 of 240. Upload acknowledgment p50 was 214 ms and p95 was 898 ms. All 218 live samples matched the acknowledged frame, with p95 at 1,188 ms. CPU averaged 72.3% of one logical core. The gateway recorded no busy or upstream errors and all 282 Vision attempts succeeded. The reconnected frame matched in 1.76 seconds.
+
+The earlier independent-sampling worker run retained 2,315 frames at 58.8% CPU. Shared host conditions and sequential execution limit attribution. The new worker path showed no sustained throughput improvement on these runs. The 4 FPS target remains open. [Gateway normalization receipt](benchmarks/intel-mac-2026-11-30-staged-lan-soak.json)
