@@ -23,6 +23,7 @@
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
 - Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.
 - Improved keyboard focus through Command sign-in, sign-out, and access-token rejection.
+- Added recording filesystem capacity and read-only status, average station CPU and peak resident memory to administrative diagnostics.
 - Added targeted repair of indexed recordings from a verified backup.
 - Added offline recording reconciliation with private batches and receipts for unindexed JPEGs and interrupted writes.
 - Added dedicated recording-volume binding, deferred removal receipts, and retention rollback on failed writes.

@@ -7,7 +7,7 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 | Boundary | Implementation and reason |
 | --- | --- |
 | Camera enrollments and recording | Kujo HTTP upload preflight, private spooling, SQLite and SHA-256 own authorization, normalized media lineage and retention. |
-| Dedicated recording volume | Kujo owns recording policy and the SQLite removal journal. Go verifies the mounted directory's identity and publishes or removes files relative to its opened descriptor. Offline reconciliation moves eligible leftovers into a private batch under the same station lock. |
+| Dedicated recording volume | Kujo owns recording policy and the SQLite removal journal. Go verifies the mounted directory's identity and publishes or removes files relative to its opened descriptor. Offline reconciliation moves eligible leftovers into a private batch under the same station lock. Capacity comes from the validated recording filesystem. Kujo measures station process CPU and memory directly. |
 | Network listeners | Go terminates device TLS ingress and viewer Relay TLS with a fixed route allowlist. The Kujo routed service stays on loopback. |
 | Camera protocols and JPEG processing | Go uses OS socket controls for scoped discovery, performs ONVIF and HTTP camera I/O, and decodes and masks JPEGs. FFmpeg handles RTSP, local playback sources, platform webcam access and H.264 clip conversion through its tested executable. |
 | Android capture | Java uses Android Camera2, foreground lifecycle, and the Android Keystore and TLS APIs for the handset's pairing and video submission. |
@@ -24,14 +24,14 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 
 ## Measured source composition
 
-Counts are from tracked runtime and test files at `823653d`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher. Bash includes the extensionless launch and build scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from tracked runtime and test files at `a15d980`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher. Bash includes the extensionless launch and build scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
-| Kujo | 29 | 4,403 |
-| Go | 26 | 3,901 |
-| JavaScript | 6 | 2,875 |
-| Python | 11 | 2,389 |
+| Kujo | 29 | 4,433 |
+| Go | 29 | 3,968 |
+| JavaScript | 6 | 2,891 |
+| Python | 11 | 2,404 |
 | Java | 4 | 875 |
 | Bash | 7 | 513 |
 | Swift | 1 | 145 |
@@ -39,4 +39,4 @@ Counts are from tracked runtime and test files at `823653d`. Physical lines incl
 | SQL | 1 | 43 |
 | HTML | 1 | 37 |
 | XML | 1 | 16 |
-| **Total** | **88** | **15,321** |
+| **Total** | **91** | **15,449** |

@@ -68,6 +68,10 @@ The reporting routes require administrator access, including for redacted export
 
 For a PackWrite review, export `format: "packwrite"` as `MEGA_PROMPT.md` into a private working directory. Review the brief and choose a local model or the offline fixture seam before invoking PackWrite there. Watchtower prepares the brief. PackWrite is an optional consumer with its own provider and transmission settings.
 
+## Station resource diagnostics
+
+The administrator’s `GET /v1/diagnostics` includes `media_filesystem` with `total_bytes`, `used_bytes`, `available_bytes` and `read_only`. The field is null when the bound volume or its capacity counters are unavailable. `station_process` supplies `average_cpu_percent_one_core` since startup and `peak_rss_bytes` for the Kujo process. Each reading can be null when unavailable.
+
 ## Camera adapter contract
 
 1. Obtain an administrator-issued five-minute ticket.
