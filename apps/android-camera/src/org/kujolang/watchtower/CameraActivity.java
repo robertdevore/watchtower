@@ -37,11 +37,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.net.ssl.SSLException;
 
 public final class CameraActivity extends Activity implements TextureView.SurfaceTextureListener {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean();
     private final AtomicLong sequence = new AtomicLong();
+    private final Handler startupRetry = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Long> acknowledgments = new ArrayDeque<>();
     private volatile int generation;
     private volatile boolean streaming;
@@ -240,10 +242,19 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         String configuredCredential = credential;
         enterDedicatedMode();
         state.setText("Checking pairing…");
+        awaitStation(run, configuredLink, configuredCredential, CaptureStartup.FIRST_RETRY_MS);
+    }
+
+    private void awaitStation(int run, DeviceLink configuredLink, String configuredCredential, long delay) {
         network.execute(() -> {
+            if (run != generation) return;
             try {
                 DeviceLink.Reply reply = configuredLink.post("/v1/device/status", configuredCredential,
                         "application/json", new byte[]{'{', '}'}, new LinkedHashMap<>());
+                if (CaptureStartup.retryableStatus(reply.status())) {
+                    retryStation(run, configuredLink, configuredCredential, delay);
+                    return;
+                }
                 String pairing = reply.status() == 200 ? reply.json().optString("state") : "";
                 if (!"active".equals(pairing)) {
                     runOnUiThread(() -> {
@@ -253,15 +264,35 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                     });
                     return;
                 }
-                sequence.set(reply.json().getLong("sequence"));
+                long initialSequence = reply.json().getLong("sequence");
                 runOnUiThread(() -> {
                     if (run != generation) return;
+                    sequence.set(initialSequence);
                     showPairing("Approved");
                     openCamera(run, configuredLink, configuredCredential);
                 });
             } catch (Exception error) {
-                runOnUiThread(() -> { if (run == generation) stopCapture("Connection unavailable · Check the server and network"); });
+                if (CaptureStartup.retryableFailure(error)) {
+                    retryStation(run, configuredLink, configuredCredential, delay);
+                } else if (error instanceof SSLException) {
+                    fail(run, "Secure connection failed · Check the server certificate and fingerprint");
+                } else {
+                    fail(run, "Could not check pairing · Check the server address");
+                }
             }
+        });
+    }
+
+    private void retryStation(int run, DeviceLink configuredLink, String configuredCredential, long delay) {
+        runOnUiThread(() -> {
+            if (run != generation) return;
+            state.setText("Waiting for Watchtower · Camera off");
+            connection.setText("Retrying in " + (delay / 1000) + (delay == 1000 ? " second" : " seconds"));
+            startupRetry.postDelayed(() -> {
+                if (run == generation) {
+                    awaitStation(run, configuredLink, configuredCredential, CaptureStartup.nextRetry(delay));
+                }
+            }, delay);
         });
     }
 
@@ -599,6 +630,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
 
     private void stopCapture(String reason) {
         generation++;
+        startupRetry.removeCallbacksAndMessages(null);
         streaming = false;
         if (start != null) {
             state.setText(reason);
