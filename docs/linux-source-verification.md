@@ -1,0 +1,23 @@
+# Linux source verification
+
+On December 1, 2026, Watchtower source commit `d6fb4f08b6de61193800cdcf48a3fdbdf3f66b63` passed a core installation and recovery test on Ubuntu 24.04.5 LTS, Linux x86-64. The disposable container ran under a non-root account with a read-only root filesystem, writable tmpfs, and only loopback networking. FFmpeg and ffprobe were absent.
+
+The test checked Go 1.23.12, Kujo 1.10.0, OpenSSL 3.0.13, and an empty Go module cache populated from a read-only file proxy. The Go release archive and Kujo Linux x64 release archive matched their published SHA-256 digests. The native adapter passed Go tests, vet, module verification, and a source build. [Go releases](https://go.dev/dl/) · [Kujo 1.10.0 release](https://github.com/kujolang/kujo/releases/tag/v1.10.0)
+
+The [core install fixture](../tests/core_install.py) verified station preflight, confirmed snapshot and MJPEG camera probes, Command page delivery, doctor, TLS camera enrollment, and continuous recording. Live and historical JPEGs matched the retained file. The fixture then verified an offline backup, restored it to a new directory, and checked the recorded JPEG again over HTTP from the restored station.
+
+The normalized fixture playback SHA-256 was `243d76a71328338e9bd12fad163b205555ec9ee9b340e9537cb4a7f824e49b70`. Running the same fixture on Intel macOS produced the same digest.
+
+## Reproduce locally
+
+Use a clean checkout with the station build dependencies and Python 3. Supply a generated or otherwise authorized JPEG, up to 1 MiB, from outside the station. The script creates and removes its own temporary station and backup directories.
+
+```sh
+./watchtower preflight station
+(cd adapters/native && go test ./... && go vet ./... && go mod verify)
+scripts/build-native
+python3 tests/preflight.py
+python3 tests/core_install.py /absolute/synthetic.jpg
+```
+
+Physical V4L2 cameras, removable-media interruption and recovery, Linux motion and sustained-workload performance, and other Linux distributions and architectures await testing.

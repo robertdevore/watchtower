@@ -4,7 +4,7 @@ A local-first camera station powered by Kujo. Enroll an authorized camera, watch
 
 ## Run locally
 
-Install Kujo 1.10.0, Go 1.23 or newer, Bash, and OpenSSL. macOS Intel is the verified development environment. Install FFmpeg for file, RTSP, and webcam adapters, the synthetic demo, or H.264 clip export. Run `./watchtower preflight media` to check the optional encoders.
+Install Kujo 1.10.0, Go 1.23 or newer, Bash, and OpenSSL. Core source installation passed on Intel macOS and Ubuntu 24.04 x86-64. Install FFmpeg for file, RTSP, and webcam adapters, the synthetic demo, or H.264 clip export. Run `./watchtower preflight media` to check the optional encoders.
 
 ```sh
 ./watchtower preflight station

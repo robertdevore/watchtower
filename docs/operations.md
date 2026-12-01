@@ -128,7 +128,7 @@ Binding stays local to the station and its recording volume. To replace a bound 
 | HTTP JPEG snapshots | Adapter accepts explicit private-IP HTTP(S) URLs without redirects. Hardware verification pending. |
 | MJPEG and RTSP | Adapters supplied for operator-authorized private endpoints without embedded credentials. Hardware and authentication variants remain unverified. |
 | USB or built-in camera | AVFoundation on macOS and V4L2 on Linux adapters supplied. Actual webcam verification pending. |
-| Linux | Intended for Kujo core and native adapters. Full platform run pending. |
+| Linux | Ubuntu 24.04 x86-64 passed source build, loopback TLS capture, JPEG playback and offline backup and restore in an isolated container. Physical V4L2, physical media, and other distributions and architectures await testing. [Linux verification](linux-source-verification.md) |
 | Windows and iOS | No supported station or camera app in this build. |
 | ONVIF, WebRTC, remote viewing | Read-only ONVIF Media v1 and Media2 and private Relay passed local fixtures. See the device and transport guides for physical verification limits. WebRTC remains open. |
 

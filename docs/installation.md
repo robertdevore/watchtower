@@ -1,6 +1,6 @@
 # Install or upgrade Watchtower
 
-The source build runs a Kujo station, a small native media and TLS adapter, and browser-based Command. Use an unprivileged station account and storage that supports private file modes, file locking, and durable writes. Intel macOS is the verified host. Linux adapter builds are supported by the source and still need an end-to-end platform run. See the [compatibility and operator guide](operations.md#compatibility).
+The source build runs a Kujo station, a small native media and TLS adapter, and browser-based Command. Use an unprivileged station account and storage that supports private file modes, file locking, and durable writes. The core source install passed on Intel macOS and Ubuntu 24.04 x86-64. See the [Linux verification report](linux-source-verification.md) and [compatibility and operator guide](operations.md#compatibility).
 
 ## Station
 
