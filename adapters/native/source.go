@@ -25,10 +25,11 @@ type sourceConfig struct {
 	Kind       string `json:"kind"`
 	Input      string `json:"input"`
 	Credential string `json:"credential"`
+	AuthFile   string `json:"auth_file,omitempty"`
 }
 
 func source(path, core string) error {
-	document, err := os.Open(path)
+	document, err := readPrivate(path)
 	if err != nil {
 		return errors.New("could not open source configuration")
 	}
@@ -40,7 +41,7 @@ func source(path, core string) error {
 	var config sourceConfig
 	parser := json.NewDecoder(io.LimitReader(document, 4097))
 	parser.DisallowUnknownFields()
-	if err := parser.Decode(&config); err != nil || !validCredential(config.Credential) {
+	if err := parser.Decode(&config); err != nil || parser.Decode(new(any)) != io.EOF || !validCredential(config.Credential) {
 		return errors.New("source configuration is invalid")
 	}
 	isHTTP := config.Kind == "snapshot" || config.Kind == "mjpeg"
@@ -103,11 +104,10 @@ func source(path, core string) error {
 
 	var cameraClient *http.Client
 	if isHTTP {
-		endpoint, err := url.Parse(config.Input)
-		if err != nil || !authorizedLocalURL(endpoint, "http", "https") {
-			return errors.New("use an authorized HTTP or HTTPS camera URL with a private IP and no embedded credentials")
+		cameraClient, err = cameraHTTPClient(config.Input, config.AuthFile)
+		if err != nil {
+			return err
 		}
-		cameraClient = &http.Client{CheckRedirect: rejectRedirect, Transport: &http.Transport{ResponseHeaderTimeout: 4 * time.Second}}
 	}
 	delay := time.Second
 	var delivered int
@@ -190,8 +190,14 @@ func initialSequence(ctx context.Context, client *http.Client, base, credential 
 
 func authorizedLocalURL(uri *url.URL, schemes ...string) bool {
 	address, err := netip.ParseAddr(uri.Hostname())
-	if err != nil || !(address.IsPrivate() || address.IsLoopback()) || uri.User != nil || uri.RawQuery != "" || uri.Fragment != "" {
+	if err != nil || !(address.IsPrivate() || address.IsLoopback()) || uri.User != nil || uri.ForceQuery || uri.RawQuery != "" || uri.Fragment != "" {
 		return false
+	}
+	if port := uri.Port(); port != "" {
+		value, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || value == 0 {
+			return false
+		}
 	}
 	for _, scheme := range schemes {
 		if uri.Scheme == scheme {
@@ -202,6 +208,9 @@ func authorizedLocalURL(uri *url.URL, schemes ...string) bool {
 }
 
 func (config sourceConfig) ffmpegArgs() ([]string, error) {
+	if config.AuthFile != "" {
+		return nil, errors.New("camera credential files are currently supported for HTTPS snapshots and MJPEG")
+	}
 	prelude := []string{"-hide_banner", "-nostdin", "-loglevel", "error"}
 	switch config.Kind {
 	case "file":

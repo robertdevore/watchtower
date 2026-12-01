@@ -173,6 +173,14 @@ func gateway(bind, upstream, cert, key string) error {
 func main() {
 	var err error
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "camera-adapters":
+		err = cameraAdapters()
+	case len(os.Args) >= 2 && os.Args[1] == "camera-probe":
+		err = cameraProbeCommand(os.Args[2:])
+	case len(os.Args) >= 2 && os.Args[1] == "onvif":
+		err = onvifCommand(os.Args[2:])
+	case len(os.Args) >= 2 && os.Args[1] == "discovery":
+		err = discoveryCommand(os.Args[2:])
 	case len(os.Args) >= 2 && os.Args[1] == "model":
 		err = modelCommand(os.Args[2:])
 	case len(os.Args) == 2 && os.Args[1] == "floor-plan":
