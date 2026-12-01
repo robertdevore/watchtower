@@ -31,6 +31,30 @@ The archive and its SHA-256 file are written to `build/`. Use `--output-dir /abs
 
 For unattended operation under the station account, generate a service definition from the unpacked bundle. [Run under systemd or launchd](station-bundle.md#run-under-a-local-service-manager)
 
+## Install a source snapshot through Kennel
+
+Kennel 1.2.1 can install the manifest from an exact, tracked Watchtower source snapshot. Use new empty directories for the snapshot and the consumer project. Select the reviewed Watchtower commit before installing.
+
+```sh
+snapshot=/absolute/watchtower-source
+consumer=/absolute/watchtower-kennel-project
+mkdir -p "$snapshot" "$consumer"
+git -C /absolute/watchtower-checkout archive WATCHTOWER_COMMIT | tar -xf - -C "$snapshot"
+cd "$consumer"
+kennel init --name watchtower-local
+kennel add "file:$snapshot" --alias watchtower
+kennel install
+kennel validate
+cd kennel_packages/watchtower
+scripts/build-native
+export WATCHTOWER_DATA=/absolute/private/watchtower-data
+./watchtower preflight station
+./watchtower init
+./watchtower start
+```
+
+Keep the source snapshot at the path recorded in the consumer lockfile. The reviewed commit identifies its contents. Keep private state and backups outside the installed package tree because Kennel can replace that tree on reinstall. Install the Kujo runtime and Go toolchain before building. An offline native build needs the pinned Go dependencies cached locally. Android installers and the compiled station archives are distributed separately. [Kennel source workflows](https://github.com/kujolang/kennel#quick-start)
+
 ## Android camera
 
 Install JDK 17, Android SDK API 35, Build Tools 35.0.0 and Platform Tools. Install the versioned packages with the official SDK tools and set `ANDROID_HOME` to that SDK. The platform-tools `adb` command is needed for supervised USB installation. [Android SDK package setup](https://developer.android.com/tools/sdkmanager) · [ADB documentation](https://developer.android.com/tools/adb)
