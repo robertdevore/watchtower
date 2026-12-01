@@ -280,7 +280,7 @@ os._exit(0)
                     assert response.read() == evidence["bytes"]
                 else:
                     assert json.load(response)["state"] == "active"
-        verify_camera_retention(base, restored, new_admin, evidence["bytes"])
+        verify_camera_retention(base, restored, new_admin, evidence["bytes"], restored_env)
     finally:
         if station_service.poll() is None:
             station_service.terminate()
@@ -342,12 +342,17 @@ os._exit(0)
     print("Offline backup, restore and storage reconciliation passed")
 
 
-def verify_camera_retention(base, restored, token, jpeg):
-    def post(path, fields):
+def verify_camera_retention(base, restored, token, jpeg, env):
+    def post(path, fields, expected=200):
         request = urllib.request.Request(base + path, data=json.dumps(fields).encode(), headers={
             "Authorization": "Bearer " + token, "Content-Type": "application/json",
         })
-        with urllib.request.urlopen(request, timeout=6) as response:
+        try:
+            response = urllib.request.urlopen(request, timeout=6)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            assert response.status == expected
             return json.load(response)
 
     short, extended, inherited = (token_urlsafe(16) for _ in range(3))
@@ -392,6 +397,44 @@ def verify_camera_retention(base, restored, token, jpeg):
             else:
                 assert indexed == (1,) and path.read_bytes() == jpeg
     print("Camera retention expired only the eligible unprotected recording")
+
+    protected = frames[1][0]
+    removable, camera, timestamp, _ = frames[2]
+    endpoint = "/v1/recordings/delete"
+    assert post(endpoint, {"id": removable, "confirm": 1}, 400)["error"] == "recording_delete_confirmation_required"
+    assert post(endpoint, {"id": protected, "confirm": True}, 409)["error"] == "recording_protected"
+    refused = subprocess.run(["./watchtower", "delete-recording", removable], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert refused.returncode != 0 and "recording_delete_confirmation_required" in refused.stdout
+    event = token_urlsafe(16)
+    with sqlite3.connect(restored / "state.sqlite") as database:
+        database.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES (?,?,?,?,'motion','{}')",
+                         (event, camera, timestamp, removable))
+    post("/v1/events/retention", {"id": event, "retention_hours": 48})
+
+    media = restored / "media"
+    detached = restored / "detached-media-fixture"
+    media.rename(detached)
+    try:
+        deleted = json.loads(command("./watchtower", "delete-recording", removable, "--confirm",
+                                     env=env, capture_output=True, text=True).stdout)
+        assert deleted == {"id": removable, "deleted": True, "media_removal_pending": True}
+        post("/v1/maintenance", {})
+        assert (detached / (removable + ".jpg")).exists()
+    finally:
+        detached.rename(media)
+    post("/v1/maintenance", {})
+    assert post(endpoint, {"id": removable, "confirm": True}) == {
+        "id": removable, "deleted": True, "media_removal_pending": False,
+    }
+    assert not (media / (removable + ".jpg")).exists()
+    assert (media / (protected + ".jpg")).read_bytes() == jpeg
+    with sqlite3.connect(restored / "state.sqlite") as database:
+        assert database.execute("SELECT 1 FROM frames WHERE id=?", (removable,)).fetchone() is None
+        assert database.execute("SELECT 1 FROM event_recording_retention WHERE event_id=?", (event,)).fetchone() is None
+        assert database.execute("SELECT frame_id FROM events WHERE id=?", (event,)).fetchone() == (removable,)
+        assert database.execute("SELECT count(*) FROM audit WHERE action=?", ("recording_deleted:" + removable,)).fetchone() == (1,)
+        assert database.execute("SELECT bytes=(SELECT sum(bytes) FROM frames) FROM media_totals").fetchone() == (1,)
+    print("Manual deletion preserved protected footage and retried pending file removal after volume recovery")
 
 
 def verify_backup_rejects_live_camera_state(backup, env, frame_id):
@@ -618,6 +661,7 @@ def run(service, root, core, gateway, env, black, motion):
     camera, key = device["camera_id"], device["credential"]
     assert request("/v1/device/status", 200, {}, key, True)["state"] == "pending"
     request("/v1/recordings", 401, key=key)
+    request("/v1/recordings/delete", 401, {"id": "A" * 22, "confirm": True}, key)
 
     def submit(seq, jpg, code=201, health=None):
         return request("/v1/device/frame", code, jpg, key, True, {

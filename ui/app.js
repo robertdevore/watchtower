@@ -469,6 +469,17 @@ async function recordings(id) {
   const evidence = element('output');
   let rows = [];
   let playing = 0;
+  let displayedFrame = null;
+  let protectionButton = null;
+  let deleteButton = null;
+  function setDisplayedFrame(frame) {
+    displayedFrame = frame;
+    if (deleteButton) deleteButton.hidden = !frame || Boolean(frame.protected);
+    if (protectionButton) {
+      protectionButton.hidden = !frame;
+      protectionButton.textContent = frame?.protected ? 'Unprotect frame' : 'Protect frame';
+    }
+  }
   const stopPlayback = () => { playing++; clearTimeout(playbackTimer); };
   async function show(index) {
     const serial = ++playbackRequest;
@@ -480,9 +491,15 @@ async function recordings(id) {
       if (!current(id) || serial !== playbackRequest) return;
       paint(img, blob);
       slider.value = index;
+      setDisplayedFrame(frame);
       time.textContent = 'Historical · ' + localTime(frame.received_at);
     } catch (error) {
-      if (current(id) && serial === playbackRequest) { clearImage(img); time.textContent = 'Historical frame unavailable'; message(error.message); }
+      if (current(id) && serial === playbackRequest) {
+        clearImage(img);
+        setDisplayedFrame(null);
+        time.textContent = 'Historical frame unavailable';
+        message(error.message);
+      }
     }
   }
   async function play(index, run) {
@@ -519,18 +536,40 @@ async function recordings(id) {
         urls.delete(url);
       }, 30000);
     }));
-  if (isAdministrator()) controls.append(action('Protect frame', async () => {
-      const frame = rows[Number(slider.value)];
+  if (isAdministrator()) {
+    protectionButton = action('Protect frame', async () => {
+      const frame = displayedFrame;
       if (!frame) return;
-      await request('evidence', {id: frame.id, protected: 1});
-      evidence.textContent = 'Frame protected from automatic retention.';
-    }));
+      const protect = frame.protected ? 0 : 1;
+      if (!protect && !window.confirm('Remove protection from this recording?')) return;
+      await request('evidence', {id: frame.id, protected: protect});
+      frame.protected = protect;
+      if (current(id) && displayedFrame === frame) {
+        setDisplayedFrame(frame);
+        evidence.textContent = protect ? 'Frame protected from automatic retention.' : 'Frame protection removed.';
+      }
+    });
+    deleteButton = action('Delete displayed frame', async () => {
+      stopPlayback();
+      const frame = displayedFrame;
+      if (!frame || frame.protected) return;
+      if (!window.confirm('Permanently delete the displayed recording from ' + localTime(frame.received_at) + '?')) return;
+      playbackRequest++;
+      const result = await request('recordings/delete', {id: frame.id, confirm: true});
+      if (!current(id)) return;
+      await load();
+      if (current(id)) message(result.media_removal_pending ? 'Recording removed from playback. File removal is queued.' : 'Recording deleted.');
+    });
+    setDisplayedFrame(null);
+    controls.append(protectionButton, deleteButton);
+  }
   player.append(time, feed, controls, evidence);
   player.hidden = true;
   async function load() {
     stopPlayback();
     playbackRequest++;
     clearImage(img);
+    setDisplayedFrame(null);
     player.hidden = true;
     const search = new URLSearchParams();
     if (camera.value) search.set('camera', camera.value);

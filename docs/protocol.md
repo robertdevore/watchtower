@@ -14,6 +14,7 @@ Management requests carry the installation's administrator bearer credential and
 | Current JPEG | GET `/v1/live?camera=ID` |
 | Recording metadata | GET `/v1/recordings?camera=ID&since=MS&before=MS` |
 | Exact normalized JPEG | GET `/v1/recordings/frame?id=ID` |
+| Confirmed removal of a retained frame | POST `/v1/recordings/delete` |
 | Observations and alert acknowledgement | GET `/v1/events?since=MS&before=MS`, POST `/v1/events/ack` |
 | Frame verification and protection | GET `/v1/evidence?id=ID`, POST `/v1/evidence` |
 | Properties | GET and POST `/v1/properties` |
@@ -27,6 +28,8 @@ Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. 
 For camera configuration, `retention_hours` accepts an integer from 1 to 8,760, or `null` to inherit the station setting. Omitting it preserves the camera's existing policy. The full administrator camera list returns the stored override. The byte quota and protected-recording behavior apply across all cameras.
 
 An administrator can POST `{"id":"EVENT_ID","retention_hours":48}` to `/v1/events/retention` to set the age limit of that event's retained, same-camera frame. Send `null` to clear that event's override. The administrator event list reports the individual override. For a shared frame, the longest explicit override controls age expiry. The fallback follows the camera or station policy.
+
+An administrator can POST `{"id":"FRAME_ID","confirm":true}` to `/v1/recordings/delete` on the station. Protected recordings return HTTP 409. A successful response includes `id`, `deleted` and `media_removal_pending`. The station removes the recording from the index and records an audit entry in one transaction. Maintenance retries queued file removal, including when the recording volume reconnects. Repeating a confirmed request returns its current removal status while the 90-day audit entry is retained.
 
 ### Activity findings
 

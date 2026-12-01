@@ -126,6 +126,8 @@ In **Cameras**, open **Configure recording and regions** to set an individual ca
 
 In **Events**, open **Recording retention** on an event with retained footage to set the age limit for its linked frame. A blank field clears the event policy. When multiple events link to the same frame, the longest explicit event policy applies. With no explicit event policy, the camera or station setting determines expiry. Age is measured from the frame's receipt, so reducing a limit can make the recording eligible at the next retention pass. The shared quota and evidence protection apply to event-linked footage.
 
+Administrators can select a recording in **Timeline**, choose **Delete displayed frame**, and confirm the timestamp. A protected frame requires a separate **Unprotect frame** confirmation first. From the station CLI, run `./watchtower delete-recording FRAME --confirm`. Successful deletion removes that frame from playback immediately. If file removal is queued, the station retries during maintenance. Existing backups and exports retain their copies.
+
 Stop the station before running manual `backup create` or the offline storage check. Use the [bounded online workflow](workflows.md#scheduled-backup) for scheduled small-station backups. Watchtower locks the data directory so either operation will refuse an active station, even if it is listening on another port. Use absolute paths with an existing parent and a new destination. These commands copy validated state into a private directory before publishing it.
 
 ```sh

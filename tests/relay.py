@@ -83,6 +83,7 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         historical = {}
         assert relayed("/v1/recordings/frame?id=" + frame, 200, review["token"], response_headers=historical) == footage
         assert "x-watchtower-live-remaining-ms" not in historical
+        relayed("/v1/recordings/delete", 404, review["token"], {"id": frame, "confirm": True})
         relayed("/v1/recordings/frame?id=" + other_frame, 404, review["token"])
         answer = relayed("/v1/analyst", 200, review["token"], {"question": "Show motion last 24 hours"})
         assert any(item["recording_id"] == frame for item in answer["evidence"])

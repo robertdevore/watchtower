@@ -12,6 +12,7 @@ acceptance_criteria:
   - "An explicitly bound recording volume keeps its index and pending removals during detachment or mismatch. Failed capture rolls back retention changes, and recovery resumes normal ingest and portable backups."
   - "Scheduled LAN Vision samples use bounded native workers. The station rechecks device authorization, sequence, and pixel privacy policy before saving a prepared frame."
   - "Indexed frame-byte accounting stays consistent through retention, transaction rollback, schema upgrade, and backup pruning."
+  - "An administrator can confirm removal of an unprotected retained recording. The index and audit update atomically, and physical removal retries after the recording volume recovers."
   - "Intel Mac fixture profiles report process and storage use, ingest and live latency, retained throughput, detection, outage recovery, and missed capture slots with measured workload limits."
   - "The source install provides local dependency and platform preflight checks, a signed development APK build, and instructions for upgrade and rollback."
   - "Optional Relay binds an explicit private listener, checks the approved peer CIDR and TLS host, and serves only camera-scoped viewing to valid viewer grants."

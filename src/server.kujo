@@ -549,6 +549,11 @@ func media_online() {
     } except error { return false }
 }
 
+func queue_media_removal(db, id, now) {
+    db_execute(db, "INSERT OR IGNORE INTO media_purge(id,queued_at) VALUES(?,?)", [id, now])
+    db_execute(db, "DELETE FROM frames WHERE id=?", [id])
+}
+
 func expire(db, now, limits, reserve, online) {
     mut bytes := stored_bytes(db)
     if !online { return bytes + reserve <= limits["quota_bytes"] }
@@ -556,8 +561,7 @@ func expire(db, now, limits, reserve, online) {
     mut removed := 0
     for frame in candidates {
         if frame["expired"] == 1 || bytes + reserve > limits["quota_bytes"] {
-            db_execute(db, "INSERT OR IGNORE INTO media_purge(id,queued_at) VALUES(?,?)", [frame["id"], now])
-            db_execute(db, "DELETE FROM frames WHERE id=?", [frame["id"]])
+            queue_media_removal(db, frame["id"], now)
             bytes -= frame["bytes"]
             removed += 1
         }
@@ -1177,6 +1181,26 @@ func protect(db, req) {
     db_execute(db, "UPDATE frames SET protected=? WHERE id=?", [protection, id])
     audit(db, null, "evidence_protection_changed")
     return json(200, {"id": id, "protected": protection == 1})
+}
+
+func delete_recording(db, req) {
+    let data := read_json_limited(req, 2048)
+    let id := field(data, "id", "")
+    if !valid_id(id) { return problem(400, "invalid_frame") }
+    let confirmed := field(data, "confirm", false)
+    if type_of(confirmed) != "bool" || !confirmed { return problem(400, "recording_delete_confirmation_required") }
+    let deletion := "recording_deleted:" + id
+    let frame := one(db, "SELECT camera_id,protected FROM frames WHERE id=? AND recorded=1", [id])
+    if frame == null {
+        if one(db, "SELECT 1 FROM audit WHERE action=? LIMIT 1", [deletion]) == null {
+            return problem(404, "recording_unavailable")
+        }
+    } else {
+        if frame["protected"] == 1 { return problem(409, "recording_protected") }
+        queue_media_removal(db, id, current_timestamp())
+        audit(db, frame["camera_id"], deletion)
+    }
+    return json(200, {"id":id,"deleted":true,"media_removal_pending":one(db,"SELECT id FROM media_purge WHERE id=?",[id]) != null})
 }
 
 let alert_kinds := ["motion", "object", "zone", "package", "camera_offline", "recording_failure", "storage", "battery", "thermal", "finding", "summary"]
@@ -2291,6 +2315,7 @@ server = server.route("GET", "/v1/zones", admin_route(zone_diagnostics, false))
 server = server.route("GET", "/v1/live", viewer_route(live, ""))
 server = server.route("GET", "/v1/recordings", viewer_route(recordings, "recordings"))
 server = server.route("GET", "/v1/recordings/frame", viewer_route(historical, "recordings"))
+server = server.route("POST", "/v1/recordings/delete", admin_route(delete_recording, true))
 server = server.route("POST", "/v1/analyst", viewer_route(ask_analyst, "recordings"))
 server = server.route("GET", "/v1/events", viewer_route(event_list, "recordings"))
 server = server.route("GET", "/v1/events/feed", viewer_route(event_feed, "recordings"))

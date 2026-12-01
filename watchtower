@@ -54,6 +54,7 @@ Watchtower commands
   cameras | camera JSON    List or configure cameras
   zones CAMERA_ID          Read current zone schedule and sample diagnostics
   recordings | events     Read recent recordings or events
+  delete-recording ID --confirm  Delete one unprotected recorded frame
   acknowledge JSON         Acknowledge an event
   alerts | alert JSON      List, acknowledge, resolve, or mark alerts as false positives
   alert-webhook URL --confirm  Forward new alert notices to an approved loopback receiver

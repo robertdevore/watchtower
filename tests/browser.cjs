@@ -104,6 +104,43 @@ async function liveFreshnessFixture(page) {
   }
 }
 
+async function recordingDeletionFixture(page) {
+  const protectedFrame = {id: 'P'.repeat(22), received_at: 1000, protected: 1};
+  const removableFrame = {id: 'R'.repeat(22), received_at: 2000, protected: 0};
+  let frames = [removableFrame, protectedFrame];
+  const deletions = [];
+  await page.route(/\/v1\/recordings\?/, route => route.fulfill({json: {frames}}));
+  await page.route(/\/v1\/recordings\/frame\?id=/, route => route.fulfill({
+    contentType: 'image/png',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'),
+  }));
+  await page.route('**/v1/recordings/delete', route => {
+    deletions.push(route.request().postDataJSON());
+    frames = [protectedFrame];
+    return route.fulfill({json: {id: removableFrame.id, deleted: true, media_removal_pending: true}});
+  });
+  await page.goto(process.env.WATCHTOWER_BROWSER_URL);
+  const token = page.getByLabel('Access token');
+  await token.fill(process.env.WATCHTOWER_TEST_TOKEN);
+  await token.press('Enter');
+  await page.getByRole('button', {name: 'Timeline', exact: true}).click();
+  const unprotect = page.getByRole('button', {name: 'Unprotect frame'});
+  const remove = page.getByRole('button', {name: 'Delete displayed frame'});
+  await unprotect.waitFor();
+  assert.equal(await remove.count(), 0);
+  await page.getByLabel('Recorded frame').fill('1');
+  await remove.waitFor();
+  page.once('dialog', dialog => dialog.dismiss());
+  await remove.click();
+  assert.deepEqual(deletions, []);
+  page.once('dialog', dialog => dialog.accept());
+  await remove.click();
+  await page.getByText('Recording removed from playback. File removal is queued.', {exact: true}).waitFor();
+  assert.deepEqual(deletions, [{id: removableFrame.id, confirm: true}]);
+  await unprotect.waitFor();
+  assert.equal(await remove.count(), 0);
+}
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.WATCHTOWER_CHROME,
@@ -456,12 +493,15 @@ async function liveFreshnessFixture(page) {
     await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     assert.equal(await page.getByRole('button', {name: 'Verify evidence'}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Download frame'}).count(), 0);
+    assert.equal(await page.getByRole('button', {name: 'Delete displayed frame'}).count(), 0);
     await page.getByRole('button', {name: 'Events', exact: true}).click();
     await page.getByRole('heading', {name: 'Near wall'}).waitFor();
     assert.deepEqual(unexpected, []);
     const freshnessPage = await browser.newPage();
     try { await liveFreshnessFixture(freshnessPage); } finally { await freshnessPage.close(); }
-    process.stdout.write('Browser workflow and stalled-refresh live expiry passed\n');
+    const deletionPage = await browser.newPage();
+    try { await recordingDeletionFixture(deletionPage); } finally { await deletionPage.close(); }
+    process.stdout.write('Browser workflow, stalled-refresh live expiry and recording deletion passed\n');
   } finally {
     await browser.close();
   }
