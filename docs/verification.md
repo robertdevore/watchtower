@@ -82,7 +82,7 @@ The local ARM64 bundles were built from `8ce7b38b47e8` with Go 1.27.4. The macOS
 
 ## Measurements
 
-The Intel Mac benchmark records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. The strict ten-minute combined run retained 2,400 of 2,400 scheduled frames. The first twenty-minute run under shared load retained 3,640 of 4,800 and showed one unmatched acknowledgment. The repeat at `7546866` retained 2,956 of 4,800, matched every submitted upload to an acknowledgment, and restored playback after a pause. Both runs failed strict cadence. The four-minute comparison at `ab4bca2` and `7264a72` retained all 960 scheduled frames per trial. Isolated sustained capacity and physical load capacity remain open. [Intel Mac benchmark](performance.md)
+The Intel Mac benchmark records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. The strict ten-minute run retained 2,400 of 2,400 scheduled frames. The three strict twenty-minute runs retained 3,640, 2,956, and 3,771 of 4,800 frames respectively and missed full cadence. At `c15f416`, each submitted upload was acknowledged and recorded, and matching live playback returned in 2.13 seconds after reconnection. Sustained full cadence and physical load capacity remain open. [Intel Mac benchmark](performance.md)
 
 ## Source composition
 
