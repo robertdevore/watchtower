@@ -130,7 +130,7 @@ Binding stays local to the station and its recording volume. To replace a bound 
 | USB or built-in camera | AVFoundation on macOS and V4L2 on Linux adapters supplied. Actual webcam verification pending. |
 | Linux | Intended for Kujo core and native adapters. Full platform run pending. |
 | Windows and iOS | No supported station or camera app in this build. |
-| ONVIF, WebRTC, remote viewing | ONVIF Media v1 and private Relay passed local fixtures. See the device and transport guides for physical verification limits. WebRTC remains open. |
+| ONVIF, WebRTC, remote viewing | Read-only ONVIF Media v1 and Media2 and private Relay passed local fixtures. See the device and transport guides for physical verification limits. WebRTC remains open. |
 
 ## Troubleshooting and remote access
 

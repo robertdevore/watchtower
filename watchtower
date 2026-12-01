@@ -35,6 +35,9 @@ Watchtower commands
   onvif-services DEVICE_ENDPOINT AUTH_FILE --confirm  Inspect Media v1 service
   onvif-profiles MEDIA_ENDPOINT AUTH_FILE --confirm  List authenticated camera profiles
   onvif-stream MEDIA_ENDPOINT AUTH_FILE PROFILE --confirm  Resolve a reviewed RTSP URI
+  onvif-media2-services DEVICE_ENDPOINT AUTH_FILE --confirm  Inspect the Media2 endpoint
+  onvif-media2-profiles MEDIA_ENDPOINT AUTH_FILE --confirm  List Media2 camera profiles
+  onvif-media2-stream MEDIA_ENDPOINT AUTH_FILE PROFILE --confirm  Resolve a Media2 RTSP URI
   adapter CONFIG           Run an enrolled FFmpeg or snapshot source
   export ID DIRECTORY      Export a verified JPEG and evidence manifest
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
@@ -113,7 +116,7 @@ HELP
     discover)
         exec build/watchtower-native discovery probe "$@"
         ;;
-    onvif-services|onvif-profiles|onvif-stream)
+    onvif-services|onvif-profiles|onvif-stream|onvif-media2-services|onvif-media2-profiles|onvif-media2-stream)
         exec build/watchtower-native onvif "${command#onvif-}" "$@"
         ;;
     adapter)

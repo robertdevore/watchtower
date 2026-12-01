@@ -32,4 +32,14 @@ Run a separate confirmed operation for each address or profile you review. The D
 
 The RTSP adapter accepts anonymous RTSP at a private IP and a URI without a query. Snapshot and MJPEG adapters support anonymous HTTP(S) and optional HTTPS Basic authentication. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
 
-The fixture verification covers WS-Discovery reply parsing, ONVIF Device and Media v1 responses, endpoint restrictions, and a file-to-JPEG connection test. Hardware compatibility requires a test with the selected physical camera. The adapter catalog reports video paths only. Camera control, audio, Media2, and upstream authentication for RTSP are outside the implemented subset.
+## Read a Media2 profile
+
+Media2 uses a separate authorized path through the same private credential file. Review the highest advertised Media2 version on the selected camera and scheme before issuing the next command. The Media2 profile response includes configured encoder details when the camera returns them. The stream command requests RTSP over TCP and returns a URI for review before you start the adapter. [ONVIF Media2 specification](https://www.onvif.org/specs/srv/media/ONVIF-Media2-Service-Spec.pdf)
+
+```sh
+./watchtower onvif-media2-services "$DEVICE_ENDPOINT" "$AUTH_FILE" --confirm
+./watchtower onvif-media2-profiles "$MEDIA2_ENDPOINT" "$AUTH_FILE" --confirm
+./watchtower onvif-media2-stream "$MEDIA2_ENDPOINT" "$AUTH_FILE" "$PROFILE_TOKEN" --confirm
+```
+
+Media v1 and Media2 operations have read-only loopback fixture coverage for profile metadata and endpoint restrictions. Physical ONVIF compatibility requires testing the selected device. The station ingests video. Audio encoding is reported as profile metadata when available. Camera controls, audio capture, and upstream authentication for the RTSP stream remain outside the implemented subset.

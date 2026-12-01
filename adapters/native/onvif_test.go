@@ -94,3 +94,107 @@ func TestONVIFReadOnlyMediaSelection(t *testing.T) {
 		t.Fatal("ONVIF accepted HTTP without the credential file opt-in")
 	}
 }
+
+func TestONVIFMedia2Selection(t *testing.T) {
+	const token = "profile<&>"
+	advertise := func(namespace, endpoint string, major, minor int) string {
+		return fmt.Sprintf("<d:Service><d:Namespace>%s</d:Namespace><d:XAddr>%s</d:XAddr><d:Version><t:Major>%d</t:Major><t:Minor>%d</t:Minor></d:Version></d:Service>",
+			namespace, endpoint, major, minor)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var wire string
+		action := r.Header.Get("Content-Type")
+		switch {
+		case strings.HasSuffix(action, deviceService+`/GetServices"`):
+			if !strings.Contains(string(body), "<m:IncludeCapability>false</m:IncludeCapability>") {
+				t.Error("expected the metadata-only service request")
+			}
+			host := "http://" + r.Host
+			wire = "<d:GetServicesResponse>" + advertise(mediaService, host+"/legacy", 9, 0) +
+				advertise(media2Service, host+"/media2-old", 2, 0) +
+				advertise(media2Service, host+"/media2", 2, 1) +
+				advertise(media2Service, "http://127.0.0.2/unauthorized", 3, 0) +
+				advertise(media2Service, "https://"+r.Host+"/wrong-scheme", 4, 0)
+			if r.URL.Path == "/ambiguous" {
+				wire += advertise(media2Service, host+"/alternate-media2", 2, 1)
+			}
+			wire += "</d:GetServicesResponse>"
+		case strings.HasSuffix(action, media2Service+`/GetProfiles"`):
+			for _, expected := range []string{"<m:Type>VideoEncoder</m:Type>", "<m:Type>AudioEncoder</m:Type>"} {
+				if !strings.Contains(string(body), expected) {
+					t.Errorf("missing requested %s", expected)
+				}
+			}
+			wire = `<m:GetProfilesResponse><m:Profiles token="profile&lt;&amp;&gt;"><m:Name>Media2 main</m:Name><m:Configurations><m:VideoEncoder><t:Encoding>H265</t:Encoding><t:Resolution><t:Width>1280</t:Width><t:Height>720</t:Height></t:Resolution><t:RateControl><t:FrameRateLimit>29.97</t:FrameRateLimit></t:RateControl></m:VideoEncoder><m:AudioEncoder><t:Encoding>AAC</t:Encoding></m:AudioEncoder></m:Configurations></m:Profiles><m:Profiles token="invalid"/></m:GetProfilesResponse>`
+		case strings.HasSuffix(action, media2Service+`/GetStreamUri"`):
+			var packet struct {
+				Protocol string `xml:"Body>GetStreamUri>Protocol"`
+				Token    string `xml:"Body>GetStreamUri>ProfileToken"`
+			}
+			if xml.Unmarshal(body, &packet) != nil || packet.Protocol != "RTSP" || packet.Token != token {
+				t.Error("invalid Media2 TCP stream request")
+			}
+			uri := "rtsp://127.0.0.1:554/live"
+			switch r.URL.Path {
+			case "/credentials":
+				uri = "rtsp://fixture:secret@127.0.0.1/live"
+			case "/query":
+				uri += "?token=fixture"
+			case "/other-host":
+				uri = "rtsp://127.0.0.2/live"
+			}
+			wire = "<m:GetStreamUriResponse><m:Uri>" + xmlText(uri) + "</m:Uri></m:GetStreamUriResponse>"
+			if r.URL.Path == "/legacy-response" {
+				wire = strings.ReplaceAll(wire, "m:", "v:")
+			}
+		default:
+			t.Error("unrecognized Media2 HTTP request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprintf(w, `<s:Envelope xmlns:s="%s" xmlns:d="%s" xmlns:m="%s" xmlns:v="%s" xmlns:t="http://www.onvif.org/ver10/schema"><s:Body>%s</s:Body></s:Envelope>`,
+			soapSpace, deviceService, media2Service, mediaService, wire)
+	}))
+	defer server.Close()
+	read := func(path, operation, profile string) (any, error) {
+		t.Helper()
+		uri, err := url.Parse(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return requestONVIF(context.Background(), uri, cameraLogin{Username: "fixture", Password: "fixture-password", AllowHTTP: true}, operation, profile)
+	}
+	service, err := read("/device", "media2-services", "")
+	if err != nil || service.(map[string]any)["media_endpoint"] != server.URL+"/media2" {
+		t.Fatalf("Media2 service selection returned %v, %v", service, err)
+	}
+	result, err := read("/media2", "media2-profiles", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := result.(map[string]any)["profiles"].([]mediaProfile)
+	if len(profiles) != 1 || profiles[0].Token != token || profiles[0].Name != "Media2 main" ||
+		profiles[0].Video == nil || profiles[0].Video.Rate == nil || profiles[0].Video.Resolution == nil ||
+		profiles[0].Video.Rate.FPS != 29.97 || profiles[0].Video.Resolution.Width != 1280 ||
+		profiles[0].Video.Encoding != "H265" || profiles[0].Audio == nil || profiles[0].Audio.Encoding != "AAC" {
+		t.Fatalf("unexpected Media2 profiles: %v", profiles)
+	}
+	stream, err := read("/media2", "media2-stream", token)
+	if err != nil || stream.(map[string]string)["rtsp_endpoint"] != "rtsp://127.0.0.1:554/live" {
+		t.Fatalf("unexpected Media2 stream: %v, %v", stream, err)
+	}
+	if _, err := read("/ambiguous", "media2-services", ""); err == nil {
+		t.Error("ambiguous Media2 service was accepted")
+	}
+	for _, path := range []string{"/credentials", "/query", "/other-host", "/legacy-response"} {
+		if _, err := read(path, "media2-stream", token); err == nil {
+			t.Errorf("unsupported Media2 response accepted: %s", path)
+		}
+	}
+}
