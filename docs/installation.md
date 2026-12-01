@@ -40,6 +40,8 @@ scripts/build-android
 
 The build runs the camera capability selection tests on the JDK and produces `build/watchtower-camera.apk` and `build/watchtower-camera-sideload.zip`. The signed APK contains the MIT license and D8 compiler notice at `assets/LICENSE` and `assets/LICENSE-R8`. The ZIP contains the same APK, an installation guide, readable copies of both notices, and `verification.json` with the APK and signer SHA-256 digests, signature schemes, package version, SDK levels, and declared permissions.
 
+The build normalizes archive timestamps. Repeated development builds from the same committed source produced identical APK and sideload bytes with the same RSA development key, JDK, SDK and ZIP tools. Keep those inputs pinned when comparing digests. Verify release signers and artifacts separately.
+
 Verify an extracted or transferred APK with the digests supplied through a trusted channel:
 
 ```sh
