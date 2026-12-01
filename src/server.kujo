@@ -74,6 +74,8 @@ let vision_available := len(detectors) > 0
 let detector_hardware := detector_capabilities()
 
 db_close(setup_db)
+let station_connections := db_pool("sqlite", root + "/state.sqlite",
+    {"min_connections":0,"max_connections":32,"acquisition_timeout_ms":4000})
 
 func one(db, sql, params) {
     let rows := db_query(db, sql, params)
@@ -118,23 +120,25 @@ func authorized(req) {
     return header(req, "host") == host && len(secret) > 0 && hmac_sha256_verify(admin, "watchtower-admin/v1", hmac_sha256(secret, "watchtower-admin/v1"))
 }
 
-func open_db() {
-    let connection := db_connect("sqlite", root + "/state.sqlite")
-    db_execute(connection, "PRAGMA foreign_keys=ON", [])
-    db_query(connection, "PRAGMA busy_timeout=4000", [])
-    return connection
-}
-
 func connected(handler, req, writes) {
-    let db := open_db()
+    mut db := null
     try {
+        db = db_pool_acquire(station_connections)
+        db_execute(db, "PRAGMA foreign_keys=ON", [])
+        db_query(db, "PRAGMA busy_timeout=4000", [])
         if writes { db_begin_immediate(db) }
         let result := handler(db, req)
         if writes { db_commit(db) }
-        db_close(db)
+        db_pool_release(station_connections, db)
         return result
     } except error {
-        db_close(db)
+        if db != null {
+            // Closing first rolls back any unfinished transaction and discards the failed lease.
+            try {
+                db_close(db)
+                db_pool_release(station_connections, db)
+            } except cleanup_error {}
+        }
         return problem(500, "operation_failed")
     }
 }
@@ -457,15 +461,10 @@ func zone_diagnostics(db, req) {
 }
 
 func approve_upload(req) {
-    let db := open_db()
-    try {
-        let row := device(db, req)
-        db_close(db)
-        return row != null && row["state"] == "active" && header(req, "content-type") == "image/jpeg"
-    } except error {
-        db_close(db)
-        return false
-    }
+    return connected(func(db, request) {
+        let row := device(db, request)
+        return row != null && row["state"] == "active" && header(request, "content-type") == "image/jpeg"
+    }, req, false) == true
 }
 
 func int_header(req, key, fallback, lo, hi) {

@@ -413,6 +413,20 @@ def run(service, root, core, gateway, env, black, motion):
     submit(1, black, 403)
     request("/v1/cameras", 200, {"id": camera, "action": "approve"}, admin)
 
+    # Reject the final configuration statement after earlier updates in the same write transaction.
+    with sqlite3.connect(root / "state.sqlite") as database:
+        prior = database.execute("SELECT mode,capture_policy_at,masks FROM cameras WHERE id=?", (camera,)).fetchone()
+        database.execute("""CREATE TRIGGER fixture_reject_configuration BEFORE UPDATE OF name ON cameras
+                            BEGIN SELECT RAISE(ABORT, 'fixture transaction rollback'); END""")
+    try:
+        bad = request("/v1/cameras", 500, {"id": camera, "mode": "continuous", "masks": [[0, 0, 1000, 1000]]}, admin)
+        assert bad["error"] == "operation_failed"
+        with sqlite3.connect(root / "state.sqlite") as database:
+            assert database.execute("SELECT mode,capture_policy_at,masks FROM cameras WHERE id=?", (camera,)).fetchone() == prior
+    finally:
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("DROP TRIGGER fixture_reject_configuration")
+
     def rule(kind, label, **options):
         return request("/v1/alert-rules", 201, {"kind": kind, "label": label, **options}, admin)["id"]
 
