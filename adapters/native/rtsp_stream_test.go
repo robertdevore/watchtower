@@ -203,7 +203,7 @@ func checkRTSPRecording(t *testing.T, mode, name string, station bool) {
 		}
 	}
 	if station {
-		checkRTSPStation(t, ctx, config)
+		checkRTSPStation(t, ctx, config, camera, name == "hevc")
 		return
 	}
 	source, err := newRTSPSource(config)
@@ -225,7 +225,9 @@ func checkRTSPRecording(t *testing.T, mode, name string, station bool) {
 
 type rtspTestCamera struct {
 	rtspRelay
-	mode string
+	mode    string
+	paused  atomic.Bool
+	playing atomic.Pointer[gortsplib.ServerConn]
 }
 
 func (s *rtspTestCamera) denied(req *base.Request) *base.Response {
@@ -256,6 +258,9 @@ func (s *rtspTestCamera) denied(req *base.Request) *base.Response {
 }
 
 func (s *rtspTestCamera) OnDescribe(ctx *gortsplib.ServerHandlerOnDescribeCtx) (*base.Response, *gortsplib.ServerStream, error) {
+	if s.paused.Load() {
+		return &base.Response{StatusCode: base.StatusServiceUnavailable}, nil, nil
+	}
 	if response := s.denied(ctx.Request); response != nil {
 		return response, nil, nil
 	}
@@ -267,6 +272,14 @@ func (s *rtspTestCamera) OnSetup(ctx *gortsplib.ServerHandlerOnSetupCtx) (*base.
 		return response, nil, nil
 	}
 	return s.rtspRelay.OnSetup(ctx)
+}
+
+func (s *rtspTestCamera) OnPlay(ctx *gortsplib.ServerHandlerOnPlayCtx) (*base.Response, error) {
+	if s.paused.Load() {
+		return &base.Response{StatusCode: base.StatusServiceUnavailable}, nil
+	}
+	s.playing.Store(ctx.Conn)
+	return s.rtspRelay.OnPlay(ctx)
 }
 
 type rtspDescriptionRedirect struct {

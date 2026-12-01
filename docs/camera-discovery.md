@@ -34,6 +34,8 @@ The RTSP recording adapter reads the first video track over TCP from a private R
 
 Synthetic fixtures verify AVC (H.264) and HEVC (H.265) decoding and historical JPEG playback from RTSPS sources. Decoding depends on the installed FFmpeg build. Use the confirmed probe with each camera profile before enrolling it. The HEVC fixture supplies video parameter sets in its RTSP description. [HEVC RTP payload specification](https://www.rfc-editor.org/rfc/rfc7798)
 
+The running adapter retries interrupted connections. During an outage, live viewing becomes unavailable after its freshness window, while retained recordings remain playable. When the camera returns, the adapter can resume recording under the existing enrollment.
+
 ### Inspect an RTSP stream description
 
 Run `./watchtower rtsp-describe "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm` for a camera you are authorized to inspect. Omit the auth file for anonymous metadata. The command sends RTSP DESCRIBE to the selected private IP and returns declared track kinds and codec names. It refuses redirects and ignores track control addresses. To test decoding on the same endpoint, use `./watchtower adapter-probe rtsp "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm`.

@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-func checkRTSPStation(t *testing.T, ctx context.Context, config sourceConfig) {
+func checkRTSPStation(t *testing.T, ctx context.Context, config sourceConfig, camera *rtspTestCamera, recovery bool) {
 	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -96,16 +96,16 @@ func checkRTSPStation(t *testing.T, ctx context.Context, config sourceConfig) {
 		}
 		return res.StatusCode, data
 	}
-	await := func(path string, check func([]byte) bool) {
+	await := func(path string, expected int, check func([]byte) bool) {
 		for ctx.Err() == nil {
-			if status, payload := call(path, nil); status == 200 && check(payload) {
+			if status, payload := call(path, nil); status == expected && check(payload) {
 				return
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
 		t.Fatalf("station fixture did not reach %s", strings.SplitN(path, "?", 2)[0])
 	}
-	await("/v1/health", func([]byte) bool { return true })
+	await("/v1/health", 200, func([]byte) bool { return true })
 	probe := run("adapter-probe", "rtsp", config.Input, config.AuthFile, "--confirm")
 	var observed struct{ Decoded bool }
 	if json.Unmarshal(probe, &observed) != nil || !observed.Decoded {
@@ -125,13 +125,17 @@ func checkRTSPStation(t *testing.T, ctx context.Context, config sourceConfig) {
 		}
 	}
 	start("adapter", adapter)
-	var frame string
-	await("/v1/recordings?camera="+enrolled.ID, func(data []byte) bool {
+	recordingsPath := "/v1/recordings?camera=" + enrolled.ID
+	latest := func(data []byte) string {
 		var recordings struct{ Frames []struct{ ID string } }
 		if json.Unmarshal(data, &recordings) != nil || len(recordings.Frames) == 0 {
-			return false
+			return ""
 		}
-		frame = recordings.Frames[0].ID
+		return recordings.Frames[0].ID
+	}
+	var frame string
+	await(recordingsPath, 200, func(data []byte) bool {
+		frame = latest(data)
 		return frame != ""
 	})
 	status, playback := call("/v1/recordings/frame?id="+frame, nil)
@@ -139,5 +143,38 @@ func checkRTSPStation(t *testing.T, ctx context.Context, config sourceConfig) {
 	_, decodeErr := jpeg.Decode(bytes.NewReader(playback))
 	if status != 200 || err != nil || decodeErr != nil || !bytes.Equal(playback, stored) {
 		t.Fatal("retained RTSPS playback did not match a valid stored JPEG")
+	}
+	if recovery {
+		livePath := "/v1/live?camera=" + enrolled.ID
+		validLiveJPEG := func(data []byte) bool {
+			_, err := jpeg.Decode(bytes.NewReader(data))
+			return err == nil
+		}
+		await(livePath, 200, validLiveJPEG)
+		connection := camera.playing.Load()
+		if connection == nil {
+			t.Fatal("camera fixture did not observe a playing connection")
+		}
+		camera.paused.Store(true)
+		defer camera.paused.Store(false)
+		connection.Close()
+		await(livePath, 404, func([]byte) bool { return true })
+		status, history := call(recordingsPath, nil)
+		last := latest(history)
+		if status != 200 || last == "" {
+			t.Fatal("recordings became unavailable during the camera outage")
+		}
+		if status, historical := call("/v1/recordings/frame?id="+frame, nil); status != 200 || !bytes.Equal(historical, stored) {
+			t.Fatal("the outage changed previously retained footage")
+		}
+		camera.paused.Store(false)
+		await(recordingsPath, 200, func(data []byte) bool {
+			next := latest(data)
+			return next != "" && next != last
+		})
+		await(livePath, 200, validLiveJPEG)
+		if camera.playing.Load() == connection {
+			t.Fatal("the adapter did not establish a new upstream connection")
+		}
 	}
 }
