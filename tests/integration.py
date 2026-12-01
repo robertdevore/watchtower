@@ -678,6 +678,24 @@ def run(service, root, core, gateway, env, black, motion):
     verify_exchange_exports(env, root, camera, frame, stored)
     archived = request("/v1/report-runs", 200, {"id": history[0]["id"]}, admin)
     assert archived["to"] - archived["from"] == 86400000
+    if env.get("WATCHTOWER_REPORT_PDF_BROWSER"):
+        chromium = env["WATCHTOWER_REPORT_PDF_BROWSER"]
+        for mode, selection in (("report", {"kind": "evidence", "camera_id": camera}),
+                                ("run", {"id": history[0]["id"]})):
+            destination = root.parent / f"{mode}.pdf"
+            pdf_command = ["./watchtower", "report-pdf", chromium, str(destination), mode, json.dumps(selection)]
+            receipt = command(*pdf_command, env=env, timeout=40, capture_output=True, text=True)
+            assert json.loads(receipt.stdout) == {"format": "pdf", "path": str(destination)}
+            original_pdf = destination.read_bytes()
+            assert original_pdf.startswith(b"%PDF-") and original_pdf.rstrip().endswith(b"%%EOF")
+            assert (destination.stat().st_mode & 0o777) == 0o600
+            refused = subprocess.run(pdf_command, cwd=ROOT, env=env, capture_output=True, timeout=15)
+            assert refused.returncode != 0 and destination.read_bytes() == original_pdf
+        failed_pdf = root.parent / "failed.pdf"
+        failed = subprocess.run(["./watchtower", "report-pdf", "/usr/bin/false", str(failed_pdf),
+                                 "report", '{"kind":"storage"}'], cwd=ROOT, env=env,
+                                capture_output=True, timeout=15)
+        assert failed.returncode != 0 and not failed_pdf.exists()
     request("/v1/report-schedules", 200, {"action": "set_enabled", "id": schedule["id"], "enabled": 0}, admin)
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,

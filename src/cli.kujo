@@ -86,6 +86,30 @@ if action == "report-pack-brief" {
     exit(0)
 }
 
+if action == "report-pdf" {
+    if len(command) != 5 || !contains(["report", "run"], command[3]) || len(command[4]) > 4096 {
+        invalid("expected_browser_pdf_report_or_run_and_json")
+    }
+    mut selection := null
+    try { selection = parse_json(command[4]) } except error {}
+    if type_of(selection) != "dict" { invalid("invalid_report_selection") }
+    selection["format"] = "html"
+    if has_key(selection, "redaction") == 0 { selection["redaction"] = "identifiers" }
+    mut report_path := "/v1/reports"
+    if command[3] == "run" { report_path = "/v1/report-runs" }
+    let report_html := call("POST", report_path, to_json(selection), token)
+    require_success(report_html)
+    let rendered_pdf := spawn_process(["build/watchtower-native", "report-pdf", command[1], command[2]], {
+        "stdin": report_html["_body"], "timeout_ms": 35000, "max_output_bytes": 4096
+    })
+    if !rendered_pdf.success {
+        print(to_json({"error": "report_pdf_failed", "detail": trim(rendered_pdf.stderr)}))
+        exit(1)
+    }
+    print(to_json({"format": "pdf", "path": command[2]}))
+    exit(0)
+}
+
 if action == "adapter-enroll" {
     if (len(command) != 5 && len(command) != 6) || !contains(["file", "snapshot", "mjpeg", "rtsp", "avfoundation", "v4l2"], command[1]) {
         invalid("expected_adapter_kind_input_name_and_config_path")

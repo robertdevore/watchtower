@@ -246,6 +246,8 @@ func main() {
 		}
 	case len(os.Args) == 4 && os.Args[1] == "publish-report-pack":
 		err = renameWithoutReplacement(os.Args[2], os.Args[3])
+	case len(os.Args) == 4 && os.Args[1] == "report-pdf":
+		err = reportPDF(os.Args[2], os.Args[3], os.Stdin)
 	case len(os.Args) >= 5 && os.Args[1] == "lock-station":
 		err = runStation(os.Args[2], os.Args[3:])
 	case len(os.Args) == 4 && os.Args[1] == "jpeg":

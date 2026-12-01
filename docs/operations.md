@@ -69,6 +69,15 @@ Each report states the date range, observation sources, limits and recommendatio
 
 Export as JSON, Markdown, CSV or printable HTML. Open the HTML file in a browser to print or save a PDF. **Redact identifiers** replaces camera IDs and names with report-local aliases and withholds zone names, evidence references and digests. Timing and aggregate data remain private. The PackWrite brief is a bounded, redacted Markdown export for planning a local follow-up investigation. Generating it is a local operation.
 
+To save a PDF from the CLI, provide the absolute path to an installed Chromium or Chrome executable and a new absolute PDF path. Choose `report` for a manual report or `run` with a completed scheduled report ID.
+
+```sh
+./watchtower report-pdf /absolute/chromium /absolute/storage-review.pdf report '{"kind":"storage"}'
+./watchtower report-pdf /absolute/chromium /absolute/nightly-review.pdf run '{"id":"0123456789012345678901"}'
+```
+
+CLI PDFs redact identifiers by default. Set `"redaction":"none"` only for an authorized report that needs names or evidence references. Watchtower retrieves the report over loopback and renders a private local HTML file in a temporary browser profile. The PDF uses owner-only permissions and an existing file is preserved. Chromium is optional for station operation. [Chromium headless printing](https://developer.chrome.com/docs/automation-and-testing/headless-cli)
+
 Use an installed PackWrite executable to generate a private review pack from the station. Choose an explicit registered camera ID or set `camera_id` to `null` to approve the whole property. The command always uses the bounded, identifier-redacted brief, even if the JSON specifies another format. Select a new destination in an existing private parent directory.
 
 ```sh

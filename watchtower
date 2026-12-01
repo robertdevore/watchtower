@@ -81,6 +81,7 @@ Watchtower commands
   motion-baseline JSON     Freeze, resume or reset a scoped reference
   report JSON              Generate a local report in JSON, Markdown, CSV or HTML
   report-pack PACKWRITE DIRECTORY JSON --confirm  Create a private, validated review pack
+  report-pdf CHROMIUM PDF report|run JSON  Print a manual or scheduled report locally
   report-schedules | report-schedule JSON  Manage local report jobs
   report-runs | report-run JSON  List or retrieve previous scheduled reports
   workflows | workflow JSON  Manage local schedules and scopes
@@ -364,6 +365,11 @@ HELP
             done
             sleep .25
         done
+        ;;
+    report-pdf)
+        [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }
+        export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
+        exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-net-client --allow-process-exec src/cli.kujo -- "$command" "$@"
         ;;
     adapter-enroll|export|clip)
         [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }

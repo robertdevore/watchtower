@@ -235,19 +235,26 @@ func markdown_report(report) {
 
 func html_report(report) {
     let title := escaped(report["title"])
-    mut parts := ["<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + title +
-        "</title><style>body{font:15px system-ui;margin:2rem;color:#151c25}table{border-collapse:collapse;font-size:.85rem}td,th{border:1px solid #adb6c2;padding:.4rem;text-align:left;overflow-wrap:anywhere}th{background:#edf0f3}section{margin:1.5rem 0;overflow:auto}small{color:#48505d}thead{display:table-header-group}</style><main><h1>" + title + "</h1>"]
+    mut parts := ["<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\"><title>" + title +
+        "</title><style>body{font:15px system-ui;margin:2rem;color:#151c25}table{border-collapse:collapse;font-size:.85rem}td,th{border:1px solid #adb6c2;padding:.4rem;text-align:left;overflow-wrap:anywhere}th{background:#edf0f3}section{margin:1.5rem 0;overflow:auto}small{color:#48505d}thead{display:table-header-group}" +
+        "@page{margin:15mm}@media print{body{margin:0}section{overflow:visible}h2{break-after:avoid}table{width:100%}td,th{padding:.3rem}th{min-width:3em}" +
+        "td[data-field=bytes],td[data-field=received_at],td[data-field=result]{white-space:nowrap}tr{break-inside:avoid}}</style><main><h1>" + title + "</h1>"]
     for block in report_blocks(report) {
         parts = push(parts, "<section><h2>" + escaped(block["name"]) + "</h2><small>Source · " + escaped(block["source"]) + "</small>")
-        let rows := block["rows"]
+        mut rows := block["rows"]
         if len(rows) == 0 { parts = push(parts, "<p>No retained observations.</p></section>"); continue }
+        if block["name"] == "Reporting period and provenance" {
+            let metadata := rows[0]
+            rows = []
+            for field in sort(keys(metadata)) { rows = push(rows, {"field": field, "value": metadata[field]}) }
+        }
         let columns := sort(keys(rows[0]))
         parts = push(parts, "<table><thead><tr>")
         for key in columns { parts = push(parts, "<th scope=\"col\">" + escaped(key) + "</th>") }
         parts = push(parts, "</tr></thead><tbody>")
         for row in rows {
             parts = push(parts, "<tr>")
-            for key in columns { parts = push(parts, "<td>" + escaped(row[key]) + "</td>") }
+            for key in columns { parts = push(parts, "<td data-field=\"" + escaped(key) + "\">" + escaped(row[key]) + "</td>") }
             parts = push(parts, "</tr>")
         }
         parts = push(parts, "</tbody></table></section>")
