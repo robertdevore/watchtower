@@ -1,0 +1,30 @@
+export func install_media_index(db) {
+    db_begin_immediate(db)
+    try {
+        db_execute(db, "CREATE TABLE IF NOT EXISTS media_totals (id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER NOT NULL CHECK(bytes>=0))", [])
+        db_execute(db, "INSERT OR IGNORE INTO media_totals(id,bytes) SELECT 1,coalesce(sum(bytes),0) FROM frames", [])
+        db_execute(db, "CREATE TRIGGER IF NOT EXISTS frames_total_insert AFTER INSERT ON frames BEGIN UPDATE media_totals SET bytes=bytes+NEW.bytes WHERE id=1; END", [])
+        db_execute(db, "CREATE TRIGGER IF NOT EXISTS frames_total_delete AFTER DELETE ON frames BEGIN UPDATE media_totals SET bytes=bytes-OLD.bytes WHERE id=1; END", [])
+        db_execute(db, "CREATE TRIGGER IF NOT EXISTS frames_total_resize AFTER UPDATE OF bytes ON frames BEGIN UPDATE media_totals SET bytes=bytes+NEW.bytes-OLD.bytes WHERE id=1; END", [])
+        db_execute(db, "PRAGMA user_version=13", [])
+        db_commit(db)
+    } except error {
+        db_rollback(db)
+        throw("media index migration failed")
+    }
+}
+
+export func stored_bytes(db) {
+    return db_query(db, "SELECT bytes FROM media_totals WHERE id=1", [])[0]["bytes"]
+}
+
+export func retention_candidates(db, buffer_cutoff, retained_cutoff, over_quota) {
+    let columns := "SELECT id,received_at,bytes,recorded FROM frames WHERE protected=0"
+    if over_quota {
+        return db_query(db, columns + " ORDER BY recorded,received_at LIMIT 256", [])
+    }
+    let buffered := db_query(db, columns + " AND recorded=0 AND received_at<? ORDER BY received_at LIMIT 256", [buffer_cutoff])
+    if len(buffered) == 256 { return buffered }
+    let retained := db_query(db, columns + " AND recorded=1 AND received_at<? ORDER BY received_at LIMIT ?", [retained_cutoff, 256-len(buffered)])
+    return concat(buffered,retained)
+}

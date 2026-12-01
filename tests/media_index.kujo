@@ -1,0 +1,30 @@
+from src.media_index import install_media_index, stored_bytes, retention_candidates
+
+let db := db_connect("sqlite", ":memory:")
+for sql in split(read_file("src/schema.sql"), ";") {
+    if len(trim(sql)) > 0 { db_execute(db, sql, []) }
+}
+db_execute(db,"INSERT INTO cameras(id,name,source,credential,state) VALUES ('a','A','fixture','x','active')",[])
+db_execute(db,"INSERT INTO frames VALUES ('buffer','a',100,100,'x',4,0,0,'[]'),('record','a',20,20,'x',7,1,0,'[]'),('protected','a',10,10,'x',11,1,1,'[]'),('fresh','a',200,200,'x',13,1,0,'[]')",[])
+db_execute(db,"PRAGMA user_version=12",[])
+install_media_index(db)
+assert(db_query(db,"PRAGMA user_version",[])[0]["user_version"] == 13, "media index migration version")
+assert(stored_bytes(db) == 35, "migration includes retained, protected, and buffered bytes")
+let expired := retention_candidates(db, 150, 50, false)
+assert(len(expired) == 2 && expired[0]["id"] == "buffer" && expired[1]["id"] == "record", "expired selection sorts buffer before retention")
+let quota := retention_candidates(db, 150, 50, true)
+assert(len(quota) == 3 && quota[2]["id"] == "fresh", "quota includes fresh unprotected frames")
+db_begin_immediate(db)
+db_execute(db,"UPDATE frames SET bytes=17 WHERE id='record'",[])
+db_execute(db,"INSERT INTO frames VALUES ('new','a',300,300,'x',2,0,0,'[]')",[])
+db_execute(db,"DELETE FROM frames WHERE id='buffer'",[])
+assert(stored_bytes(db) == 43, "transactional frame mutations update bytes")
+db_rollback(db)
+assert(stored_bytes(db) == 35, "rollback restores accounting")
+db_execute(db,"UPDATE frames SET recorded=1 WHERE id='buffer'",[])
+assert(stored_bytes(db) == 35, "pre-event promotion preserves byte accounting")
+install_media_index(db)
+db_execute(db,"DELETE FROM frames",[])
+assert(stored_bytes(db) == 0, "offline pruning updates total")
+db_close(db)
+print("Media index migration, expiration order, and transactional accounting passed")
