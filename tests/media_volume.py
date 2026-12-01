@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -33,8 +35,22 @@ class FixtureVolume:
 
     def detach(self):
         if self.image:
-            command("hdiutil", "detach", str(self.media), stdout=subprocess.DEVNULL)
-            self.attached = False
+            for _ in range(12):
+                images = plistlib.loads(command("hdiutil", "info", "-plist", capture_output=True).stdout)["images"]
+                image = next((entry for entry in images if Path(entry.get("image-path", "")).resolve() == self.image.resolve()), None)
+                if image is None:
+                    self.attached = False
+                    self.media.mkdir(mode=0o700, exist_ok=True)
+                    return
+                device = next(entry["dev-entry"] for entry in image["system-entities"]
+                              if re.fullmatch(r"/dev/disk\d+", entry.get("dev-entry", "")))
+                result = subprocess.run(["hdiutil", "detach", device], capture_output=True, text=True)
+                if result.returncode == 0:
+                    self.attached = False
+                    self.media.mkdir(mode=0o700, exist_ok=True)
+                    return
+                time.sleep(.25)
+            raise RuntimeError(result.stderr.strip())
         else:
             self.media.rename(self.saved)
             self.media.mkdir(mode=0o700)
