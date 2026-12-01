@@ -137,8 +137,10 @@ def main():
         archive_bundle(bundle, temporary, epoch)
         digest = sha256(temporary.read_bytes()).hexdigest()
         archive_path = build / temporary.name
+        checksum = scratch / f"{archive_path.name}.sha256"
+        checksum.write_text(f"{digest}  {archive_path.name}\n")
         temporary.replace(archive_path)
-        (build / f"{archive_path.name}.sha256").write_text(f"{digest}  {archive_path.name}\n")
+        checksum.replace(build / checksum.name)
         print(archive_path)
 
 

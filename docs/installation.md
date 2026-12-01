@@ -19,6 +19,16 @@ Android uploads, HTTP(S) snapshot and MJPEG adapters, live view, and JPEG eviden
 
 For Apple Vision on macOS, run `./watchtower preflight vision`, then `scripts/build-vision` before starting the station. Capture, motion detection, and local playback also work without this adapter. See [local detector setup](detectors.md).
 
+## Headless station bundle
+
+Build a local archive from the current Git commit with Go and Python 3. Choose `darwin` or `linux` and `amd64` or `arm64`.
+
+```sh
+scripts/package-station linux amd64
+```
+
+The archive and its SHA-256 file are written to `build/`. Use `--output-dir /absolute/workspace` to stage and write both files on another volume. The packaged native executable uses a baseline CPU target. Archive metadata is normalized for repeatable builds using the same commit and Go toolchain. Deployment requires the separately installed Kujo runtime, Bash, and OpenSSL. See the [bundle installation guide](station-bundle.md).
+
 ## Android camera
 
 Install JDK 17, Android SDK API 35, Build Tools 35.0.0 and Platform Tools. Install the versioned packages with the official SDK tools and set `ANDROID_HOME` to that SDK. The platform-tools `adb` command is needed for supervised USB installation. [Android SDK package setup](https://developer.android.com/tools/sdkmanager) · [ADB documentation](https://developer.android.com/tools/adb)
@@ -57,8 +67,8 @@ To uninstall, stop the station and any optional Relay process. Remove the source
 
 | Component | Distribution boundary |
 | --- | --- |
-| Watchtower source | The repository uses [MIT](../LICENSE). The current station distribution is source plus the locally built native executable. |
-| Kujo runtime | Install the version used by the station separately and preserve its upstream license if you distribute it. Kennel can distribute Kujo source packages. A Watchtower package still needs a reviewed install contract for the native executables and Android artifact. [Kujo source](https://github.com/kujolang/kujo) · [Kennel source](https://github.com/kujolang/kennel) |
+| Watchtower source | The repository uses [MIT](../LICENSE). The station can be built from source or installed from a locally assembled headless archive. |
+| Kujo runtime | Install the version used by the station separately and preserve its upstream license if you distribute it. Kennel can distribute Kujo source packages. [Kujo source](https://github.com/kujolang/kujo) · [Kennel source](https://github.com/kujolang/kennel) |
 | Native adapter | The Go build pins `golang.org/x/sys` v0.30.0 under BSD-3-Clause and `github.com/icholy/digest` v1.2.0 under MIT. Include both notices when packaging the binary. [Go x/sys license](https://github.com/golang/sys/blob/v0.30.0/LICENSE) · [Digest license](https://github.com/icholy/digest/blob/v1.2.0/LICENSE) |
 | FFmpeg and codecs | Watchtower invokes the operator's FFmpeg executable. FFmpeg's upstream license varies with build options, and its legal page discusses codec patent considerations. Review the precise FFmpeg build, notices, source obligations, and target jurisdictions before bundling an executable for distribution. [FFmpeg license and legal considerations](https://ffmpeg.org/legal.html) |
 | Apple Vision and imported models | The adapter uses operating-system frameworks. Imported model artifacts have their own license and selected label contract. Keep each package's provenance and license with any distributed model. [Model installation](detectors.md) |
