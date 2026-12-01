@@ -25,8 +25,8 @@ def port():
         return listener.getsockname()[1]
 
 
-def invoke(env, *args):
-    return subprocess.run(["./watchtower", *args], cwd=ROOT, env=env, check=True,
+def invoke(env, *args, checkout=None):
+    return subprocess.run(["./watchtower", *args], cwd=checkout or ROOT, env=env, check=True,
                           stdout=subprocess.PIPE, text=True, timeout=30).stdout
 
 
@@ -76,9 +76,9 @@ def probe_cameras(env, jpeg):
 
 
 @contextmanager
-def station(env, base):
+def station(env, base, *, checkout=None):
     with tempfile.TemporaryFile() as logs:
-        service = subprocess.Popen(["./watchtower", "start"], cwd=ROOT, env=env,
+        service = subprocess.Popen(["./watchtower", "start"], cwd=checkout or ROOT, env=env,
                                    stdout=logs, stderr=logs)
         try:
             deadline = time.monotonic() + 15
@@ -102,7 +102,7 @@ def station(env, base):
                 service.wait(timeout=10)
 
 
-def exercise(directory, jpeg, profile):
+def exercise(directory, jpeg, profile, *, replacement=None):
     data = directory / "station"
     core = port()
     gateway = port()
@@ -144,11 +144,27 @@ def exercise(directory, jpeg, profile):
     restored = directory / "restored"
     invoke(env, "backup", "create", str(archive))
     invoke(env, "backup", "verify", str(archive))
+    if replacement is not None:
+        invoke(env, "preflight", "runtime", checkout=replacement)
+        with station(env, base, checkout=replacement):
+            invoke(env, "doctor", checkout=replacement)
+            assert http(base, route, 200, token=token) == retained
+            state = http(lan, "/v1/device/status", 200, context=context, token=camera["credential"], body={})
+            assert state["state"] == "active" and state["sequence"] == 1
+            next_frame = http(lan, "/v1/device/frame", 201, context=context, token=camera["credential"],
+                              body=jpeg, headers={"Content-Type": "image/jpeg", "X-Watchtower-Sequence": "2"})
+            assert next_frame["recorded"] and next_frame["id"] != posted["id"]
+            assert http(base, "/v1/live?camera=" + camera_id, 200, token=token) == retained
+            assert http(base, "/v1/recordings/frame?id=" + next_frame["id"], 200, token=token) == retained
+
     invoke(env, "backup", "restore", str(archive), str(restored))
     restored_env = dict(env, WATCHTOWER_DATA=str(restored), WATCHTOWER_LAN="")
     restored_token = (restored / "admin.token").read_text().strip()
     with station(restored_env, base):
         assert http(base, route, 200, token=restored_token) == retained
+        if replacement is not None:
+            history = http(base, "/v1/recordings?camera=" + camera_id, 200, token=restored_token)
+            assert [frame["id"] for frame in history["frames"]] == [posted["id"]]
     return sha256(retained).hexdigest()
 
 
@@ -156,10 +172,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--bundle", type=Path, help="exercise an unpacked runtime bundle")
+    parser.add_argument("--upgrade-from", type=Path, help="record with an earlier bundle, then upgrade and roll back")
     args = parser.parse_args()
-    if args.bundle:
-        ROOT = args.bundle.resolve()
+    if args.upgrade_from and not args.bundle:
+        parser.error("--upgrade-from requires the replacement --bundle")
+    initial = args.upgrade_from or args.bundle
+    if initial:
+        ROOT = initial.resolve()
     fixture = args.fixture.read_bytes()
     with tempfile.TemporaryDirectory(prefix="watchtower-core-acceptance-") as folder:
-        evidence_digest = exercise(Path(folder), fixture, "runtime" if args.bundle else "station")
-    print(json.dumps({"core_install": "passed", "fixture_playback_sha256": evidence_digest}))
+        replacement = args.bundle.resolve() if args.upgrade_from else None
+        evidence_digest = exercise(Path(folder), fixture, "runtime" if args.bundle else "station", replacement=replacement)
+    evidence = {"core_install": "passed", "fixture_playback_sha256": evidence_digest}
+    if args.upgrade_from:
+        evidence.update(upgrade="passed", rollback="passed")
+    print(json.dumps(evidence))
