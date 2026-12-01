@@ -46,7 +46,12 @@ The station processes frames inline by default. Set `WATCHTOWER_FRAME_WORKERS` t
 
 **Storage & diagnostics** shows the first recorded cause of each write interruption grouped by category over the last 24 hours. An unavailable volume, exhausted filesystem space, and the station media quota have separate categories.
 
-The activity briefing reports observed motion and object event counts. Candidate elevated-motion findings use the median of seven or more sufficiently sampled same-hour UTC buckets in the previous 28 days. In Command, open a finding's supporting recording to inspect its lineage and verify its digest. Review cited events and competing explanations before interpreting a finding. Differences in coverage and sustained changes in activity can shift the rolling baseline.
+The activity briefing reports observed motion and object event counts. In Intelligence, open **Motion baselines** and choose a camera or configured zone. Each scope defaults to comparison against the same UTC hour. Use a confirmed reset to choose the same weekday and UTC hour instead. The CLI exposes the same controls through `./watchtower motion-baselines CAMERA` and `./watchtower motion-baseline JSON`.
+
+A comparable hour needs 120 frames with valid motion measurements. A reference matures with seven comparable observations. While adapting, it keeps at most 28 ordinary observations per time slot. Established elevations are flagged and excluded from the reference; the reference remains available even when old hourly summaries expire. Freezing pauses learning and continues comparison. Resuming or resetting starts learning at the next full UTC hour. Geometry and privacy changes clear the affected camera and zone observations. Fully excluded zones and periods without valid motion samples add no observations.
+
+Choose a representative initial observation period. The reference uses an initial median to filter strong outliers once it has seven candidates. The matching hour can still have different coverage, lighting or activity. Inspect a finding's supporting recording in Command to verify its digest and review the cited observations.
+
 
 ## Alerts and notifications
 

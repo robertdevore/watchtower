@@ -56,7 +56,12 @@ def verify_command_center(request, admin, viewer, camera, frame, payload_bytes):
     print("Command status, measured analytics, evidence lineage and layout authorization passed")
 
 
-def verify_motion_finding(request, station, admin, viewer, camera, frame):
+def verify_motion_finding(request, station, admin, viewer, camera, frame, capture):
+    # Managed synthetic input is relabeled only inside this disposable station.
+    with sqlite3.connect(station / "state.sqlite") as db:
+        assert db.execute("SELECT count(*) FROM motion_baseline_coverage WHERE camera_id=?", (camera,)).fetchone() == (0,)
+        assert db.execute("UPDATE cameras SET source='jpeg-adapter' WHERE id=? AND source='fixture'", (camera,)).rowcount == 1
+    capture()
     hour_ms = 3600000
     now = int(time.time() * 1000)
     if hour_ms - now % hour_ms < 2000:
@@ -64,12 +69,10 @@ def verify_motion_finding(request, station, admin, viewer, camera, frame):
         now = int(time.time() * 1000)
     hour = now // hour_ms
     observation = "Q" * 22
-    # Seed coverage for the non-fixture comparison path in this disposable station.
-    # The linked JPEG came from the approved file adapter just exercised above.
     with sqlite3.connect(station / "state.sqlite") as db:
-        assert db.execute("UPDATE cameras SET source='jpeg-adapter' WHERE id=? AND source='fixture'", (camera,)).rowcount == 1
-        db.executemany("INSERT INTO coverage VALUES (?,?,120,2)", [(camera, hour - 24 * day) for day in range(1, 8)])
-        db.execute("INSERT OR REPLACE INTO coverage VALUES (?,?,120,8)", (camera, hour))
+        assert db.execute("SELECT sum(frames) FROM motion_baseline_coverage WHERE camera_id=?", (camera,)).fetchone()[0] > 0
+        db.execute("INSERT INTO motion_baseline_samples VALUES (?,'',?,?)", (camera, hour % 24, "[2,2,2,2,2,2,2]"))
+        db.execute("INSERT OR REPLACE INTO motion_baseline_coverage VALUES (?,'',?,120,8)", (camera, hour))
         db.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES (?,?,?,?,'motion',?)",
                    (observation, camera, now, frame, '{"zone":"Fixture zone","changed_fraction":0.5}'))
     request("/v1/intelligence", 401, key=viewer)
@@ -82,4 +85,13 @@ def verify_motion_finding(request, station, admin, viewer, camera, frame):
     request("/v1/maintenance", 200, {}, admin)
     incident, = [item for item in request("/v1/alerts", 200, key=admin)["alerts"] if item["rule_id"] == rule["id"]]
     assert incident["event_id"] == observation and json.loads(incident["detail"])["finding_id"] == finding["id"]
+    path = "/v1/motion-baselines"
+    request(path + "?camera=" + camera, 401, key=viewer)
+    request(path, 401, {"camera_id": camera, "action": "freeze"}, viewer)
+    state, = request(path + "?camera=" + camera, 200, key=admin)["baselines"]
+    assert state["sample_count"] == 7 and not state["frozen"]
+    request(path, 404, {"camera_id": camera, "zone": "Missing", "action": "freeze"}, admin)
+    assert request(path, 200, {"camera_id": camera, "action": "freeze"}, admin)["frozen"]
+    request(path, 400, {"camera_id": camera, "action": "reset"}, admin)
+    assert not request(path, 200, {"camera_id": camera, "action": "adapt"}, admin)["frozen"]
     print("Elevated motion finding, authenticated evidence, and finding alert lineage passed")

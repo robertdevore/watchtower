@@ -61,6 +61,8 @@ Stop the current station. Run a verified offline backup using the current checko
 
 In the replacement checkout, run preflight and rebuild the native adapter. Use the same private data directory when starting the replacement to apply schema migrations. Check `./watchtower doctor`, test playback, and confirm the enrolled camera and listener settings. For rollback, use the prior checkout to restore its verified backup to a new directory and point that checkout at the restored directory. Keep the current and restored station processes from using the same port. Review restored credentials before reconnecting devices. See [storage and backups](operations.md).
 
+Schema 14 starts collecting separate motion-measurement coverage on upgrade. Earlier coverage and media remain available in their existing reports. Baselines build from new comparable hours because older coverage did not identify valid camera and zone motion samples.
+
 To uninstall, stop the station and any optional Relay process. Remove the source checkout separately from the private data directory, using the recording owner's retention policy. Revoke a retired camera before removing its Android app.
 
 ## Distribution and third-party components

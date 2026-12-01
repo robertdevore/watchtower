@@ -1,0 +1,166 @@
+let hour_ms := 3600000
+let coverage_minimum := 120
+let maximum_samples := 28
+
+export func motion_hour(at) { return to_int(floor(at / 3600000.0)) }
+
+export func quiet_baseline(samples, current) {
+    if len(samples) < 7 { return {"state":"collecting","sample_count":len(samples)} }
+    let sorted := sort(samples)
+    let center := sorted[to_int(floor(len(sorted) / 2.0))]
+    let threshold := max(4, center * 3)
+    return {"state":"mature","sample_count":len(samples),"median":center,"threshold":threshold,
+        "similar_window_events":current,"elevated":current >= threshold}
+}
+
+func optional_row(db, sql, parameters) {
+    let rows := db_query(db, sql, parameters)
+    if len(rows) == 0 { return null }
+    return rows[0]
+}
+
+export func motion_baseline_policy(db, camera, zone) {
+    let saved := optional_row(db, "SELECT period,frozen,start_hour,learn_from FROM motion_baseline_policies WHERE camera_id=? AND zone=?", [camera,zone])
+    if saved != null { return saved }
+    return {"period":"hour","frozen":0,"start_hour":0,"learn_from":0}
+}
+
+func slot_number(hour, period) {
+    if period == "weekday_hour" { return (hour + 96) % 168 }
+    return hour % 24
+}
+
+func reference_samples(db, camera, zone, slot) {
+    let row := optional_row(db, "SELECT samples FROM motion_baseline_samples WHERE camera_id=? AND zone=? AND slot=?", [camera,zone,slot])
+    if row == null { return [] }
+    return parse_json(row["samples"])
+}
+
+func comparison(samples, count, policy) {
+    mut result := quiet_baseline(samples,count)
+    result["period"] = policy["period"]
+    result["frozen"] = policy["frozen"] == 1
+    return result
+}
+
+export func motion_baseline_status(db, camera, zone, at) {
+    let hour := motion_hour(at)
+    let policy := motion_baseline_policy(db,camera,zone)
+    let slot := slot_number(hour,policy["period"])
+    let samples := reference_samples(db,camera,zone,slot)
+    let row := optional_row(db, "SELECT frames,motion_events FROM motion_baseline_coverage WHERE camera_id=? AND zone=? AND hour=?", [camera,zone,hour])
+    mut result := {"period":policy["period"],"frozen":policy["frozen"] == 1,"start_hour":policy["start_hour"],
+        "sample_count":len(samples),"frames":0,"comparison":null}
+    if row != null && hour >= policy["start_hour"] {
+        result["frames"] = row["frames"]
+        if row["frames"] >= coverage_minimum { result["comparison"] = comparison(samples,row["motion_events"],policy) }
+    }
+    return result
+}
+
+export func observe_motion_baselines(db, camera, at, measurements, events, explicit_zones) {
+    mut measured := []
+    for measurement in measurements {
+        if measurement["samples"] > 0 { measured = push(measured,measurement["zone"]) }
+    }
+    if len(measured) == 0 { return }
+    let hour := motion_hour(at)
+    db_execute(db, "INSERT INTO motion_baseline_coverage VALUES(?,'',?,1,?) ON CONFLICT(camera_id,zone,hour) DO UPDATE SET frames=frames+1,motion_events=motion_events+excluded.motion_events", [camera,hour,len(events)])
+    if explicit_zones {
+        mut events_by_zone := []
+        for event in events { events_by_zone = push(events_by_zone,event["zone"]) }
+        db_execute(db, "INSERT INTO motion_baseline_coverage SELECT ?,m.value,?,1,EXISTS(SELECT 1 FROM json_each(?) e WHERE e.value=m.value) FROM json_each(?) m WHERE 1 ON CONFLICT(camera_id,zone,hour) DO UPDATE SET frames=frames+1,motion_events=motion_events+excluded.motion_events",
+            [camera,hour,to_json(events_by_zone),to_json(measured)])
+    }
+}
+
+func append_ordinary(samples, current) {
+    mut next := []
+    mut index := 0
+    if len(samples) >= maximum_samples { index = 1 }
+    while index < len(samples) {
+        next = push(next,samples[index])
+        index += 1
+    }
+    next = push(next,current)
+    if len(samples) < 7 && len(next) == 7 {
+        let seed := quiet_baseline(next,current)
+        mut ordinary := []
+        for value in next {
+            if value < seed["threshold"] { ordinary = push(ordinary,value) }
+        }
+        return ordinary
+    }
+    return next
+}
+
+export func finalize_motion_baselines(db, at) {
+    # A prepared upload can commit up to 7.5 seconds after its receipt.
+    let closed := motion_hour(at - 7500)
+    let progress := optional_row(db,"SELECT through_hour FROM motion_baseline_progress WHERE id=1",[])
+    mut earliest := max(0,closed - 744)
+    if progress != null {
+        if closed <= progress["through_hour"] { return }
+        earliest = max(earliest,progress["through_hour"])
+    }
+    let pending := db_query(db, "SELECT b.camera_id,b.zone,b.hour,b.motion_events,coalesce(p.period,'hour') AS period,coalesce(p.frozen,0) AS frozen,coalesce(p.learn_from,0) AS learn_from FROM motion_baseline_coverage b JOIN cameras c ON c.id=b.camera_id LEFT JOIN motion_baseline_policies p ON p.camera_id=b.camera_id AND p.zone=b.zone WHERE c.source<>'fixture' AND c.state<>'revoked' AND b.frames>=? AND b.hour>=? AND b.hour<? AND b.hour>=coalesce(p.start_hour,0) AND NOT EXISTS(SELECT 1 FROM motion_baseline_comparisons h WHERE h.camera_id=b.camera_id AND h.zone=b.zone AND h.hour=b.hour) ORDER BY b.hour,b.camera_id,b.zone LIMIT 1024", [coverage_minimum,earliest,closed])
+    for row in pending {
+        let camera := row["camera_id"]
+        let zone := row["zone"]
+        let slot := slot_number(row["hour"],row["period"])
+        let samples := reference_samples(db,camera,zone,slot)
+        let count := row["motion_events"]
+        let result := comparison(samples,count,row)
+        db_execute(db, "INSERT INTO motion_baseline_comparisons VALUES(?,?,?,?)", [camera,zone,row["hour"],to_json(result)])
+        if row["frozen"] == 0 && row["hour"] >= row["learn_from"] && (result["state"] == "collecting" || !result["elevated"]) {
+            let next := append_ordinary(samples,count)
+            db_execute(db, "INSERT INTO motion_baseline_samples VALUES(?,?,?,?) ON CONFLICT(camera_id,zone,slot) DO UPDATE SET samples=excluded.samples",
+                [camera,zone,slot,to_json(next)])
+        }
+    }
+    mut next_hour := closed
+    if len(pending) == 1024 { next_hour = pending[len(pending)-1]["hour"] }
+    db_execute(db, "INSERT INTO motion_baseline_progress VALUES(1,?) ON CONFLICT(id) DO UPDATE SET through_hour=excluded.through_hour", [next_hour])
+    db_execute(db, "DELETE FROM motion_baseline_comparisons WHERE hour<?", [closed - 744])
+    db_execute(db, "DELETE FROM motion_baseline_coverage WHERE hour<?", [closed - 744])
+}
+
+export func set_motion_baseline(db, camera, zone, policy, reset) {
+    db_execute(db, "INSERT INTO motion_baseline_policies VALUES(?,?,?,?,?,?) ON CONFLICT(camera_id,zone) DO UPDATE SET period=excluded.period,frozen=excluded.frozen,start_hour=excluded.start_hour,learn_from=excluded.learn_from",
+        [camera,zone,policy["period"],policy["frozen"],policy["start_hour"],policy["learn_from"]])
+    if reset {
+        db_execute(db, "DELETE FROM motion_baseline_samples WHERE camera_id=? AND zone=?", [camera,zone])
+        db_execute(db, "DELETE FROM motion_baseline_comparisons WHERE camera_id=? AND zone=?", [camera,zone])
+    }
+}
+
+export func clear_camera_motion_baselines(db, camera) {
+    db_execute(db, "DELETE FROM motion_baseline_samples WHERE camera_id=?", [camera])
+    db_execute(db, "DELETE FROM motion_baseline_comparisons WHERE camera_id=?", [camera])
+    db_execute(db, "DELETE FROM motion_baseline_coverage WHERE camera_id=?", [camera])
+    db_execute(db, "DELETE FROM motion_baseline_policies WHERE camera_id=? AND zone<>'' AND NOT EXISTS(SELECT 1 FROM cameras c,json_each(c.zones) z WHERE c.id=? AND json_extract(z.value,'$.name')=motion_baseline_policies.zone)", [camera,camera])
+}
+
+export func baseline_candidates(db, hour, camera) {
+    return db_query(db, "SELECT b.camera_id,b.zone,b.frames,b.motion_events,coalesce(all_frames.frames,b.frames) AS accepted_frames,coalesce(p.period,'hour') AS period,coalesce(p.frozen,0) AS frozen FROM motion_baseline_coverage b JOIN cameras c ON c.id=b.camera_id LEFT JOIN coverage all_frames ON all_frames.camera_id=b.camera_id AND all_frames.hour=b.hour LEFT JOIN motion_baseline_policies p ON p.camera_id=b.camera_id AND p.zone=b.zone WHERE b.hour=? AND b.hour>=coalesce(p.start_hour,0) AND b.frames>=? AND c.source<>'fixture' AND c.state<>'revoked' AND (? IS NULL OR c.id=?) ORDER BY c.group_name,c.name,c.id,b.zone", [hour,coverage_minimum,camera,camera])
+}
+
+export func compare_motion_candidate(db, candidate, hour) {
+    let slot := slot_number(hour,candidate["period"])
+    return comparison(reference_samples(db,candidate["camera_id"],candidate["zone"],slot),candidate["motion_events"],candidate)
+}
+
+export func motion_baseline_history(db, camera, first, last) {
+    if camera == null { return [] }
+    let rows := db_query(db, "SELECT b.hour,b.motion_events,h.comparison FROM motion_baseline_comparisons h JOIN motion_baseline_coverage b USING(camera_id,zone,hour) JOIN cameras c ON c.id=b.camera_id WHERE b.camera_id=? AND b.zone='' AND b.hour>=? AND b.hour<? AND c.source<>'fixture' ORDER BY b.hour", [camera,first,last])
+    mut result := []
+    for row in rows {
+        result = push(result,{"time":row["hour"] * hour_ms,"actual":row["motion_events"],"comparison":parse_json(row["comparison"])})
+    }
+    for candidate in baseline_candidates(db,last,camera) {
+        if candidate["zone"] == "" {
+            result = push(result,{"time":last * hour_ms,"actual":candidate["motion_events"],"comparison":compare_motion_candidate(db,candidate,last)})
+        }
+    }
+    return result
+}

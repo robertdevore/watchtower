@@ -113,7 +113,7 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (13,)
+        assert database.execute("PRAGMA user_version").fetchone() == (14,)
         assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         assert database.execute("SELECT count(*) FROM frames WHERE recorded<>1").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
@@ -137,6 +137,12 @@ os._exit(0)
             DROP TRIGGER frames_total_delete;
             DROP TRIGGER frames_total_resize;
             DROP TABLE media_totals;
+            DROP TABLE motion_baseline_coverage;
+            DROP TABLE motion_baseline_policies;
+            DROP TABLE motion_baseline_samples;
+            DROP TABLE motion_baseline_comparisons;
+            DROP TABLE motion_baseline_progress;
+            ALTER TABLE cameras DROP COLUMN motion_analysis_after;
             PRAGMA user_version=12;
         """)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored))
@@ -190,7 +196,7 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (13,)
+            assert database.execute("PRAGMA user_version").fetchone() == (14,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         for rejected_token in (evidence["admin"], rotated, recovered):
             rejected = urllib.request.Request(base + "/v1/cameras", headers={"Authorization": "Bearer " + rejected_token})
@@ -797,7 +803,8 @@ def run(service, root, core, gateway, env, black, motion):
 
     verify_relay(ROOT, root, env, request, viewer, admin=admin, device=key, camera=camera, frame=frame,
                  footage=stored, other_frame=adapter_frames[0]["id"], refresh=refresh_relay_frame)
-    verify_motion_finding(request, root, admin, review["token"], adapter_id, adapter_frames[0]["id"])
+    verify_motion_finding(request, root, admin, review["token"], adapter_id, adapter_frames[0]["id"],
+                          lambda: command("./watchtower", "adapter", str(config), env=env, timeout=12))
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
             WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1",

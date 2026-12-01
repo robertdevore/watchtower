@@ -1,33 +1,31 @@
-export func quiet_baseline(samples, current) {
-    if len(samples) < 7 { return {"state": "collecting", "sample_count": len(samples)} }
-    let sorted := sort(samples)
-    let center := sorted[to_int(floor(len(sorted) / 2.0))]
-    mut threshold := center * 3
-    if threshold < 4 { threshold = 4 }
-    return {"state": "mature", "sample_count": len(samples), "median": center, "threshold": threshold, "similar_window_events": current, "elevated": current >= threshold}
-}
+from motion_baseline import motion_hour, baseline_candidates, compare_motion_candidate
 
 export func motion_findings(db, now, scope) {
-    let hour := to_int(floor(now / 3600000.0))
+    let hour := motion_hour(now)
     let start := hour * 3600000
-    let candidates := db_query(db, "SELECT c.id,b.frames,b.motion_events FROM cameras c CROSS JOIN coverage b ON b.camera_id=c.id WHERE b.hour=? AND b.frames>=120 AND c.source<>'fixture' AND c.state<>'revoked' AND (? IS NULL OR c.id=?) ORDER BY c.group_name,c.name,c.id", [hour, scope, scope])
     mut findings := []
-    for candidate in candidates {
-        let camera := candidate["id"]
-        let history := db_query(db, "SELECT motion_events FROM coverage WHERE camera_id=? AND hour<? AND hour>=? AND hour%24=? AND frames>=120 ORDER BY hour DESC LIMIT 28", [camera, hour, hour - 672, hour % 24])
-        mut samples := []
-        for bin in history { samples = push(samples, bin["motion_events"]) }
-        let baseline := quiet_baseline(samples, candidate["motion_events"])
+    for candidate in baseline_candidates(db,hour,scope) {
+        let camera := candidate["camera_id"]
+        let zone := candidate["zone"]
+        let baseline := compare_motion_candidate(db,candidate,hour)
         if baseline["state"] != "mature" || !baseline["elevated"] { continue }
-        let support := db_query(db, "SELECT e.id,e.frame_id,e.time,json_extract(e.detail,'$.zone') AS zone,f.id AS recording_id FROM events e LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=e.camera_id AND f.recorded=1 WHERE e.camera_id=? AND e.kind='motion' AND e.time>=? AND e.time<=? ORDER BY (f.id IS NOT NULL) DESC,e.time DESC,e.id LIMIT 20", [camera, start, now])
+        let support := db_query(db, "SELECT e.id,e.frame_id,e.time,json_extract(e.detail,'$.zone') AS zone,f.id AS recording_id FROM events e LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=e.camera_id AND f.recorded=1 WHERE e.camera_id=? AND e.kind='motion' AND e.time>=? AND e.time<=? AND (?='' OR json_extract(e.detail,'$.zone')=?) ORDER BY (f.id IS NOT NULL) DESC,e.time DESC,e.id LIMIT 20", [camera,start,now,zone,zone])
         mut supporting_event := null
         if len(support) > 0 { supporting_event = support[0]["id"] }
+        mut key := "elevated_motion:" + camera + ":" + to_string(hour)
+        mut region := null
+        if zone != "" {
+            key += ":" + zone
+            region = zone
+        }
+        mut method := "same_utc_hour_median"
+        if baseline["period"] == "weekday_hour" { method = "same_utc_weekday_hour_median" }
         findings = push(findings, {
-            "id": sha256("elevated_motion:" + camera + ":" + to_string(hour)),
-            "camera_id": camera, "zone": null, "kind": "elevated_motion", "classification": "inferred",
-            "from": start, "as_of": now, "method": "same_utc_hour_median", "baseline": baseline,
+            "id": sha256(key),
+            "camera_id": camera, "zone": region, "kind": "elevated_motion", "classification": "inferred",
+            "from": start, "as_of": now, "method": method, "baseline": baseline,
             "description": "Observed motion reached the historical comparison threshold.",
-            "accepted_frames": candidate["frames"], "support": support, "supporting_event_id": supporting_event,
+            "accepted_frames": candidate["accepted_frames"], "measured_frames": candidate["frames"], "support": support, "supporting_event_id": supporting_event,
             "confidence": "moderate", "severity": "info",
             "alternatives": ["Lighting changes", "Weather", "Camera movement"],
             "limitation": "Counts represent observed motion and sampling coverage can vary.",

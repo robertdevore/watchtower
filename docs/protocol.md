@@ -26,9 +26,11 @@ Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. 
 
 ### Activity findings
 
-The administrator briefing and Command snapshot return inferred elevated-motion findings for the current UTC hour. A finding keeps the same `id` across updates within that camera and UTC hour. The baseline needs at least seven comparable UTC hours in the previous 28 days, with at least 120 accepted frames in each comparable hour and the current hour. The threshold is three times the median, with a minimum of four motion observations. `confidence: "moderate"` describes this threshold-based inference and is a qualitative label. `severity: "info"` describes the finding. The operator's alert rule sets its own severity.
+The administrator briefing and Command snapshot return inferred elevated-motion findings for the current UTC hour. A finding keeps the same `id` within its camera, scope and UTC hour. A zone finding uses observed motion only from that zone. The threshold is three times the median, with a minimum of four observations. `confidence: "moderate"` is a qualitative label for this comparison. The operator's alert rule sets its own severity.
 
-Each finding includes up to 20 observed motion events, with retained recordings first. A non-null `recording_id` points to a current same-camera index entry. Verify the media with the evidence API before relying on its integrity. `zone` on the finding is null for a camera-wide comparison. Individual supporting events can carry observed zone names. Finding alerts refer to the `finding_id` in their detail and link to a supporting event if one is retained.
+A finding cites up to 20 observed motion events, with indexed recordings first. A non-null `recording_id` points to a current same-camera index entry. Verify the medium with the evidence API before relying on its integrity. A finding's `zone` is null for a camera-wide comparison. Finding alerts link to a representative camera or zone event and carry its `finding_id` in the detail.
+
+Administrators inspect the whole-camera and configured-zone policies with `GET /v1/motion-baselines?camera=ID`. Each entry includes the baseline period, freeze state, reference sample count, measured frames and current comparison when coverage is sufficient. Send `POST /v1/motion-baselines` with `camera_id`, `zone` (empty for the whole camera), and `action` set to `freeze`, `adapt` or `reset`. Reset requires `confirm: true` and accepts `period: "hour"` or `"weekday_hour"`. Reset starts collection in the next UTC hour. Fixture and revoked cameras are excluded. These routes are available on the administrator listener.
 
 ## Viewer sessions
 

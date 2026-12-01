@@ -153,8 +153,9 @@ function intelligenceView(id) { return dashboardView(id, 'intelligence'); }
 function motionFindingCard(finding, names, titleTag) {
   const card = element('article', undefined, 'setting');
   const {baseline, support} = finding;
-  card.append(element(titleTag, 'Elevated motion · ' + (names.get(finding.camera_id) || finding.camera_id)),
-    element('p', 'Inference · ' + baseline.similar_window_events + ' motion events against a same-hour median of ' + baseline.median + ' across ' + baseline.sample_count + ' observed days.'),
+  const subject = [names.get(finding.camera_id) || finding.camera_id, finding.zone].filter(Boolean).join(' · ');
+  card.append(element(titleTag, 'Elevated motion · ' + subject),
+    element('p', 'Inference · ' + baseline.similar_window_events + ' motion events against a comparable-hour median of ' + baseline.median + ' across ' + baseline.sample_count + ' observed days.'),
     element('p', finding.limitation + ' ' + finding.suggested_verification));
   const recorded = support.find(row => row.recording_id);
   if (recorded) card.append(action('Inspect supporting recording', () => {
@@ -162,6 +163,65 @@ function motionFindingCard(finding, names, titleTag) {
     return openPanel('evidenceIndex');
   }));
   return card;
+}
+
+function motionBaselineControls(cameras, generation, refresh) {
+  const panel = element('details', undefined, 'setting');
+  panel.append(element('summary', 'Motion baselines'));
+  const eligible = cameras.filter(camera => camera.source !== 'fixture');
+  if (!eligible.length) {
+    panel.append(element('p', 'Add an authorized camera to collect motion baselines.'));
+    return panel;
+  }
+  const camera = selectControl(panel, 'Baseline camera', [['', 'Choose a camera'], ...eligible.map(row => [row.id, row.name])]);
+  const scope = selectControl(panel, 'Baseline scope', []);
+  const period = selectControl(panel, 'Reference period', [['hour', 'Same UTC hour'], ['weekday_hour', 'Same weekday and UTC hour']]);
+  const detail = element('output');
+  const controls = element('div', undefined, 'row');
+  let scopes = [];
+  let serial = 0;
+  const show = () => {
+    const state = scopes.find(row => row.zone === scope.value);
+    scope.disabled = !scopes.length;
+    period.disabled = !state;
+    controls.replaceChildren();
+    detail.textContent = '';
+    if (!state) return;
+    period.value = state.period;
+    const summary = state.sample_count >= 7 ? 'Mature' : 'Collecting';
+    detail.textContent = [summary, state.frozen ? 'Frozen' : 'Adapting', state.sample_count + ' reference hours',
+      state.frames + ' measured frames this hour', state.comparison?.state === 'mature' ? 'Threshold ' + state.comparison.threshold + ' motion observations' : ''].filter(Boolean).join(' · ');
+    const change = async (actionName, changes = {}) => {
+      await request('motion-baselines', {camera_id: camera.value, zone: state.zone, action: actionName, ...changes});
+      if (!current(generation)) return;
+      await load();
+      await refresh();
+    };
+    controls.append(action(state.frozen ? 'Resume adaptation' : 'Freeze baseline', () => change(state.frozen ? 'adapt' : 'freeze')),
+      action('Reset baseline', async () => {
+        if (!confirm('Reset the selected motion baseline and start collecting again next UTC hour?')) return;
+        await change('reset', {period: period.value, confirm: true});
+      }));
+  };
+  const load = async () => {
+    const call = ++serial;
+    const selection = scope.value;
+    const id = camera.value;
+    scopes = [];
+    show();
+    if (!id) return;
+    const reply = await request('motion-baselines?camera=' + encodeURIComponent(id));
+    if (!current(generation) || call !== serial) return;
+    scopes = reply.baselines;
+    scope.replaceChildren(...scopes.map(row => new Option(row.zone || 'Whole camera', row.zone)));
+    if (scopes.some(row => row.zone === selection)) scope.value = selection;
+    show();
+  };
+  camera.addEventListener('change', () => { void load().catch(error => { if (current(generation)) message(error.message); }); });
+  scope.addEventListener('change', show);
+  panel.append(detail, controls);
+  show();
+  return panel;
 }
 
 async function dashboardView(id, mode) {
@@ -231,6 +291,7 @@ async function dashboardView(id, mode) {
   preview.addEventListener('change', () => { previewCamera = preview.value; redraw(); });
   controls.append(action('Refresh dashboard', refresh), updated);
   workspace.append(controls);
+  if (mode === 'intelligence') workspace.append(motionBaselineControls(snapshot.cameras, id, refresh));
   panelLayoutEditor(workspace, panels, active, mode, id, redraw);
   workspace.append(grid);
   await loadHistory();
@@ -364,9 +425,9 @@ function baselineChart(history) {
   if (!history.camera_id) return element('p', 'Choose a history camera for baseline comparison.', 'muted');
   const baseline = history.baseline.filter(row => row.comparison.state === 'mature').map(row => ({...row, median: row.comparison.median, threshold: row.comparison.threshold}));
   return timeChart('Motion compared with baseline', 'observations/hour', history, [
-    chartSeries('Observed', baseline, 'actual'), chartSeries('Same-hour median', baseline, 'median'),
+    chartSeries('Observed', baseline, 'actual'), chartSeries('Comparable-hour median', baseline, 'median'),
     chartSeries('Elevation threshold', baseline, 'threshold'),
-  ], 'Only hours with at least 120 accepted frames and seven same-UTC-hour historical samples are compared.');
+  ], 'A comparison requires 120 measured frames and seven reference hours for the selected period.');
 }
 
 function zoneBars(rows) {

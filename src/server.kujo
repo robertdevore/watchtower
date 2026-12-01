@@ -12,6 +12,7 @@ from motion import compile_motion_cells, measure_motion_cells, motion_observatio
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
 from intelligence import motion_findings
+from motion_baseline import motion_hour, observe_motion_baselines, finalize_motion_baselines, motion_baseline_policy, motion_baseline_status, set_motion_baseline, clear_camera_motion_baselines
 
 let root := env("WATCHTOWER_DATA")
 let port := to_int(env("WATCHTOWER_PORT"))
@@ -37,7 +38,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 13 { throw("station data requires a newer Watchtower release") }
+if storage_version > 14 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -65,11 +66,13 @@ add_column("cameras", "excluded_cells", "TEXT NOT NULL DEFAULT ''")
 add_column("cameras", "motion_cells", "TEXT NOT NULL DEFAULT ''")
 add_column("cameras", "zone_state", "TEXT NOT NULL DEFAULT '{}'")
 add_column("cameras", "next_frame_at", "INTEGER NOT NULL DEFAULT 0")
+add_column("cameras", "motion_analysis_after", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "revision", "INTEGER NOT NULL DEFAULT 1")
 if storage_version < 13 { install_media_index(setup_db) }
+if storage_version < 14 { db_execute(setup_db, "PRAGMA user_version=14", []) }
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}',motion_cells='' WHERE zone_state<>'{}' OR motion_cells<>''", [])
 db_execute(setup_db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='station_restarted' WHERE status='running'", [current_timestamp()])
 let detectors := discover_models(root)
@@ -399,7 +402,7 @@ func configuration(db, req) {
     }
     let geometry_changed := encoded_masks != row["masks"] || encoded_zones != row["zones"] || encoded_exclusions != row["exclusions"]
     if geometry_changed {
-        db_execute(db, "UPDATE cameras SET last_at=0,last_grid=NULL,last_inference=0,zone_state='{}' WHERE id=?", [id])
+        db_execute(db, "UPDATE cameras SET last_at=0,last_grid=NULL,last_inference=0,zone_state='{}',motion_analysis_after=? WHERE id=?", [motion_hour(current_timestamp()) + 1,id])
     }
     if mode != row["mode"] || geometry_changed {
         db_execute(db, "UPDATE cameras SET capture_policy_at=?,last_motion=0,last_object=0,zone_state='{}' WHERE id=?", [current_timestamp(), id])
@@ -414,6 +417,7 @@ func configuration(db, req) {
     }
     db_execute(db, "UPDATE cameras SET name=?,group_name=?,tags=?,mode=?,masks=?,zones=?,exclusions=?,excluded_cells=?,motion_cells=?,schedule_start=?,schedule_end=? WHERE id=?",
         [trim(name), trim(group_name), to_json(tags), mode, encoded_masks, encoded_zones, encoded_exclusions, cells, motion_cells, schedule_start, schedule_end, id])
+    if geometry_changed { clear_camera_motion_baselines(db,id) }
     audit(db, id, "configured")
     return json(200, {"id": id})
 }
@@ -898,6 +902,9 @@ func frame(db, req, prepared) {
     }
     let emitted := len(motion["events"])
     db_execute(db, "INSERT INTO coverage VALUES(?,?,1,?) ON CONFLICT(camera_id,hour) DO UPDATE SET frames=frames+1,motion_events=motion_events+excluded.motion_events", [row["id"], hour, emitted])
+    if row["source"] != "fixture" && hour >= row["motion_analysis_after"] && len(observations)>0 {
+        observe_motion_baselines(db,row["id"],now,observations,motion["events"],len(configured)>0)
+    }
     if reactive["pulse"] {
         db_execute(db, "UPDATE frames SET recorded=1 WHERE camera_id=? AND received_at>=? AND received_at>=? AND buffer_mode=?", [row["id"], now - 3000, row["capture_policy_at"], mode])
     }
@@ -1565,6 +1572,64 @@ func get_floor_plan(db, req) {
     return headers(set_header(http_response(200, bytes), "Content-Type", "image/jpeg"))
 }
 
+
+func motion_baseline_scopes(db, camera) {
+    if !valid_id(camera) { return null }
+    let record := one(db, "SELECT zones FROM cameras WHERE id=? AND state<>'revoked' AND source<>'fixture'", [camera])
+    if record == null { return null }
+    mut scopes := [""]
+    for zone in parse_json(record["zones"]) { scopes = push(scopes,zone["name"]) }
+    return scopes
+}
+
+func motion_baselines(db, req) {
+    let camera := field(req["query"],"camera","")
+    let scopes := motion_baseline_scopes(db,camera)
+    if scopes == null { return problem(404,"motion_baseline_camera_unavailable") }
+    let at := current_timestamp()
+    mut results := []
+    for zone in scopes {
+        mut state := motion_baseline_status(db,camera,zone,at)
+        state["zone"] = zone
+        results = push(results,state)
+    }
+    return json(200,{"camera_id":camera,"at":at,"baselines":results})
+}
+
+func update_motion_baseline(db, req) {
+    let data := read_json(req)
+    let camera := field(data,"camera_id","")
+    let zone := field(data,"zone","")
+    let action := field(data,"action","")
+    let scopes := motion_baseline_scopes(db,camera)
+    if scopes == null { return problem(404,"motion_baseline_camera_unavailable") }
+    if type_of(zone) != "string" || !contains(scopes,zone) { return problem(404,"motion_baseline_zone_unavailable") }
+    if !contains(["freeze","adapt","reset"],action) { return problem(400,"invalid_motion_baseline_action") }
+    let at := current_timestamp()
+    mut policy := motion_baseline_policy(db,camera,zone)
+    let reset := action == "reset"
+    let period := field(data,"period",policy["period"])
+    if !contains(["hour","weekday_hour"],period) || (!reset && period != policy["period"]) {
+        return problem(400,"invalid_motion_baseline_period")
+    }
+    if reset {
+        if field(data,"confirm",false) != true { return problem(400,"motion_baseline_reset_confirmation_required") }
+        policy["period"] = period
+        policy["start_hour"] = motion_hour(at) + 1
+        policy["learn_from"] = policy["start_hour"]
+        policy["frozen"] = 0
+    } else {
+        if action == "freeze" { policy["frozen"] = 1 }
+        if action == "adapt" && policy["frozen"] == 1 {
+            policy["frozen"] = 0
+            policy["learn_from"] = motion_hour(at) + 1
+        }
+    }
+    set_motion_baseline(db,camera,zone,policy,reset)
+    audit(db,camera,"motion_baseline_" + action)
+    return json(200,motion_baseline_status(db,camera,zone,at))
+}
+
 func briefing(db, req) {
     let now := current_timestamp()
     let since := int_query(req["query"], "since", now - 86400000)
@@ -1945,12 +2010,14 @@ func maintain(db, req) {
         }
         signal_alert(db, "camera_offline", camera["id"], "", now, event, {"last_frame_at": camera["last_at"]})
     }
+    finalize_motion_baselines(db,now)
     if one(db, "SELECT id FROM alert_rules WHERE kind='finding' AND enabled=1 LIMIT 1", []) != null {
         mut elevated := []
         for insight in motion_findings(db, now, null) {
             let camera := insight["camera_id"]
+            if contains(elevated,camera) { continue }
             elevated = push(elevated, camera)
-            signal_alert(db, "finding", camera, insight["kind"], now, insight["supporting_event_id"], {"kind": insight["kind"], "method": insight["method"], "finding_id": insight["id"]})
+            signal_alert(db, "finding", camera, insight["kind"], now, insight["supporting_event_id"], {"kind": insight["kind"], "method": insight["method"], "finding_id": insight["id"], "zone": insight["zone"]})
         }
         let opened := db_query(db, "SELECT DISTINCT a.camera_id FROM alerts a JOIN alert_rules r ON a.rule_id=r.id WHERE a.resolved_at IS NULL AND r.kind='finding'", [])
         for entry in opened {
@@ -2070,6 +2137,8 @@ server = server.route_upload("POST", "/v1/properties/floor-plan", root + "/spool
 server = server.route("GET", "/v1/properties", admin_route(properties, false))
 server = server.route("POST", "/v1/properties", admin_route(save_property, true))
 server = server.route("GET", "/v1/intelligence", admin_route(briefing, false))
+server = server.route("GET", "/v1/motion-baselines", admin_route(motion_baselines, false))
+server = server.route("POST", "/v1/motion-baselines", admin_route(update_motion_baseline, true))
 server = server.route("POST", "/v1/reports", admin_route(generate_report, false))
 server = server.route("GET", "/v1/report-schedules", admin_route(report_schedules, false))
 server = server.route("POST", "/v1/report-schedules", admin_route(save_report_schedule, true))

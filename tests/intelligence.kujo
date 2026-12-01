@@ -1,4 +1,5 @@
-from src.intelligence import quiet_baseline, motion_findings
+from src.intelligence import motion_findings
+from src.motion_baseline import quiet_baseline, finalize_motion_baselines, motion_baseline_status, set_motion_baseline, motion_baseline_history, observe_motion_baselines
 from src.presence import scoped_detections
 
 assert(quiet_baseline([1, 2, 1], 100)["state"] == "collecting", "minimum comparable periods")
@@ -13,24 +14,33 @@ for sql in split(read_file("src/schema.sql"), ";") {
 let hour := 1000
 let hour_start := hour * 3600000
 for source in ["adapter", "fixture", "revoked", "sparse"] {
-    mut kind := "rtsp"
+    mut kind := "jpeg-adapter"
     if source == "fixture" { kind = "fixture" }
     mut state := "active"
     if source == "revoked" { state = "revoked" }
     db_execute(db, "INSERT INTO cameras(id,name,source,credential,state) VALUES (?,?,?,?,?)", [source, source, kind, source, state])
     for day in [1,2,3,4,5,6,7] {
-        db_execute(db, "INSERT INTO coverage VALUES (?,?,120,2)", [source, hour - day * 24])
+        db_execute(db, "INSERT INTO motion_baseline_coverage VALUES (?,'',?,120,2)", [source, hour - day * 24])
     }
     mut count := 120
     if source == "sparse" { count = 119 }
-    db_execute(db, "INSERT INTO coverage VALUES (?,?,?,8)", [source, hour, count])
+    db_execute(db, "INSERT INTO motion_baseline_coverage VALUES (?,'',?,?,8)", [source, hour, count])
 }
+for day in [1,2,3,4,5,6,7] {
+    db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','Workshop',?,120,2)", [hour-day*24])
+}
+db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','Workshop',?,120,8)", [hour])
+assert(motion_findings(db,hour_start+4,null)==[], "unfinalized coverage does not train the baseline")
+finalize_motion_baselines(db,hour_start+8000)
 db_execute(db, "INSERT INTO frames VALUES ('retained','adapter',?,?,'x',1,1,0,'[]'),('buffered','adapter',?,?,'x',1,0,0,'[]'),('foreign','fixture',?,?,'x',1,1,0,'[]')", [hour_start, hour_start, hour_start, hour_start, hour_start, hour_start])
 let recording := to_json({"zone":"Workshop"})
 db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES ('recorded','adapter',?,'retained','motion',?),('buffer','adapter',?,'buffered','motion','{}'),('cross','adapter',?,'foreign','motion','{}'),('after','adapter',?,'retained','motion','{}'),('before','adapter',?,'retained','motion','{}')", [hour_start + 1, recording, hour_start + 2, hour_start + 3, hour_start + 5, hour_start - 1])
 let findings := motion_findings(db, hour_start + 4, null)
-assert(len(findings) == 1 && findings[0]["camera_id"] == "adapter", "insufficient coverage, revoked and fixture cameras are excluded")
+assert(len(findings) == 2 && findings[0]["camera_id"] == "adapter", "insufficient coverage, revoked and fixture cameras are excluded")
 let finding := findings[0]
+let zone_finding := findings[1]
+assert(zone_finding["id"] != finding["id"] && zone_finding["zone"] == "Workshop", "independent camera and zone findings")
+assert(len(zone_finding["support"]) == 1 && zone_finding["support"][0]["id"] == "recorded", "zone findings cite matching observations")
 assert(finding["classification"] == "inferred" && finding["zone"] == null, "camera-wide inference")
 assert(len(finding["support"]) == 3 && finding["supporting_event_id"] == "recorded", "bounded in-window events favor retained evidence")
 assert(finding["support"][0]["zone"] == "Workshop" && finding["support"][0]["recording_id"] == "retained", "zone and recording provenance")
@@ -39,6 +49,59 @@ assert(motion_findings(db, hour_start + 3, "adapter")[0]["id"] == finding["id"],
 assert(motion_findings(db, hour_start + 4, "sparse") == [], "camera filter respected")
 db_execute(db, "DELETE FROM frames WHERE id='retained'", [])
 assert(motion_findings(db, hour_start + 4, "adapter")[0]["support"][2]["recording_id"] == null, "expired recording reference is cleared")
+let start := hour+24
+mut next_hour := start
+while next_hour < start+40*24 {
+    db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','',?,120,9)", [next_hour])
+    finalize_motion_baselines(db,(next_hour+1)*3600000+7499)
+    assert(len(db_query(db,"SELECT hour FROM motion_baseline_comparisons WHERE camera_id='adapter' AND zone='' AND hour=?",[next_hour])) == 0, "in-flight capture grace")
+    finalize_motion_baselines(db,(next_hour+1)*3600000+7500)
+    next_hour += 24
+}
+let retained := db_query(db,"SELECT hour FROM motion_baseline_coverage WHERE camera_id='adapter' AND zone='' AND hour<?",[hour])
+assert(len(retained)==0, "old raw coverage expired")
+db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','',?,120,9)", [next_hour])
+let continued := motion_findings(db,next_hour*3600000+8000,"adapter")[0]
+assert(continued["baseline"]["median"]==2 && continued["baseline"]["threshold"]==6 &&
+    continued["baseline"]["sample_count"]==7, "sustained elevated activity does not train its own reference")
+let prior := motion_baseline_history(db,"adapter",next_hour-25,next_hour)
+assert(len(prior)==2 && prior[0]["comparison"]["elevated"] && prior[1]["comparison"]["elevated"], "historical and live comparisons agree")
+
+set_motion_baseline(db,"adapter","",{"period":"hour","frozen":1,"start_hour":0,"learn_from":0},false)
+let next_normal := next_hour+24
+db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','',?,120,1)", [next_normal])
+finalize_motion_baselines(db,(next_normal+1)*3600000+7500)
+assert(motion_baseline_status(db,"adapter","",next_normal*3600000)["sample_count"]==7, "freeze preserves the reference")
+let next_adapt := next_normal+24
+set_motion_baseline(db,"adapter","",{"period":"hour","frozen":0,"start_hour":0,"learn_from":next_adapt},false)
+db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','',?,120,1)", [next_adapt])
+finalize_motion_baselines(db,(next_adapt+1)*3600000+7500)
+assert(motion_baseline_status(db,"adapter","",next_adapt*3600000)["sample_count"]==8, "resume admits ordinary coverage only")
+
+let reset_hour := next_adapt+1
+set_motion_baseline(db,"adapter","Workshop",{"period":"weekday_hour","frozen":0,"start_hour":reset_hour,"learn_from":reset_hour},true)
+assert(motion_baseline_status(db,"adapter","Workshop",reset_hour*3600000)["sample_count"]==0, "reset clears the chosen scope")
+assert(motion_baseline_status(db,"adapter","",next_adapt*3600000)["sample_count"]==8, "zone reset preserves camera baseline")
+observe_motion_baselines(db,"adapter",reset_hour*3600000,
+    [{"zone":"Workshop","samples":96},{"zone":"Excluded","samples":0}], [{"zone":"Workshop"}],true)
+let measured := db_query(db,"SELECT zone,frames,motion_events FROM motion_baseline_coverage WHERE camera_id='adapter' AND hour=? ORDER BY zone",[reset_hour])
+assert(len(measured)==2 && measured[0]["frames"]==1 && measured[1]["zone"]=="Workshop" &&
+    measured[1]["motion_events"]==1, "only genuinely measured zone coverage is recorded")
+let week := 168
+let first_week := reset_hour+week
+mut sample := 0
+while sample < 7 {
+    let comparable := first_week+sample*week
+    db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','Workshop',?,120,2),('adapter','Workshop',?,120,9)", [comparable,comparable+24])
+    finalize_motion_baselines(db,(comparable+25)*3600000+7500)
+    sample += 1
+}
+let weekly := first_week+7*week
+db_execute(db, "INSERT INTO motion_baseline_coverage VALUES ('adapter','Workshop',?,120,8)", [weekly])
+let weekly_finding := motion_findings(db,weekly*3600000+8000,"adapter")[0]
+assert(weekly_finding["zone"]=="Workshop" && weekly_finding["method"]=="same_utc_weekday_hour_median" &&
+    weekly_finding["baseline"]["median"]==2,"weekday comparison ignores a different weekday at the same hour")
+
 db_close(db)
 
 let bounds := [{"name": "Drive", "rect": [0, 0, 500, 1000]}, {"name": "Garage", "rect": [500, 0, 1000, 1000]}]

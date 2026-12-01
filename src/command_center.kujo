@@ -1,4 +1,4 @@
-from intelligence import quiet_baseline
+from motion_baseline import motion_baseline_history
 
 let panel_ids := ["status", "camera-health", "live-preview", "event-feed", "alerts", "findings", "coverage", "activity", "ingest", "storage", "correlation"]
 
@@ -44,33 +44,6 @@ export func sample_command(db, at, bytes, quota) {
     db_execute(db, "DELETE FROM command_storage WHERE hour<?", [hour - 744])
 }
 
-func baseline_history(db, camera, first, last) {
-    if camera == null { return [] }
-    let rows := db_query(db, "SELECT b.hour,b.motion_events FROM coverage b JOIN cameras c ON c.id=b.camera_id WHERE c.id=? AND c.source<>'fixture' AND b.frames>=120 AND b.hour>=? AND b.hour<=? ORDER BY b.hour", [camera, first - 672, last])
-    mut results := []
-    mut by_hour := {}
-    for row in rows {
-        let hour := row["hour"]
-        let key := to_string(hour % 24)
-        mut peers := []
-        if has_key(by_hour, key) != 0 { peers = by_hour[key] }
-        mut retained := []
-        mut values := []
-        for peer in peers {
-            if peer["hour"] >= hour - 672 {
-                retained = push(retained, peer)
-                values = push(values, peer["motion_events"])
-            }
-        }
-        if hour >= first {
-            let baseline := quiet_baseline(values, row["motion_events"])
-            results = push(results, {"time": hour * 3600000, "actual": row["motion_events"], "comparison": baseline})
-        }
-        by_hour[key] = push(retained, row)
-    }
-    return results
-}
-
 export func dashboard_history(db, camera, hours, at) {
     let last := hour_number(at)
     let first := max(0, last - hours + 1)
@@ -87,5 +60,5 @@ export func dashboard_history(db, camera, hours, at) {
     let storage := db_query(db, "SELECT hour*3600000 AS time,sample_at,bytes,quota_bytes FROM command_storage WHERE hour>=? AND hour<=? ORDER BY hour", [first,last])
     return {"schema": "watchtower.command-history/v1", "camera_id": camera, "from": since, "to": at, "bucket_ms": 3600000,
         "recording": recording, "activity": activity, "zones": zones, "ingest": ingest, "device_health": device_health, "availability": availability,
-        "storage": storage, "baseline": baseline_history(db, camera, first, last)}
+        "storage": storage, "baseline": motion_baseline_history(db, camera, first, last)}
 }

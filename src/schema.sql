@@ -42,3 +42,10 @@ CREATE INDEX IF NOT EXISTS command_availability_hour ON command_availability(hou
 CREATE TABLE IF NOT EXISTS command_storage (hour INTEGER PRIMARY KEY, sample_at INTEGER NOT NULL, bytes INTEGER NOT NULL, quota_bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_frame_time ON events(frame_id,time);
 CREATE TABLE IF NOT EXISTS detector_metrics (model TEXT PRIMARY KEY, attempts INTEGER NOT NULL, successes INTEGER NOT NULL, total_ms INTEGER NOT NULL, latest_at INTEGER NOT NULL, latest_state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS motion_baseline_coverage (camera_id TEXT NOT NULL REFERENCES cameras(id), zone TEXT NOT NULL, hour INTEGER NOT NULL, frames INTEGER NOT NULL, motion_events INTEGER NOT NULL, PRIMARY KEY(camera_id,zone,hour));
+CREATE INDEX IF NOT EXISTS motion_baseline_coverage_hour ON motion_baseline_coverage(hour);
+CREATE TABLE IF NOT EXISTS motion_baseline_policies (camera_id TEXT NOT NULL REFERENCES cameras(id), zone TEXT NOT NULL, period TEXT NOT NULL CHECK(period IN ('hour','weekday_hour')), frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), start_hour INTEGER NOT NULL, learn_from INTEGER NOT NULL, PRIMARY KEY(camera_id,zone));
+CREATE TABLE IF NOT EXISTS motion_baseline_samples (camera_id TEXT NOT NULL REFERENCES cameras(id), zone TEXT NOT NULL, slot INTEGER NOT NULL CHECK(slot>=0 AND slot<168), samples TEXT NOT NULL, PRIMARY KEY(camera_id,zone,slot));
+CREATE TABLE IF NOT EXISTS motion_baseline_comparisons (camera_id TEXT NOT NULL REFERENCES cameras(id), zone TEXT NOT NULL, hour INTEGER NOT NULL, comparison TEXT NOT NULL, PRIMARY KEY(camera_id,zone,hour));
+CREATE INDEX IF NOT EXISTS motion_baseline_comparisons_hour ON motion_baseline_comparisons(hour);
+CREATE TABLE IF NOT EXISTS motion_baseline_progress (id INTEGER PRIMARY KEY CHECK(id=1), through_hour INTEGER NOT NULL);

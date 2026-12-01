@@ -75,6 +75,8 @@ Watchtower commands
   backup restore DIRECTORY DESTINATION  Restore into a new station directory
   analyst JSON             Ask about authorized local camera observations
   briefing | modules       Read observed activity or module status
+  motion-baselines CAMERA  Inspect the camera and zone motion references
+  motion-baseline JSON     Freeze, resume or reset a scoped reference
   report JSON              Generate a local report in JSON, Markdown, CSV or HTML
   report-schedules | report-schedule JSON  Manage local report jobs
   report-runs | report-run JSON  List or retrieve previous scheduled reports
