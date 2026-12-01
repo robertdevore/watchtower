@@ -197,13 +197,18 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     refreshed = upload(4, 201, refreshed_headers)
     assert float(timing_headers(refreshed_headers, vision=False)["plan"]) > 0
     assert refreshed["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) != masked
+    request("/v1/cameras", 200, {"id":camera, "masks":[[0,0,1000,1000]]}, admin)
+    time.sleep(.15)
+    protected = upload(5, 201)
+    assert protected["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) == masked
+    assert (root / "media" / (protected["id"] + ".jpg")).read_bytes() == masked
     request("/v1/storage", 200, {"object_enabled":1}, admin)
     time.sleep(.15)
     revoked, _ = change_during_sample(
-        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=5
+        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=6
     )
     assert revoked["error"] == "device_unavailable"
-    assert len(list((root / "media").glob("*.jpg"))) == 4
+    assert len(list((root / "media").glob("*.jpg"))) == 5
 
     ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
     narrow = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Rotated fixture", "source":"fixture"}, gateway=True)
