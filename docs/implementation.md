@@ -10,7 +10,7 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 | Network listeners | Go terminates device TLS ingress and viewer Relay TLS with a fixed route allowlist. The Kujo routed service stays on loopback. |
 | Camera protocols and JPEG processing | Go uses OS socket controls for scoped discovery, performs ONVIF and HTTP camera I/O, and decodes and masks JPEGs. FFmpeg handles RTSP, local playback sources, platform webcam access and H.264 clip conversion through its tested executable. |
 | Android capture | Java uses Android Camera2, foreground lifecycle, and the Android Keystore and TLS APIs for the handset's pairing and video submission. |
-| Local object models | Swift uses system Vision and Core ML to load the approved detector and return bounded observations. Kujo controls sampling, region exclusions and event recording. |
+| Local object models | Swift uses system Vision and Core ML to load the approved detector and return bounded observations. Kujo controls sampling, region exclusions and event recording. The LAN gateway runs due Vision samples in bounded workers after Kujo authorization. |
 | Command | Browser JavaScript and HTML render scoped views and use station API data. Masked JPEGs and verified recordings are loaded when selected. |
 
 ## Reuse and upstream work
@@ -19,23 +19,23 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 - The existing MDOT command center remains unavailable. The [baseline audit](audit.md) records the search and the application areas that need source-level reuse and licensing review.
 - Kujo Spec and Eval validate product contracts and the deterministic integration suite. RunLedger received status-only workflow receipts. Citadel and Overwatch authenticated scoped test exchanges through their existing CLIs. See [peer exchange](exchange.md).
 - The Kujo core already exposes TLS socket primitives alongside its routed HTTP server. An integrated TLS listener with upload and authorization parity would reduce the amount of custom gateway code.
-- Image normalization and optional Vision run as bounded child processes. A supervised resident adapter interface with cancellation, frame-size limits and explicit queue telemetry would reduce process startup work and make saturation visible. See the [performance report](performance.md).
+- Ordinary frame normalization uses a bounded child process. Due LAN Vision frames are normalized in the gateway before a bounded Vision child process runs. A supervised resident adapter interface with cancellation, frame-size limits and queue telemetry could reduce process startup work and make saturation visible. See the [performance report](performance.md).
 
 ## Measured source composition
 
-Counts are from tracked runtime and test files at `5e279a8`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher. Bash includes the extensionless launch and build scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from tracked runtime and test files at `2be9f89`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher. Bash includes the extensionless launch and build scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
-| Kujo | 27 | 4,199 |
-| Go | 21 | 2,992 |
-| JavaScript | 6 | 2,838 |
-| Python | 9 | 1,836 |
+| Kujo | 29 | 4,359 |
+| Go | 23 | 3,302 |
+| JavaScript | 6 | 2,857 |
+| Python | 10 | 2,012 |
 | Java | 2 | 600 |
-| Bash | 7 | 489 |
+| Bash | 7 | 493 |
 | Swift | 1 | 145 |
 | CSS | 1 | 124 |
 | SQL | 1 | 43 |
 | HTML | 1 | 37 |
 | XML | 1 | 16 |
-| **Total** | **77** | **13,319** |
+| **Total** | **82** | **13,988** |
