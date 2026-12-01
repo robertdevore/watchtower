@@ -133,3 +133,11 @@ The ten-minute two-worker run retained 2,208 of 2,400 scheduled frames (3.675 FP
 Ordinary upload acknowledgment medians in the pooled run were 91.0 ms in the first minute and 588.9 ms in the final minute. Plan medians rose from 17.2 to 137.0 ms and store medians rose from 69.6 to 443.7 ms. Connection reuse reduced the isolated open-and-transaction cost. The sustained station slowdown persisted in the shared-host run. [Pooled station receipt](benchmarks/intel-mac-2026-11-30-pooled-soak.json)
 
 At `151a9bd`, the benchmark began recording allowlisted write-failure categories alongside HTTP rejection totals. A 30-second combined smoke run with two workers retained 119 of 120 offered slots, with one skipped slot and no write rejection. The cause of the two write failures in the earlier ten-minute run remains unknown. [Write category smoke receipt](benchmarks/intel-mac-2026-12-01-write-category-smoke.json)
+
+## Reusable motion zone geometry
+
+At `d512318`, the station cached the grid cell ranges for each camera's configured zones and privacy exclusions. A Kujo 1.10.0 comparison of 300 motion measurements per trial produced identical results with the previous and cached implementations. On the full-frame rectangle, the two trials took 2,005–2,031 ms previously and 208 ms with the cached ranges. For one rectangle plus one polygon, the times were 7,197–7,247 ms and 309 ms, respectively. These measurements omit capture transport and storage.
+
+The ten-minute combined run with two workers retained **2,318 of 2,400 slots (3.858 FPS)**. The clients skipped 79 slots. Three uploads received HTTP 507 with category `space_exhausted`. The station's total matched acknowledgments, all 280 Vision samples succeeded, and the recovered frame was live within 1.50 seconds. Reported available space on the shared volume was 152 MB at the beginning and 396 MB at the end. Those samples do not establish available space at the instant of a rejection.
+
+The previous pooled run retained 2,208 frames and used 75.2% of one logical core, compared with 62.6% in this run. The shared-host comparison includes other changes and does not isolate the cache's contribution. The synthetic workload remains below 4 FPS. The latest capture gate failed on the three rejected writes. [Motion geometry soak receipt](benchmarks/intel-mac-2026-12-01-motion-cells-soak.json)
