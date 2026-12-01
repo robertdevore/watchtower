@@ -1,3 +1,4 @@
+from analyst import analyst_question, analyst_camera, analyst_answer
 from admin import admin_credential
 from detectors import discover_models, detector_capabilities, detector_named, verified_detector, note_inference
 from zone_rules import zone_field, clean_zones, clean_masks, clean_exclusions, active_zones, compiled_exclusions, grid_exclusions, motion_reducer, retention_window
@@ -756,6 +757,24 @@ func historical(db, req, session) {
 func event_list(db, req, session) {
     let rows := db_query(db, "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available FROM events e LEFT JOIN frames f ON e.frame_id=f.id WHERE e.time<? AND e.time>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=e.camera_id AND c.state<>'revoked')) ORDER BY e.time DESC,e.id LIMIT 250", [page(req), int_query(req["query"], "since", 0), session["id"], session["id"]])
     return json(200, {"events": rows})
+}
+
+func ask_analyst(db, req, session) {
+    let input := read_json_limited(req,2048)
+    let question := field(input,"question","")
+    if !valid_string(question,1,250) { return problem(400,"analyst_question_required") }
+    let context := field(input,"context",{})
+    let query := analyst_question(question,context)
+    if query == null { return problem(400,"analyst_question_unsupported") }
+    mut selected := field(input,"camera_id",null)
+    if query["inherit_camera"] && selected == null { selected = field(context,"camera_id",null) }
+    if selected != null && !valid_id(selected) { return problem(400,"invalid_camera") }
+    let scope := analyst_camera(db,query["location"],selected,session["id"])
+    if has_key(scope,"error") != 0 {
+        if scope["error"] == "analyst_camera_ambiguous" { return problem(409,scope["error"]) }
+        return problem(404,scope["error"])
+    }
+    return json(200,analyst_answer(db,query,scope["camera"],session["id"],current_timestamp()))
 }
 
 func acknowledge(db, req) {
@@ -1667,6 +1686,7 @@ func modules(db, req) {
         {"name": "Recorder", "state": "running", "essential": true},
         {"name": "Motion Intelligence", "enabled": settings(db)["motion_enabled"] == 1, "essential": false},
         {"name": "Object Intelligence", "enabled": settings(db)["object_enabled"] == 1, "available": vision_available, "essential": false},
+        {"name": "Analyst", "state": "on_demand", "essential": false},
         {"name": "Evidence", "state": "running", "essential": true}
     ]})
 }
@@ -1709,6 +1729,7 @@ server = server.route("GET", "/v1/zones", admin_route(zone_diagnostics, false))
 server = server.route("GET", "/v1/live", viewer_route(live, ""))
 server = server.route("GET", "/v1/recordings", viewer_route(recordings, "recordings"))
 server = server.route("GET", "/v1/recordings/frame", viewer_route(historical, "recordings"))
+server = server.route("POST", "/v1/analyst", viewer_route(ask_analyst, "recordings"))
 server = server.route("GET", "/v1/events", viewer_route(event_list, "recordings"))
 server = server.route("POST", "/v1/events/ack", admin_route(acknowledge, true))
 server = server.route("GET", "/v1/evidence", viewer_route(evidence, "exports"))

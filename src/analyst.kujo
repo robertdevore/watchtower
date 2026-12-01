@@ -1,0 +1,142 @@
+let questions := [
+    ["package", "^(was (a |any )?(package|parcel) delivered|did (a |any )?(package|parcel) arrive|were (any )?(packages|parcels) detected)$"],
+    ["animals", "^(how many animal detections (occurred|were there|were recorded)|were any animals detected|show animal detections)$"],
+    ["motion", "^(when was (motion|movement) detected|was (motion|movement) detected|show (motion|movement))$"],
+    ["interruptions", "^(which cameras experienced recording interruptions|were there (any )?recording interruptions|show (camera outages|recording interruptions))$"],
+    ["activity", "^(what activity (occurred|was detected|was observed)|summarize activity( across (my |all )?(registered |authorized )?cameras)?|show activity)$"]
+]
+
+let camera_scope := "SELECT c.id,c.name FROM cameras c WHERE c.state<>'revoked' AND (? IS NULL OR c.id=?) AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.session_id=? AND v.camera_id=c.id))"
+let periods := ["yesterday morning","this morning","last 24 hours","last week","this week","yesterday","today"]
+
+func normalize(text) {
+    return trim(regex_replace(lower(text), "[[:space:]]+", " "))
+}
+
+export func analyst_question(value, context) {
+    let question := trim(regex_replace(normalize(value), "[?!.]+$", ""))
+    for prefix in ["what about ", "and "] {
+        if starts_with(question, prefix) {
+            let followup := substring(question,len(prefix),len(question))
+            if type_of(context) != "dict" || has_key(context,"period") == 0 || has_key(context,"intent") == 0 ||
+                !contains(periods, context["period"]) ||
+                !contains(["package","animals","motion","interruptions","activity"], context["intent"]) { return null }
+            if contains(periods,followup) {
+                return {"intent":context["intent"],"period":followup,"location":"","inherit_camera":true}
+            }
+            if regex_match(followup,"^(in|at|from) (the )?.+$") {
+                return {"intent":context["intent"],"period":context["period"],"location":regex_replace(followup,"^(in|at|from) (the )?",""),"inherit_camera":false}
+            }
+            return null
+        }
+    }
+    mut phrase := question
+    mut period := "today"
+    for candidate in periods {
+        if ends_with(question, " " + candidate) {
+            phrase = trim(substring(question,0,len(question)-len(candidate)))
+            period = candidate
+            break
+        }
+    }
+    let camera_phrase := "^(.*?) (in|at|from) (the )?(.+)$"
+    let verb := regex_replace(phrase,camera_phrase,"$1")
+    mut location := ""
+    if verb != phrase { location = regex_replace(phrase,camera_phrase,"$4") }
+    for rule in questions {
+        if regex_match(verb,rule[1]) { return {"intent":rule[0],"period":period,"location":location,"inherit_camera":false} }
+    }
+    return null
+}
+
+export func analyst_camera(db, location, selected, session) {
+    if location == "" && selected == null { return {"camera":null} }
+    let rows := db_query(db, camera_scope + " ORDER BY c.id",
+        [selected,selected,session,session])
+    if selected != null && len(rows) == 0 { return {"error":"analyst_camera_unavailable"} }
+    if location == "" { return {"camera":selected} }
+    mut matches := []
+    for row in rows {
+        let name := normalize(row["name"])
+        if name == location || name == "the " + location { matches = push(matches, row["id"]) }
+    }
+    if len(matches) > 1 { return {"error":"analyst_camera_ambiguous"} }
+    if len(matches) == 0 { return {"error":"analyst_camera_unavailable"} }
+    return {"camera":matches[0]}
+}
+
+func analyst_period(period, at) {
+    let day := 86400000
+    let midnight := at - at % day
+    let days := to_int(floor(midnight / day))
+    let monday := midnight - ((days + 3) % 7) * day
+    let morning_end := 12 * 3600000
+    if period == "last 24 hours" { return [at-day,at] }
+    if period == "last week" { return [monday-7*day,monday] }
+    if period == "this week" { return [monday,at] }
+    if period == "yesterday morning" { return [midnight-day,midnight-day+morning_end] }
+    if period == "yesterday" { return [midnight-day,midnight] }
+    if period == "this morning" { return [midnight,min(at,midnight+morning_end)] }
+    return [midnight,at]
+}
+
+func event_statement(intent) {
+    let source := "SELECT e.id AS event_id,NULL AS alert_id,e.camera_id,e.time,e.kind,e.frame_id,1 AS observations,NULL AS classes,NULL AS model,json_extract(e.detail,'$.zone') AS zone FROM events e JOIN scope c ON c.id=e.camera_id WHERE e.time>=? AND e.time<?"
+    if intent == "motion" { return source + " AND e.kind='motion'" }
+    if intent == "interruptions" {
+        return source + " AND e.kind IN ('camera_stale','camera_restored') UNION ALL SELECT a.event_id,a.id,a.camera_id,a.opened_at,'recording_write_failure',NULL,1,NULL,NULL,NULL FROM alerts a JOIN scope c ON c.id=a.camera_id JOIN alert_rules r ON r.id=a.rule_id WHERE r.kind='recording_failure' AND a.opened_at>=? AND a.opened_at<?"
+    }
+    mut classes := ""
+    if intent == "package" { classes = " AND lower(json_extract(d.value,'$.label')) IN ('package','parcel')" }
+    if intent == "animals" {
+        classes = " AND lower(json_extract(d.value,'$.label')) IN ('animal','bird','cat','dog','horse','sheep','cow','cattle','elephant','bear','zebra','giraffe','deer','raccoon','fox','rabbit','squirrel','rodent','wildlife','pet')"
+    }
+    let objects := "SELECT e.id,NULL,e.camera_id,e.time,e.kind,e.frame_id,count(*),group_concat(DISTINCT json_extract(d.value,'$.label')),json_extract(e.detail,'$.model'),NULL FROM events e JOIN scope c ON c.id=e.camera_id,json_each(e.detail,'$.objects') d WHERE e.kind='object' AND e.time>=? AND e.time<?" + classes + " GROUP BY e.id"
+    if intent == "activity" { return source + " AND e.kind='motion' UNION ALL " + objects }
+    return objects
+}
+
+export func analyst_answer(db, query, camera, session, at) {
+    let intent := query["intent"]
+    let window := analyst_period(query["period"],at)
+    mut params := [camera,camera,session,session,window[0],window[1]]
+    if contains(["activity","interruptions"],intent) { params = concat(params,window) }
+    let columns := "event_id,alert_id,camera_id,time,kind,frame_id,observations,classes,model,zone"
+    let rows := db_query(db, "WITH scope AS (" + camera_scope + "),observed(" + columns + ") AS (" + event_statement(intent) + ") SELECT o.*,c.name AS camera,f.id AS recording_id,f.received_at AS recording_at,count(*) OVER() AS matched,sum(o.observations) OVER() AS observation_count FROM observed o JOIN scope c ON c.id=o.camera_id LEFT JOIN frames f ON f.recorded=1 AND f.id=o.frame_id AND f.camera_id=o.camera_id ORDER BY o.time DESC,o.event_id,o.alert_id LIMIT 51",params)
+    mut matched := 0
+    mut count := 0
+    if len(rows) > 0 {
+        matched = rows[0]["matched"]
+        count = rows[0]["observation_count"]
+    }
+    mut evidence := []
+    for row in rows {
+        if len(evidence) == 50 { break }
+        mut detection := null
+        if row["kind"] == "object" { detection = {"count":row["observations"],"classes":split(row["classes"],","),"model":row["model"]} }
+        evidence = push(evidence, {"camera_id":row["camera_id"],"camera":row["camera"],"time":row["time"],
+            "event_id":row["event_id"],"alert_id":row["alert_id"],"kind":row["kind"],"zone":row["zone"],
+            "observations":row["observations"],"detection":detection,
+            "recording_id":row["recording_id"],"recording_at":row["recording_at"]})
+    }
+    mut limitations := ["Coverage depends on camera uptime, recording mode, configured detection, and retention. Evidence can expire."]
+    mut summary := "Stored motion and object observations"
+    if intent == "motion" { summary = "Stored motion observations" }
+    if intent == "animals" { summary = "Stored animal detections" }
+    if intent == "package" {
+        summary = "Stored package or parcel detections"
+        limitations = push(limitations,"Package detections do not establish who placed the item or whether a delivery occurred.")
+    }
+    if contains(["activity","animals","package"],intent) {
+        limitations = push(limitations,"Object events reflect sampled, coalesced model observations. Counts can include repeat sightings and are not counts of unique objects.")
+    }
+    if intent == "interruptions" {
+        summary = "Stored camera outage, recovery, and recording write alerts"
+        limitations = push(limitations,"Camera outages do not establish when footage was lost. Write alerts require a recording failure rule and are matched by the opening time of the incident.")
+    }
+    if count == 0 { limitations = push(limitations,"No matching stored observations were found in this scope.") }
+    if matched > 50 { limitations = push(limitations,"The latest 50 citations are shown. Choose a narrower period or camera for more detail.") }
+    return {"schema":"watchtower.analyst/v1","source":"local_station_records",
+        "context":{"intent":intent,"period":query["period"],"camera_id":camera},
+        "from":window[0],"to":window[1],"summary":summary,"matched":matched,"count":count,"evidence":evidence,"limitations":limitations}
+}

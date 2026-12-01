@@ -61,6 +61,7 @@ Watchtower commands
   backup create DIRECTORY  Snapshot the offline station to a new directory
   backup verify DIRECTORY  Validate a backup database and file digests
   backup restore DIRECTORY DESTINATION  Restore into a new station directory
+  analyst JSON             Ask about authorized local camera observations
   briefing | modules       Read observed activity or module status
   report JSON              Generate a local report in JSON, Markdown, CSV or HTML
   report-schedules | report-schedule JSON  Manage local report jobs
