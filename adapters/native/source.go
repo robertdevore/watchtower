@@ -28,6 +28,8 @@ type sourceConfig struct {
 	AuthFile   string `json:"auth_file,omitempty"`
 }
 
+var errSourceSandbox = errors.New("required FFmpeg source sandbox could not be applied")
+
 func source(path, core string) error {
 	document, err := readPrivate(path)
 	if err != nil {
@@ -135,13 +137,13 @@ func source(path, core string) error {
 		case "rtsp":
 			received, err = rtsp.pull(ctx, send)
 		default:
-			received, err = pullMJPEG(ctx, args, send)
+			received, err = pullMJPEGInput(ctx, args, nil, config.Kind, config.Input, send)
 		}
 		delivered += received
 		if ctx.Err() != nil {
 			break
 		}
-		if errors.Is(err, errDeviceUnavailable) {
+		if errors.Is(err, errDeviceUnavailable) || errors.Is(err, errSourceSandbox) {
 			return err
 		}
 		if config.Kind == "file" {
@@ -357,16 +359,24 @@ func forwardMultipart(reader *multipart.Reader, timer *time.Timer, send func([]b
 	}
 }
 
-func pullMJPEG(ctx context.Context, args []string, send func([]byte) (bool, error)) (int, error) {
-	return pullMJPEGInput(ctx, args, nil, send)
-}
-
-func pullMJPEGInput(ctx context.Context, args []string, input io.Reader, send func([]byte) (bool, error)) (int, error) {
+func pullMJPEGInput(ctx context.Context, args []string, input io.Reader, profile, source string, send func([]byte) (bool, error)) (int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	child := exec.CommandContext(ctx, "ffmpeg", args...)
-	child.Stdin = input
 	child.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
+	sandbox := os.Getenv("WATCHTOWER_SOURCE_SANDBOX")
+	switch sandbox {
+	case "":
+	case "required":
+		var err error
+		child, err = confinedFFmpegCommand(ctx, child, profile, source)
+		if err != nil {
+			return 0, fmt.Errorf("%w: %s", errSourceSandbox, err)
+		}
+	default:
+		return 0, fmt.Errorf("%w: WATCHTOWER_SOURCE_SANDBOX must be unset or required", errSourceSandbox)
+	}
+	child.Stdin = input
 	// FFmpeg diagnostics may include the source URL.
 	child.Stderr = io.Discard
 	stream, err := child.StdoutPipe()
@@ -388,6 +398,10 @@ func pullMJPEGInput(ctx context.Context, args []string, input io.Reader, send fu
 		return delivered, feedError
 	}
 	if err := child.Wait(); err != nil {
+		var exit *exec.ExitError
+		if sandbox == "required" && errors.As(err, &exit) && exit.ExitCode() == ffmpegSandboxFailure {
+			return delivered, errSourceSandbox
+		}
 		return delivered, errors.New("FFmpeg input disconnected or could not be decoded")
 	}
 	return delivered, nil

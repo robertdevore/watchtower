@@ -25,7 +25,7 @@ type clipFrame struct {
 
 var frameID = regexp.MustCompile(`^[a-zA-Z0-9_-]{22}$`)
 
-const clipSandboxFailure = 125
+const ffmpegSandboxFailure = 125
 
 func clip(root, destination string) error {
 	sandbox := os.Getenv("WATCHTOWER_CLIP_SANDBOX")
@@ -83,14 +83,14 @@ func clip(root, destination string) error {
 	process.Dir = dir
 	process.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
 	if sandbox == "required" {
-		process, err = confinedClipCommand(ctx, process)
+		process, err = confinedFFmpegCommand(ctx, process, "clip", "")
 		if err != nil {
 			return err
 		}
 	}
 	if err := process.Run(); err != nil {
 		var exit *exec.ExitError
-		if sandbox == "required" && errors.As(err, &exit) && exit.ExitCode() == clipSandboxFailure {
+		if sandbox == "required" && errors.As(err, &exit) && exit.ExitCode() == ffmpegSandboxFailure {
 			return errors.New("required FFmpeg clip sandbox could not be applied")
 		}
 		return errors.New("FFmpeg could not render the selected clip")

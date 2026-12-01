@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -196,13 +197,14 @@ func (s rtspSource) pull(ctx context.Context, send func([]byte) (bool, error)) (
 	playlist := "ffconcat version 1.0\nfile " + remote + "\noption rtsp_transport tcp\noption timeout 4000000\n"
 	args := jpegOutputArgs([]string{"-hide_banner", "-nostdin", "-loglevel", "error",
 		"-f", "concat", "-safe", "0", "-protocol_whitelist", "pipe,rtsp,tcp", "-format_whitelist", "concat,rtsp", "-i", "pipe:0"})
-	return pullMJPEGInput(ctx, args, strings.NewReader(playlist), send)
+	return pullMJPEGInput(ctx, args, strings.NewReader(playlist), "rtsp", strconv.Itoa(relay.port), send)
 }
 
 type rtspRelay struct {
 	server *gortsplib.Server
 	stream *gortsplib.ServerStream
 	path   string
+	port   int
 }
 
 func newRTSPRelay(video *description.Media) (*rtspRelay, string, error) {
@@ -214,7 +216,7 @@ func newRTSPRelay(video *description.Media) (*rtspRelay, string, error) {
 	if err != nil {
 		return nil, "", errors.New("could not bind the RTSP decoder relay")
 	}
-	relay := &rtspRelay{path: "/" + base64.RawURLEncoding.EncodeToString(nonce[:])}
+	relay := &rtspRelay{path: "/" + base64.RawURLEncoding.EncodeToString(nonce[:]), port: listener.Addr().(*net.TCPAddr).Port}
 	relay.server = &gortsplib.Server{
 		RTSPAddress: listener.Addr().String(), Handler: relay,
 		ReadTimeout: 4 * time.Second, WriteTimeout: 4 * time.Second,

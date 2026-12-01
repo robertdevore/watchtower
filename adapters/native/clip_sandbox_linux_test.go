@@ -60,7 +60,7 @@ func probeClipSandbox(t *testing.T, neighbor string, port int) {
 		t.Fatal(err)
 	}
 	runtime.LockOSThread()
-	if err := restrictClipProcess(program); err != nil {
+	if err := restrictFFmpegProcess(program, "clip", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.ReadFile("frame.jpg"); err != nil {

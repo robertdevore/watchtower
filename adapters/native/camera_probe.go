@@ -110,7 +110,7 @@ func cameraProbeCommand(args []string) error {
 		if prepareErr != nil {
 			return prepareErr
 		}
-		_, err = pullMJPEG(ctx, args, inspect)
+		_, err = pullMJPEGInput(ctx, args, nil, config.Kind, config.Input, inspect)
 	}
 	if !errors.Is(err, errProbeFrame) {
 		if err == nil || ctx.Err() != nil {
