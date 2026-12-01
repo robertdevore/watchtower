@@ -17,7 +17,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 11 { throw("station data requires a newer Watchtower release") }
+if storage_version > 12 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -33,6 +33,7 @@ add_column("settings", "object_enabled", "INTEGER NOT NULL DEFAULT 0")
 add_column("settings", "object_model", "TEXT NOT NULL DEFAULT 'apple-vision'")
 add_column("settings", "object_interval_ms", "INTEGER NOT NULL DEFAULT 8000")
 add_column("settings", "object_confidence_percent", "INTEGER NOT NULL DEFAULT 30")
+add_column("cameras", "tags", "TEXT NOT NULL DEFAULT '[]'")
 add_column("cameras", "schedule_start", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "schedule_end", "INTEGER NOT NULL DEFAULT 24")
 add_column("cameras", "last_inference", "INTEGER NOT NULL DEFAULT 0")
@@ -46,7 +47,7 @@ add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "revision", "INTEGER NOT NULL DEFAULT 1")
-db_execute(setup_db, "PRAGMA user_version=11", [])
+db_execute(setup_db, "PRAGMA user_version=12", [])
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}' WHERE zone_state<>'{}'", [])
 db_execute(setup_db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='station_restarted' WHERE status='running'", [current_timestamp()])
 let detectors := discover_models(root)
@@ -284,7 +285,7 @@ func status(db, req) {
 }
 
 func camera_rows(db) {
-    return db_query(db, "SELECT id,name,group_name,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,last_at,last_motion,health,width,height,outage,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [current_timestamp() - 4000])
+    return db_query(db, "SELECT id,name,group_name,tags,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,last_at,last_motion,health,width,height,outage,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [current_timestamp() - 4000])
 }
 
 func cameras(db, req, session) {
@@ -332,6 +333,15 @@ func configuration(db, req) {
     if action != "configure" { return problem(400, "invalid_action") }
     let name := field(data, "name", row["name"])
     let group_name := field(data, "group", row["group_name"])
+    let requested_tags := field(data,"tags",parse_json(row["tags"]))
+    if type_of(requested_tags) != "array" || len(requested_tags) > 8 { return problem(400,"invalid_camera_tags") }
+    mut tags := []
+    for tag in requested_tags {
+        if !valid_string(tag,1,32) { return problem(400,"invalid_camera_tags") }
+        let clean := trim(tag)
+        if contains(tags,clean) { return problem(400,"duplicate_camera_tag") }
+        tags = push(tags,clean)
+    }
     let mode := field(data, "mode", row["mode"])
     let schedule_start := field(data, "schedule_start", row["schedule_start"])
     let schedule_end := field(data, "schedule_end", row["schedule_end"])
@@ -363,10 +373,44 @@ func configuration(db, req) {
     if cells == "" || encoded_masks != row["masks"] || encoded_exclusions != row["exclusions"] {
         cells = to_json(grid_exclusions(compiled_exclusions(masks, exclusions)["analytics"]))
     }
-    db_execute(db, "UPDATE cameras SET name=?,group_name=?,mode=?,masks=?,zones=?,exclusions=?,excluded_cells=?,schedule_start=?,schedule_end=? WHERE id=?",
-        [trim(name), trim(group_name), mode, encoded_masks, encoded_zones, encoded_exclusions, cells, schedule_start, schedule_end, id])
+    db_execute(db, "UPDATE cameras SET name=?,group_name=?,tags=?,mode=?,masks=?,zones=?,exclusions=?,excluded_cells=?,schedule_start=?,schedule_end=? WHERE id=?",
+        [trim(name), trim(group_name), to_json(tags), mode, encoded_masks, encoded_zones, encoded_exclusions, cells, schedule_start, schedule_end, id])
     audit(db, id, "configured")
     return json(200, {"id": id})
+}
+
+func discovery_result(command, key) {
+    try {
+        let child := spawn_process(command,{"timeout_ms":3500,"max_output_bytes":40000,"inherit_env":true})
+        if child.success && !child.stdout_truncated {
+            let data := parse_json(child.stdout)
+            if type_of(data) == "array" {
+                mut payload := {}
+                payload[key] = data
+                return json(200, payload)
+            }
+        }
+    } except error {}
+    return problem(400,"camera_discovery_unavailable_or_scope_invalid")
+}
+
+func discovery_interfaces(db,req) {
+    return discovery_result(["build/watchtower-native","discovery","interfaces"],"interfaces")
+}
+
+func camera_discovery(db,req) {
+    let data := read_json(req)
+    let iface := field(data,"interface","")
+    let subnet := field(data,"subnet","")
+    if field(data,"confirmed",false) != true || !valid_string(iface,1,32) || !regex_match(iface,"^[A-Za-z0-9_.-]+$") ||
+        !valid_string(subnet,9,18) || !regex_match(subnet,"^[0-9.]+/[0-9]+$") {
+        return problem(400,"camera_discovery_requires_confirmed_scope")
+    }
+    return discovery_result(["build/watchtower-native","discovery","probe",iface,subnet,"--confirm"],"candidates")
+}
+
+func adapters_catalog(db,req) {
+    return discovery_result(["build/watchtower-native","camera-adapters"],"adapters")
 }
 
 func zone_diagnostics(db, req) {
@@ -1657,6 +1701,9 @@ server = server.route("GET", "/v1/export/frame", viewer_route(historical, "expor
 server = server.route("POST", "/v1/pairing", admin_route(ticket, true))
 server = server.route("GET", "/v1/cameras", viewer_route(cameras, ""))
 server = server.route("POST", "/v1/cameras", admin_route(configuration, true))
+server = server.route("GET", "/v1/camera-discovery", admin_route(discovery_interfaces, false))
+server = server.route("POST", "/v1/camera-discovery", admin_route(camera_discovery, false))
+server = server.route("GET", "/v1/camera-adapters", admin_route(adapters_catalog, false))
 server = server.route("GET", "/v1/zones", admin_route(zone_diagnostics, false))
 server = server.route("GET", "/v1/live", viewer_route(live, ""))
 server = server.route("GET", "/v1/recordings", viewer_route(recordings, "recordings"))

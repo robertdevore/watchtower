@@ -34,6 +34,7 @@ The APK targets Android 35 and requires API 26 or later. The development signing
 
 - [Operator guide and compatibility](docs/operations.md)
 - [Adapter, API and integration contracts](docs/protocol.md)
+- [Camera discovery and connection tests](docs/camera-discovery.md)
 - [Local workflows](docs/workflows.md)
 - [Cartographer property layouts](docs/cartographer.md)
 - [Command workspaces and charts](docs/command.md)

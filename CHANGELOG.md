@@ -15,4 +15,5 @@
 - Added Command workspace presets, saved panel layouts, locally measured charts, synchronized playback, and evidence lineage.
 - Added polygon camera regions, analytic and pixel exclusion, zone schedules and recording rules, calibration metrics, and aggregate presence transitions.
 - Added offline Core ML detector installation, fingerprinted versions, private model selection, and inference diagnostics.
+- Added confirmed ONVIF discovery, camera tags, adapter capability and connection checks, and local camera authentication.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

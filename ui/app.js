@@ -280,8 +280,62 @@ function input(section, text, value = '', tag = 'input') {
 }
 function heading(title) { workspace.append(element('h1', title)); }
 
+function cameraDiscoveryPanel() {
+  const panel = element('details');
+  panel.append(element('summary', 'Discover ONVIF cameras'));
+  const fields = element('div');
+  const result = element('output');
+  panel.append(action('Load eligible interfaces', async () => {
+    const {interfaces} = await request('camera-discovery');
+    fields.replaceChildren();
+    result.replaceChildren();
+    if (!interfaces.length) {
+      result.textContent = 'No eligible private IPv4 interfaces.';
+      return;
+    }
+    const link = selectControl(fields, 'Network interface', interfaces.map(({interface: name, subnet}, index) => [index, name + ' · ' + subnet]));
+    const subnet = input(fields, 'Authorized IPv4 subnet', interfaces[0].subnet);
+    fields.append(element('p', 'The probe reaches the selected network link. The subnet filters replies.', 'muted'));
+    const checkbox = element('input');
+    checkbox.type = 'checkbox';
+    labeled(fields, 'I authorize discovery on this network', checkbox);
+    link.addEventListener('change', () => {
+      subnet.value = interfaces[Number(link.value)].subnet;
+      checkbox.checked = false;
+    });
+    subnet.addEventListener('input', () => { checkbox.checked = false; });
+    fields.append(action('Send discovery probe', async () => {
+      if (!checkbox.checked) {
+        result.textContent = 'Confirm authorization for the selected network.';
+        return;
+      }
+      checkbox.checked = false;
+      result.textContent = 'Waiting for camera responses…';
+      try {
+        const {candidates} = await request('camera-discovery', {
+          interface: interfaces[Number(link.value)].interface,
+          subnet: subnet.value.trim(),
+          confirmed: true,
+        });
+        const list = element('ul');
+        for (const {endpoint} of candidates) {
+          const row = element('li');
+          row.append(element('code', endpoint));
+          list.append(row);
+        }
+        result.replaceChildren(candidates.length ? list : 'No matching ONVIF candidates replied.');
+      } catch (error) {
+        result.textContent = error.message;
+        throw error;
+      }
+    }));
+  }), fields, result);
+  return panel;
+}
+
 async function cameras(id) {
   heading('Cameras');
+  workspace.append(cameraDiscoveryPanel());
   const pairing = element('output');
   workspace.append(action('Create pairing ticket', async () => {
     const data = await request('pairing', {});
@@ -310,6 +364,7 @@ async function cameras(id) {
     config.append(element('summary', 'Configure recording and regions'));
     const name = input(config, 'Camera name', camera.name);
     const group = input(config, 'Group', camera.group_name);
+    const tags = input(config, 'Tags (JSON list)', camera.tags, 'textarea');
     const mode = labeled(config, 'Recording mode', element('select'));
     for (const value of ['off', 'continuous', 'motion', 'object', 'scheduled']) mode.append(element('option', value));
     mode.value = camera.mode;
@@ -320,7 +375,7 @@ async function cameras(id) {
     const masks = input(config, 'Privacy rectangles (JSON, 0–1000)', camera.masks, 'textarea');
     const zones = input(config, 'Motion zones (JSON)', camera.zones, 'textarea');
     config.append(action('Save camera settings', async () => {
-      await request('cameras', {id: camera.id, name: name.value, group: group.value, mode: mode.value, schedule_start: Number(start.value), schedule_end: Number(end.value), masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
+      await request('cameras', {id: camera.id, name: name.value, group: group.value, tags: JSON.parse(tags.value), mode: mode.value, schedule_start: Number(start.value), schedule_end: Number(end.value), masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
       await openPanel('cameras');
     }));
     card.append(config);

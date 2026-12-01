@@ -24,7 +24,14 @@ Watchtower commands
   start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
   token                    Print the local administrator token
   gateway-info             Print the device TLS certificate fingerprint
-  adapter-enroll KIND INPUT NAME CONFIG  Create a pending adapter (absolute config path)
+  adapter-enroll KIND INPUT NAME CONFIG [AUTH_FILE]  Create a pending adapter
+  adapter-capabilities     List adapter capabilities and installed runtimes
+  adapter-probe KIND INPUT [AUTH_FILE] --confirm  Test one authorized source
+  discover-interfaces      List eligible local IPv4 camera interfaces
+  discover INTERFACE SUBNET --confirm  Request ONVIF announcements on one link
+  onvif-services DEVICE_ENDPOINT AUTH_FILE --confirm  Inspect Media v1 service
+  onvif-profiles MEDIA_ENDPOINT AUTH_FILE --confirm  List authenticated camera profiles
+  onvif-stream MEDIA_ENDPOINT AUTH_FILE PROFILE --confirm  Resolve a reviewed RTSP URI
   adapter CONFIG           Run an enrolled FFmpeg or snapshot source
   export ID DIRECTORY      Export a verified JPEG and evidence manifest
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
@@ -76,6 +83,19 @@ HELP
         mkdir -p "$WATCHTOWER_DATA"/{spool,media}
         chmod 700 "$WATCHTOWER_DATA" "$WATCHTOWER_DATA"/{spool,media}
         exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-fs-write --allow-random src/cli.kujo -- init
+        ;;
+    adapter-probe)
+        exec build/watchtower-native camera-probe "$@"
+        ;;
+    discover-interfaces)
+        [[ $# == 0 ]] || { echo 'Use watchtower discover-interfaces.' >&2; exit 2; }
+        exec build/watchtower-native discovery interfaces
+        ;;
+    discover)
+        exec build/watchtower-native discovery probe "$@"
+        ;;
+    onvif-services|onvif-profiles|onvif-stream)
+        exec build/watchtower-native onvif "${command#onvif-}" "$@"
         ;;
     adapter)
         [[ $# == 1 ]] || { echo "Usage: ./watchtower adapter CONFIG" >&2; exit 2; }

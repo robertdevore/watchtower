@@ -29,6 +29,18 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
       process.stdout.write('Browser synchronized playback passed\n');
       return;
     }
+    await page.getByRole('button', {name: 'Cameras', exact: true}).click();
+    await page.getByText('Discover ONVIF cameras', {exact: true}).click();
+    const interfaces = page.waitForResponse((response) => response.url().endsWith('/v1/camera-discovery'));
+    await page.getByRole('button', {name: 'Load eligible interfaces'}).click();
+    assert.equal((await interfaces).status(), 200);
+    const confirmation = page.getByLabel('I authorize discovery on this network');
+    const noInterfaces = page.getByText('No eligible private IPv4 interfaces.');
+    await confirmation.or(noInterfaces).waitFor();
+    if (await confirmation.count()) {
+      await page.getByRole('button', {name: 'Send discovery probe'}).click();
+      await page.getByText('Confirm authorization for the selected network.').waitFor();
+    }
     const preset = page.getByLabel('Workspace layout');
     assert.equal(await preset.locator('option').count(), 7);
     await page.getByRole('button', {name: 'Command Center', exact: true}).click();

@@ -203,6 +203,16 @@ def run(service, root, core, gateway, env, black, motion):
 
     # Transport, authorization, enrollment and one-use tickets.
     request("/v1/cameras", 401)
+    request("/v1/camera-discovery", 401)
+    request("/v1/camera-adapters", 401)
+    request("/v1/camera-discovery", 404, key=admin, lan=True)
+    request("/v1/camera-discovery", 404, {"confirmed": True}, admin, lan=True)
+    assert isinstance(request("/v1/camera-discovery", 200, key=admin)["interfaces"], list)
+    request("/v1/camera-discovery", 400, {"interface": "invalid-iface", "subnet": "192.168.0.0/24"}, admin)
+    request("/v1/camera-discovery", 400, {"interface": "invalid-iface", "subnet": "192.168.0.0/24", "confirmed": True}, admin)
+    adapters = {row["kind"]: row for row in request("/v1/camera-adapters", 200, key=admin)["adapters"]}
+    assert set(adapters) == {"android", "snapshot", "mjpeg", "rtsp", "file", "avfoundation", "v4l2"}
+    assert adapters["file"]["runtime_available"] and not adapters["rtsp"]["audio"]
     request("/v1/cameras", 404, {}, admin, lan=True)
     request("/v1/device/claim", 400, {"name": "Invalid", "ticket": "short"}, lan=True)
     request("/v1/device/claim", 413, b"x" * 4097, lan=True)
@@ -250,7 +260,11 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/alerts", 401, key=key)
     request("/v1/cameras", 400, {"id": camera, "masks": [[0, 0, 1001, 400]]}, admin)
     zone = {"name": "Near wall", "rect": [0, 0, 800, 1000], "threshold": 25, "minimum": .08}
+    request("/v1/cameras", 400, {"id": camera, "tags": [" Gate ", "Gate"]}, admin)
+    request("/v1/cameras", 200, {"id": camera, "tags": [" Gate ", "North"]}, admin)
     request("/v1/cameras", 200, {"id": camera, "mode": "motion", "zones": [zone]}, admin)
+    row = next(row for row in request("/v1/cameras", 200, key=admin)["cameras"] if row["id"] == camera)
+    assert json.loads(row["tags"]) == ["Gate", "North"]
     submit(1, b"invalid JPEG", 422)
     blacks = submit(1, black)
     assert blacks["recorded"] is False
@@ -479,6 +493,9 @@ def run(service, root, core, gateway, env, black, motion):
     sample = root / "synthetic.mp4"
     command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=8", "-t", "2", "-c:v", "mpeg4", str(sample))
     config = root / "fixture-source.json"
+    probe = json.loads(command("./watchtower", "adapter-probe", "file", str(sample), "--confirm",
+                               env=env, capture_output=True, text=True).stdout)
+    assert probe["width"] == 640 and probe["height"] == 480 and probe["output_codec"] == "jpeg"
     enrolled = command("./watchtower", "adapter-enroll", "file", str(sample), "File fixture", str(config), env=env, capture_output=True, text=True)
     adapter_id = json.loads(enrolled.stdout)["camera_id"]
     request("/v1/cameras", 200, {"id": adapter_id, "action": "approve"}, admin)
