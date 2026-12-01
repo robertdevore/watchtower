@@ -214,12 +214,19 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     narrow = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Rotated fixture", "source":"fixture"}, gateway=True)
     request("/v1/cameras", 200, {"id":narrow["camera_id"], "action":"approve"}, admin)
     entered.unlink()
+    narrow_jpg = fixture("color=white:s=16x18")
     sampled_headers = {}
-    request("/v1/device/frame", 201, fixture("color=white:s=16x18"), narrow["credential"], gateway=True, extra={
+    request("/v1/device/frame", 201, narrow_jpg, narrow["credential"], gateway=True, extra={
         "Content-Type":"image/jpeg", "X-Watchtower-Sequence":"1", "X-Watchtower-Rotation":"90",
     }, response_headers=sampled_headers)
     timing_headers(sampled_headers, vision=True)
     assert entered.exists()
+    time.sleep(.15)
+    between_samples = {}
+    request("/v1/device/frame", 201, narrow_jpg, narrow["credential"], gateway=True, extra={
+        "Content-Type":"image/jpeg", "X-Watchtower-Sequence":"2", "X-Watchtower-Rotation":"90",
+    }, response_headers=between_samples)
+    timing_headers(between_samples, vision=False)
     workers = request("/v1/diagnostics", 200, token=admin)["gateway"]["vision_workers"]
     assert workers["sampled"] >= 1 and workers["busy_responses"] == 1
     print("Gateway worker admission, receipt time, policy rechecks, plan reuse and masked commit passed")

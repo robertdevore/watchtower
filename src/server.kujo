@@ -739,7 +739,7 @@ func capture_plan(db, req) {
         plan["reuse_ms"] = 0
         if len(masks["analytics"]) > len(masks["pixels"]) { plan["analysis"] = masks["analytics"] }
     } else if detector != null && limits["object_enabled"] == 1 && len(zones)>0 {
-        plan["reuse_ms"] = min(2000,row["last_inference"] + limits["object_interval_ms"] - at)
+        plan["reuse_ms"] = to_int(min(2000,row["last_inference"] + limits["object_interval_ms"] - at))
     }
     return json(200,plan)
 }
