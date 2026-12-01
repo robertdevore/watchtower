@@ -171,8 +171,10 @@ func source(path, core string) error {
 
 var errDeviceUnavailable = errors.New("camera credential revoked, disabled or reused")
 
-func validCredential(value string) bool {
-	if len(value) != 43 {
+func validCredential(value string) bool { return validEncodedID(value, 43) }
+
+func validEncodedID(value string, size int) bool {
+	if len(value) != size {
 		return false
 	}
 	return strings.IndexFunc(value, func(r rune) bool {

@@ -1015,6 +1015,33 @@ func event_list(db, req, session) {
     return json(200, {"events": rows})
 }
 
+func event_feed(db, req, session) {
+    let query := req["query"]
+    let camera := field(query,"camera","")
+    let cursor := field(query,"after","")
+    if !valid_id(camera) { return problem(400,"invalid_camera") }
+    if cursor != "" && cursor != "start" && !valid_id(cursor) { return problem(400,"invalid_event_cursor") }
+    let viewer := session["id"]
+    let visible := one(db,"SELECT id FROM cameras c WHERE c.id=? AND c.state<>'revoked' AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.camera_id=c.id AND v.session_id=?))",[camera,viewer,viewer])
+    if visible == null { return problem(404,"camera_unavailable") }
+    if cursor == "" {
+        let latest := one(db,"SELECT id FROM events WHERE camera_id=? ORDER BY rowid DESC LIMIT 1",[camera])
+        mut head := "start"
+        if latest != null { head = latest["id"] }
+        return json(200,{"schema":"watchtower.event-feed/v1","cursor":head,"events":[]})
+    }
+    mut position := 0
+    if cursor != "start" {
+        let anchor := one(db,"SELECT rowid AS position FROM events WHERE camera_id=? AND id=?",[camera,cursor])
+        if anchor == null { return problem(410,"event_cursor_expired") }
+        position = anchor["position"]
+    }
+    let rows := db_query(db,"SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,c.source,coalesce(f.recorded,0) AS footage_available FROM events e JOIN cameras c ON c.id=e.camera_id LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=e.camera_id WHERE e.camera_id=? AND e.rowid>? AND c.state<>'revoked' AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.camera_id=e.camera_id AND v.session_id=?)) ORDER BY e.rowid LIMIT 32",[camera,position,viewer,viewer])
+    mut next := cursor
+    if len(rows)>0 { next = rows[len(rows)-1]["id"] }
+    return json(200,{"schema":"watchtower.event-feed/v1","cursor":next,"events":rows})
+}
+
 func ask_analyst(db, req, session) {
     let input := read_json_limited(req,2048)
     let question := field(input,"question","")
@@ -2100,7 +2127,11 @@ func maintenance_route(req) {
 }
 
 func modules(db, req) {
-    return json(200, {"schema": "watchtower.modules/v1", "modules": [
+    let listener := env("WATCHTOWER_EVENT_STREAM")
+    let stream := type_of(listener) == "string" && regex_match(listener,"^127[.]0[.]0[.]1:[0-9]+$")
+    return json(200, {"schema": "watchtower.modules/v1", "event_stream": {
+        "configured":stream,"listen":listener,"path":"/v1/events/stream","feed":"/v1/events/feed"
+    }, "modules": [
         {"name": "Camera Connect", "state": "running", "essential": true},
         {"name": "Privacy", "state": "running", "essential": true},
         {"name": "Recorder", "state": "running", "essential": true},
@@ -2160,6 +2191,7 @@ server = server.route("GET", "/v1/recordings", viewer_route(recordings, "recordi
 server = server.route("GET", "/v1/recordings/frame", viewer_route(historical, "recordings"))
 server = server.route("POST", "/v1/analyst", viewer_route(ask_analyst, "recordings"))
 server = server.route("GET", "/v1/events", viewer_route(event_list, "recordings"))
+server = server.route("GET", "/v1/events/feed", viewer_route(event_feed, "recordings"))
 server = server.route("POST", "/v1/events/ack", admin_route(acknowledge, true))
 server = server.route("GET", "/v1/evidence", viewer_route(evidence, "exports"))
 server = server.route("POST", "/v1/evidence", admin_route(protect, true))

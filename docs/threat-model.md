@@ -3,6 +3,7 @@
 The operator owns the workstation, camera endpoints, and LAN address selection. Separate the browser administrator, the per-camera device, the LAN transport adapter, and the local data directory. Treat uploaded bytes, claimed timestamps and Android health metadata as untrusted. A compromised paired device can fabricate or omit its own observations.
 
 - The Kujo API listens on loopback. The optional LAN gateway terminates TLS 1.2 or greater and dispatches only device routes. Android requires a fingerprint acquired directly from the operator and disables redirect following.
+- The optional observation stream binds a separate IPv4 loopback port under the station supervisor. It sends only the bounded event feed, forwards bearer credentials only to the configured loopback station, and rechecks authorization when polling. The LAN and Relay allowlists exclude the stream.
 - Gateway diagnostics use a private Unix socket in a station-owned temporary directory. The authenticated administrator endpoint receives aggregate counters only. The camera TLS listener has no diagnostics route.
 - The diagnostic receipt uses an explicit response shape with aggregate counters and fixed check codes. Camera identities, network addresses, footage, configuration and credentials stay outside it.
 - The camera receives a short-lived, random, one-use enrollment ticket. Claim and administrative approval are separate steps. A pending or revoked camera cannot upload.

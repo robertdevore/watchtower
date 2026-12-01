@@ -48,6 +48,19 @@ Successful live and historical JPEG responses include `X-Watchtower-Frame` with 
 
 `GET /v1/viewer-sessions` lists active grants for administrators without returning token material. The same POST accepts `{"action":"rotate","id":"<session-id>"}` or `{"action":"revoke","id":"<session-id>"}`. Creation and rotation disclose the replacement token only in that response. Exports through the administrator CLI retain their existing local evidence verification behavior.
 
+## Local observation streams
+
+Start the station with `WATCHTOWER_EVENT_STREAM=127.0.0.1:8791 ./watchtower start` to enable the optional supervised loopback listener. Use the existing administrator, review, or export bearer credential in the `Authorization` header. Review and export viewers receive only observations for the selected camera when it is in their grant. The listener serves only the observation stream and accepts no credentials in URLs. Administrator capability discovery uses the `event_stream` field in `GET /v1/modules`.
+
+```sh
+curl --no-buffer -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
+  "http://127.0.0.1:8791/v1/events/stream?camera=$CAMERA_ID"
+```
+
+The Server-Sent Events response emits a `checkpoint` when following live activity and an `observation` as each committed event arrives. Observation IDs and the checkpoint can be sent as `Last-Event-ID` when reconnecting. A cursor identifies a saved event from the selected camera. This orders delivery by database insertion even when a capture carries an earlier timestamp. A pruned cursor returns HTTP 410 on reconnect. Use the event history for review or connect without a cursor to follow new observations. An explicit `after=start` begins with the earliest retained event for that camera.
+
+Each stream closes after one minute, on disconnect, or when the station no longer authorizes the feed. The listener accepts eight concurrent streams, polls the station once per second, and bounds each write. The JSON alternative at `GET /v1/events/feed?camera=ID&after=CURSOR` returns a `watchtower.event-feed/v1` response with up to 32 observations and the next cursor for paging. Omitting `after` returns the current checkpoint. Events carry metadata and recording availability. Footage uses the existing scoped recording endpoints.
+
 ## Private Relay API
 
 The optional HTTPS listener admits the configured socket peer and host. It serves the same Command assets and exposes viewer session, camera list, live, recording, event, and Analyst routes with camera-scoped review permissions. The session response includes `transport: "relay"` and `exports: false`. [Relay setup and access boundaries](relay.md)

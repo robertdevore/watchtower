@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 from cartographer import floor_plan_png, verify_cartographer, verify_property_correlations
+from event_stream import verify_event_stream
 from command_center import verify_command_center, verify_motion_finding
 from exchange import verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
@@ -46,8 +47,11 @@ def main():
     motion = fixture("color=black:s=320x240,drawbox=x=16:y=32:w=140:h=140:c=white:t=fill")
     with tempfile.TemporaryDirectory(prefix="watchtower-tests-") as directory:
         station = Path(directory) / "station"
-        core, gateway = port(), port()
-        env = dict(os.environ, WATCHTOWER_DATA=str(station), WATCHTOWER_PORT=str(core), WATCHTOWER_LAN=f"127.0.0.1:{gateway}")
+        core, gateway, events = port(), port(), port()
+        while len({core, gateway, events}) != 3:
+            core, gateway, events = port(), port(), port()
+        env = dict(os.environ, WATCHTOWER_DATA=str(station), WATCHTOWER_PORT=str(core),
+                   WATCHTOWER_LAN=f"127.0.0.1:{gateway}", WATCHTOWER_EVENT_STREAM=f"127.0.0.1:{events}")
         command("./watchtower", "init", env=env, stdout=subprocess.DEVNULL)
         token_file = station / "admin.token"
         original_token = token_file.read_bytes()
@@ -153,6 +157,7 @@ os._exit(0)
         """)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored))
     restored_env.pop("WATCHTOWER_LAN", None)
+    restored_env.pop("WATCHTOWER_EVENT_STREAM", None)
     assert json.loads(command("./watchtower", "storage-check", env=restored_env, capture_output=True).stdout)["healthy"]
     admin_file = restored / "admin.token"
     assert admin_file.read_text().strip() == evidence["admin"]
@@ -819,6 +824,7 @@ def run(service, root, core, gateway, env, black, motion):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
             WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1",
             WATCHTOWER_FINDING_FRAME=adapter_frames[0]["id"], WATCHTOWER_CORRELATION_PROPERTY=correlation_property))
+    verify_event_stream(ROOT, root, env, request, admin, viewer, camera, adapter_id)
     # Send one real upload without reading the response, then verify its commit independently.
     status_path = "/v1/device/status"
     last = request(status_path, 200, {}, key, True)

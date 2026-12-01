@@ -23,6 +23,7 @@ Watchtower commands
   preflight [station|runtime|media|android|vision]  Check tools and host capabilities
   init                     Initialize private state and an administrator token
   start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
+                           Set WATCHTOWER_EVENT_STREAM=127.0.0.1:PORT for observations
   token                    Print the local administrator token
   rotate-admin --confirm   Replace or recover the offline administrator credential
   relay LISTEN PEER_CIDR HTTPS_HOST CERT KEY --confirm  Start viewer-only HTTPS
@@ -313,6 +314,10 @@ HELP
         children+=("$!")
         if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
             build/watchtower-native gateway "$WATCHTOWER_LAN" "127.0.0.1:$WATCHTOWER_PORT" "$cert" "$key" &
+            children+=("$!")
+        fi
+        if [[ -n "${WATCHTOWER_EVENT_STREAM:-}" ]]; then
+            build/watchtower-native stream-events "$WATCHTOWER_EVENT_STREAM" "127.0.0.1:$WATCHTOWER_PORT" &
             children+=("$!")
         fi
         unset WATCHTOWER_CAPTURE_KEY WATCHTOWER_GATEWAY_SOCKET

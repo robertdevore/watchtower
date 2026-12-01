@@ -21,6 +21,7 @@
 - Added confirmed ONVIF discovery, camera tags, adapter capability and connection checks, and local camera authentication.
 - Added private certificate trust for HTTPS and RTSPS cameras and playback verification for authenticated RTSP sources.
 - Added stable IDs and supporting event and recording links for inferred elevated motion, with verification from Command.
+- Added a loopback-only observation stream with camera-scoped replay and revocation.
 - Added administrator-configured property event associations for zones, infrastructure, dependencies, equipment, and exposure changes.
 - Added upload confirmation by device status after an ambiguous transport failure.
 - Added persistent camera and zone motion baselines with UTC hour or weekday-hour comparison, freeze and reset, and exclusion of elevated windows from continued learning.
