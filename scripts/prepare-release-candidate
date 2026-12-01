@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Stage one exact revision's station archives and signed Android build."""
+"""Build or verify one revision's station archives and signed Android artifacts."""
 import argparse
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -32,20 +34,28 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def station_bundle(candidate, commit, platform, arch):
-    archive = Path(output("scripts/package-station", platform, arch, "--output-dir", candidate))
+def verify_station(archive, commit, platform, arch):
     root = archive.name.removesuffix(".tar.gz")
     with tarfile.open(archive) as bundle:
-        receipt = json.load(bundle.extractfile(root + "/bundle.json"))
-        binary = bundle.extractfile(root + "/build/watchtower-native").read()
+        metadata = bundle.getmember(root + "/bundle.json")
+        if not metadata.isfile():
+            raise RuntimeError("Station bundle metadata must be a regular file")
+        receipt = json.load(bundle.extractfile(metadata))
+        native = bundle.getmember(root + "/build/watchtower-native")
+        if not native.isfile() or not native.mode & 0o111:
+            raise RuntimeError("Station native binary must be an executable regular file")
+        binary = bundle.extractfile(native).read()
         actual_notices = {}
+        seen = set()
         for member in bundle.getmembers():
-            if not member.name.startswith(root + "/"):
-                continue
+            if (member.name != root and not member.name.startswith(root + "/")) or (
+                set(member.name.split("/")) & {"", ".", ".."} or member.name in seen or
+                not (member.isfile() or member.isdir())
+            ):
+                raise RuntimeError(f"Invalid station archive member: {member.name}")
+            seen.add(member.name)
             relative = member.name.removeprefix(root + "/")
             if member.isfile() and (relative == "LICENSE" or relative.startswith("licenses/")):
-                if relative in actual_notices:
-                    raise RuntimeError(f"Duplicate station notice: {relative}")
                 actual_notices[relative] = sha256(bundle.extractfile(member).read()).hexdigest()
     if actual_notices != receipt["notice_sha256"]:
         raise RuntimeError("Station archive license notice inventory mismatch")
@@ -61,7 +71,16 @@ def station_bundle(candidate, commit, platform, arch):
         raise RuntimeError("Station bundle metadata does not match the selected revision or target")
     if receipt["native_sha256"] != sha256(binary).hexdigest():
         raise RuntimeError("Station native binary checksum mismatch")
-    if (archive.parent / (archive.name + ".sha256")).read_text().split()[0] != digest(archive):
+    if platform == "linux":
+        valid_target = binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == struct.pack(
+            "<H", {"amd64": 62, "arm64": 183}[arch])
+    else:
+        valid_target = binary[:4] == b"\xcf\xfa\xed\xfe" and binary[4:8] == struct.pack(
+            "<I", {"amd64": 0x01000007, "arm64": 0x0100000C}[arch])
+    if not valid_target:
+        raise RuntimeError("Station native executable architecture mismatch")
+    sidecar = archive.with_name(archive.name + ".sha256").read_text().split()
+    if sidecar != [digest(archive), archive.name]:
         raise RuntimeError("Station archive checksum mismatch")
     return {"archive": archive.name, **receipt}
 
@@ -87,9 +106,16 @@ def android_artifacts(scratch, candidate, commit, release):
     subprocess.run(command, cwd=source, env=env, check=True)
     apk = artifact_dir / "watchtower-camera.apk"
     sideload = artifact_dir / "watchtower-camera-sideload.zip"
-    receipt = json.loads(output("scripts/verify-android-apk", apk, *verify_signer, cwd=source))
     notices = {"LICENSE": (source / "LICENSE").read_bytes(),
                "LICENSE-R8": (source / "apps/android-camera/LICENSE-R8").read_bytes()}
+    result = verify_android(apk, sideload, "release" if release else "development", notices, verify_signer, source)
+    for path in (apk, sideload):
+        shutil.copyfile(path, candidate / path.name)
+    return result
+
+
+def verify_android(apk, sideload, signing, notices, verify_signer, cwd=ROOT):
+    receipt = json.loads(output("./scripts/verify-android-apk", apk, *verify_signer, cwd=cwd))
     with zipfile.ZipFile(apk) as application:
         for name, content in notices.items():
             path = f"assets/{name}"
@@ -106,18 +132,74 @@ def android_artifacts(scratch, candidate, commit, release):
                 raise RuntimeError(f"Sideload notice differs from the selected source: {name}")
         if json.loads(distribution.read("verification.json")) != receipt:
             raise RuntimeError("Sideload metadata does not match the verified APK")
-    for path in (apk, sideload):
-        shutil.copyfile(path, candidate / path.name)
-    return {"apk": apk.name, "sideload": sideload.name, "signing": "release" if release else "development",
+    return {"apk": apk.name, "sideload": sideload.name, "signing": signing,
             "notice_sha256": {name: sha256(content).hexdigest() for name, content in notices.items()},
             **receipt}
+
+
+def verify_candidate(directory, expected_checksums, expected_signer):
+    checksums = directory / "SHA256SUMS"
+    if checksums.is_symlink() or not checksums.is_file() or digest(checksums) != expected_checksums:
+        raise RuntimeError("SHA256SUMS does not match the independently supplied digest")
+    entries = {}
+    for line in checksums.read_text().splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64})  ([A-Za-z0-9][A-Za-z0-9_.-]*)", line)
+        if not match or match[2] == checksums.name or match[2] in entries:
+            raise RuntimeError("Invalid or duplicate candidate checksum entry")
+        entries[match[2]] = match[1]
+    if set(entries) | {checksums.name} != {path.name for path in directory.iterdir()} or "candidate.json" not in entries:
+        raise RuntimeError("Candidate directory does not match its checksum inventory")
+    for name, expected in entries.items():
+        path = directory / name
+        if path.is_symlink() or not path.is_file() or digest(path) != expected:
+            raise RuntimeError(f"Candidate artifact checksum mismatch: {name}")
+
+    manifest = json.loads((directory / "candidate.json").read_text())
+    commit = manifest["source_commit"]
+    if manifest["schema"] != "watchtower.release-candidate/v1" or not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise RuntimeError("Unsupported candidate manifest or source revision")
+    apk, sideload = "watchtower-camera.apk", "watchtower-camera-sideload.zip"
+    names = [f"watchtower-station-{platform}-{arch}-{commit[:12]}.tar.gz" for platform, arch in TARGETS]
+    if set(entries) != {"candidate.json", apk, sideload, *names, *(name + ".sha256" for name in names)}:
+        raise RuntimeError("Candidate does not contain the required artifacts")
+    station_results = [verify_station(directory / name, commit, *target) for name, target in zip(names, TARGETS)]
+    android = manifest["android"]
+    if android["signing"] not in ("development", "release"):
+        raise RuntimeError("Unsupported Android signing mode")
+    if android["signing"] == "release" and not expected_signer:
+        raise RuntimeError("Release verification requires the approved signer digest")
+    notices = {
+        "LICENSE": subprocess.check_output(["git", "show", f"{commit}:LICENSE"], cwd=ROOT),
+        "LICENSE-R8": subprocess.check_output(["git", "show", f"{commit}:apps/android-camera/LICENSE-R8"], cwd=ROOT),
+    }
+    android_result = verify_android(directory / apk, directory / sideload, android["signing"],
+                                    notices, [entries[apk], expected_signer or android["signer_sha256"]])
+    if manifest["stations"] != station_results or android != android_result:
+        raise RuntimeError("Candidate manifest does not match the verified artifacts")
+    print(f"Verified Watchtower candidate {commit} ({android['signing']})")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "build")
     parser.add_argument("--release", action="store_true", help="use the configured Android release signer")
+    parser.add_argument("--verify", type=Path, metavar="DIRECTORY", help="verify an existing candidate offline")
+    parser.add_argument("--checksum-sha256", help="trusted SHA-256 digest of the candidate's SHA256SUMS")
+    parser.add_argument("--signer-sha256", help="independently approved Android signer fingerprint")
     args = parser.parse_args()
+    if args.verify:
+        if args.release or not args.checksum_sha256 or not re.fullmatch(r"[a-f0-9]{64}", args.checksum_sha256):
+            parser.error("--verify requires --checksum-sha256 and cannot be used with --release")
+        if args.signer_sha256 and not re.fullmatch(r"[a-f0-9]{64}", args.signer_sha256):
+            parser.error("--signer-sha256 must be a lowercase SHA-256 digest")
+        try:
+            verify_candidate(args.verify.resolve(), args.checksum_sha256, args.signer_sha256)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError,
+                subprocess.SubprocessError, tarfile.TarError, zipfile.BadZipFile) as error:
+            raise SystemExit(f"Candidate verification failed: {error}") from None
+        return
+    if args.checksum_sha256 or args.signer_sha256:
+        parser.error("--checksum-sha256 and --signer-sha256 require --verify")
     destination = args.output_dir.resolve()
     destination.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT, check=True)
@@ -133,7 +215,11 @@ def main():
         candidate = scratch / candidate_name
         candidate.mkdir()
         android = android_artifacts(scratch, candidate, commit, args.release)
-        station = [station_bundle(candidate, commit, platform, arch) for platform, arch in TARGETS]
+        station = [
+            verify_station(Path(output("scripts/package-station", platform, arch, "--output-dir", candidate)),
+                           commit, platform, arch)
+            for platform, arch in TARGETS
+        ]
         manifest = {
             "schema": "watchtower.release-candidate/v1",
             "source_commit": commit,

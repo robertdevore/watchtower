@@ -12,6 +12,18 @@ The candidate builder verifies the exact project license in the signed APK, side
 
 For direct distribution, configure the approved Android release signer and run `scripts/prepare-release-candidate --release`. The builder writes a separate candidate directory ending in `-release` and records the signing mode and certificate fingerprint in `candidate.json`. Use the operator's approved fingerprint and complete the physical acceptance checks before publication. [Release signing setup](installation.md#release-signing-for-direct-distribution)
 
+## Verify a transferred candidate
+
+Use a trusted checkout containing the candidate's source revision and the documented Android Build Tools. Obtain the SHA-256 digest of `SHA256SUMS` from the builder through an independent trusted channel. Production verification also requires the approved Android signer fingerprint.
+
+```sh
+scripts/prepare-release-candidate --verify /absolute/path/to/candidate \
+  --checksum-sha256 "$WATCHTOWER_APPROVED_CHECKSUM_DIGEST" \
+  --signer-sha256 "$WATCHTOWER_APPROVED_SIGNER_DIGEST"
+```
+
+The verifier checks the complete artifact inventory, station archive checksums and native executable architecture, committed license notices, APK signatures and permissions, and the APK and metadata inside the sideload ZIP. Development verification can omit the signer argument and use the fingerprint in the authenticated candidate manifest. Verification works offline and does not require a signing key.
+
 ## Acceptance evidence
 
 | Criterion | Evidence and release status |
