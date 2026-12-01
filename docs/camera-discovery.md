@@ -30,7 +30,7 @@ Run a separate confirmed operation for each address or profile you review. The D
 ./watchtower adapter-enroll rtsp "$RTSP_ENDPOINT" "Driveway" "$ADAPTER_CONFIG"
 ```
 
-The RTSP recording adapter accepts anonymous RTSP at a private IP and a URI without a query. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
+The RTSP recording adapter accepts anonymous RTSP at a private IP and a URI without a query. FFmpeg can follow RTSP redirects, so the recording path depends on network-level egress restrictions to keep it on an authorized camera network. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval. [FFmpeg 8.0.1 RTSP implementation](https://github.com/FFmpeg/FFmpeg/blob/n8.0.1/libavformat/rtsp.c)
 
 ### Inspect an RTSP stream description
 
