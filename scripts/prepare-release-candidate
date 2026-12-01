@@ -38,6 +38,23 @@ def station_bundle(candidate, commit, platform, arch):
     with tarfile.open(archive) as bundle:
         receipt = json.load(bundle.extractfile(root + "/bundle.json"))
         binary = bundle.extractfile(root + "/build/watchtower-native").read()
+        actual_notices = {}
+        for member in bundle.getmembers():
+            relative = member.name.removeprefix(root + "/")
+            if member.isfile() and (relative == "LICENSE" or relative.startswith("licenses/")):
+                if relative in actual_notices:
+                    raise RuntimeError(f"Duplicate station notice: {relative}")
+                actual_notices[relative] = sha256(bundle.extractfile(member).read()).hexdigest()
+    if actual_notices != receipt["notice_sha256"]:
+        raise RuntimeError("Station archive license notice inventory mismatch")
+    license_text = subprocess.check_output(["git", "show", f"{commit}:LICENSE"], cwd=ROOT)
+    if actual_notices.get("LICENSE") != sha256(license_text).hexdigest():
+        raise RuntimeError("Station archive license differs from the committed Watchtower license")
+    notice_dirs = {Path(path).parent.as_posix() for path in actual_notices
+                   if Path(path).name.startswith(("LICENSE", "COPYING"))}
+    required_dirs = {"licenses/go", *(f"licenses/modules/{module}" for module in receipt["modules"])}
+    if required_dirs - notice_dirs:
+        raise RuntimeError("Station archive omits a Go or module license")
     if (receipt["source_commit"], receipt["os"], receipt["arch"]) != (commit, platform, arch):
         raise RuntimeError("Station bundle metadata does not match the selected revision or target")
     if receipt["native_sha256"] != sha256(binary).hexdigest():
@@ -61,17 +78,24 @@ def android_artifacts(scratch, candidate, commit):
     apk = source / "build/watchtower-camera.apk"
     sideload = source / "build/watchtower-camera-sideload.zip"
     receipt = json.loads(output("scripts/verify-android-apk", apk, cwd=source))
+    license_text = (source / "LICENSE").read_bytes()
+    with zipfile.ZipFile(apk) as application:
+        if application.namelist().count("assets/LICENSE") != 1 or application.read("assets/LICENSE") != license_text:
+            raise RuntimeError("Signed APK is missing the exact Watchtower license")
     with zipfile.ZipFile(sideload) as distribution:
         expected = ["INSTALL.md", "LICENSE", "verification.json", apk.name]
         if sorted(distribution.namelist()) != expected:
             raise RuntimeError("Unexpected Android sideload archive contents")
         if distribution.read(apk.name) != apk.read_bytes():
             raise RuntimeError("Sideload APK does not match the signed standalone APK")
+        if distribution.read("LICENSE") != license_text:
+            raise RuntimeError("Sideload license differs from the committed Watchtower license")
         if json.loads(distribution.read("verification.json")) != receipt:
             raise RuntimeError("Sideload metadata does not match the verified APK")
     for path in (apk, sideload):
         shutil.copyfile(path, candidate / path.name)
-    return {"apk": apk.name, "sideload": sideload.name, "signing": "development", **receipt}
+    return {"apk": apk.name, "sideload": sideload.name, "signing": "development",
+            "license_sha256": sha256(license_text).hexdigest(), **receipt}
 
 
 def main():

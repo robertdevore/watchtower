@@ -123,6 +123,8 @@ def main():
         binary.parent.mkdir()
         subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", binary, "."],
                        cwd=native, env=env, check=True)
+        modules = add_dependencies(native, bundle, env)
+        notices = [bundle / "LICENSE", *(path for path in (bundle / "licenses").rglob("*") if path.is_file())]
         receipt = {
             "schema": "watchtower.station-bundle/v1",
             "source_commit": commit,
@@ -130,7 +132,9 @@ def main():
             "arch": args.arch,
             "go": output("go", "env", "GOVERSION", cwd=native, env=env),
             "native_sha256": sha256(binary.read_bytes()).hexdigest(),
-            "modules": add_dependencies(native, bundle, env),
+            "modules": modules,
+            "notice_sha256": {path.relative_to(bundle).as_posix(): sha256(path.read_bytes()).hexdigest()
+                              for path in notices},
         }
         (bundle / "bundle.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         temporary = scratch / f"{name}.tar.gz"
