@@ -35,6 +35,10 @@ Timed receipts include acknowledgment and offer-delay distributions for each min
 
 Receipts with `filesystem_available_by_minute_bytes` record the observed range of available space from samples taken approximately every two seconds. Brief dips between samples can still cause write failures.
 
+## Linux capture benchmark
+
+At `605247d`, an unprivileged Ubuntu 24.04 x86-64 guest with Kujo 1.10.0 and distribution FFmpeg retained **480 of 480 slots** across two synthetic 2 FPS cameras for 120 seconds. The station count matched acknowledgments, with zero skipped slots, measurement failures, transport errors, or write rejections. It recorded 66 motion events. Upload acknowledgment p95 was 140 ms, matching live JPEG p95 was 197 ms, and the first matching live frame after reconnection returned in 148 ms. The run used RAM-backed storage and the capture-and-motion profile. [Linux capture receipt](benchmarks/linux-x86-64-2026-12-01-two-minute-capture.json)
+
 ## Measured short profiles
 
 Each row targets 20 seconds. The JSON evidence records startup, configured and observed duration, latency distributions, storage bytes, and per-camera capture and rejection counts. [Short-profile measurements](benchmarks/intel-mac-2026-11-30-profiles.json)
@@ -239,3 +243,9 @@ Watchtower `c9edbba` ran two generated 2 FPS cameras and two Vision workers on t
 The station retained **4,608 of 4,800 scheduled frames (3.837 FPS)**. Every submitted frame was recorded and acknowledged. All 557 Vision samples passed, with zero upload or live transport errors. Matching live playback resumed in 1.82 seconds. Upload acknowledgment p95 was 810 ms and matching live JPEG p95 was 941 ms. Mean station CPU was 66.8% of one logical core and peak sampled resident memory was 92.3 MiB. The strict gate failed because clients skipped 192 slots. The persistent checkpoint agreed with the final client totals. [Twenty-minute callback stack receipt](benchmarks/intel-mac-2026-12-01-kujo-http-stack-twenty-minute.json)
 
 The one-minute host load average was 14.0 at launch, reached 48.8 in the sampled minutes and was 27.5 in the final capture minute. At the first and last capture minutes, ordinary frame median preparation was 14 and 23 ms, write admission was 5 and 11 ms, and transaction work was 112 and 225 ms. The previous twenty-minute trial retained 3,771 frames. The builds and shared-host conditions differed across the trials. Sustained full cadence remains open.
+
+### Twenty-minute repeat under lighter shared-host load
+
+Watchtower `4ada35a` used the same verified local Kujo executable, two synthetic cameras at 2 FPS each, two Vision workers, and a 512 MiB RAM-backed HFS+ volume. It retained **4,797 of 4,800 slots (3.997 FPS)** over 1,200.276 seconds. The station matched all submissions to acknowledgments and recordings, with zero transport or write failures. All 560 Vision samples passed. Matching live footage returned after 418 ms during reconnection. The strict gate failed on three skipped slots. [Twenty-minute repeat receipt](benchmarks/intel-mac-2026-12-01-kujo-http-stack-lighter-load.json)
+
+One-minute host load averaged 4.74 at launch, peaked at 6.74 in the sampled minutes, and was 4.03 in the final capture minute. Ordinary median transaction work was 63 ms at the start and 58.5 ms in the final minute. Upload acknowledgment p95 was 461 ms and matching live JPEG p95 was 486 ms. The run extends the synthetic baseline across twenty minutes under the measured load. Full cadence and physical throughput remain open.

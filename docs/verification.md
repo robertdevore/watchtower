@@ -97,7 +97,9 @@ The local ARM64 bundles were built from `8ce7b38b47e8` with Go 1.27.4. The macOS
 
 ## Measurements
 
-The Intel Mac benchmark records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. The strict ten-minute run retained 2,400 of 2,400 scheduled frames. The four strict twenty-minute runs retained 3,640, 2,956, 3,771, and 4,608 of 4,800 frames respectively and missed full cadence. The fourth run used the locally patched Kujo callback runtime and matched all submissions to recordings and acknowledgments. At `c15f416`, each submitted upload was acknowledged and recorded, and matching live playback returned in 2.13 seconds after reconnection. Sustained full cadence and physical load capacity remain open. [Intel Mac benchmark](performance.md)
+The Intel Mac benchmark records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. The strict ten-minute run retained 2,400 of 2,400 scheduled frames. The five strict twenty-minute runs retained 3,640, 2,956, 3,771, 4,608, and 4,797 of 4,800 frames respectively and missed full cadence. The last two runs used the locally patched Kujo callback runtime and matched all submissions to recordings and acknowledgments. The latest run had three skipped slots and zero transport or write failures. Sustained full cadence and physical load capacity remain open. [Intel Mac benchmark](performance.md)
+
+The Ubuntu x86-64 capture-and-motion profile retained all 480 scheduled frames over two minutes and passed paused-camera recovery. Its receipt covers two synthetic cameras and RAM-backed storage. [Linux capture benchmark](performance.md#linux-capture-benchmark)
 
 ## Source composition
 

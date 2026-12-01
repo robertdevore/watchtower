@@ -1,0 +1,217 @@
+{
+  "host": {
+    "architecture": "x86_64",
+    "linux_kernel": "6.8.0-117-generic",
+    "logical_cpus": 6,
+    "model": "Apple Virtualization Generic Platform",
+    "ram_bytes": 4102680576,
+    "system": "Linux"
+  },
+  "input": {
+    "height": 240,
+    "jpeg_bytes": [
+      671,
+      950
+    ],
+    "kind": "generated fixture over loopback TLS",
+    "width": 320
+  },
+  "lan_frame_workers": 0,
+  "measured_at": "2026-12-01T15:47:16+00:00",
+  "profiles": [
+    {
+      "accepted_frames_per_second": 3.993,
+      "all_submissions_accepted": true,
+      "cameras": 2,
+      "capture": [
+        {
+          "accepted": 240,
+          "accepted_per_minute": {
+            "0": 120,
+            "1": 120
+          },
+          "live_samples": {
+            "busy": 0,
+            "matched": 24,
+            "stale": 0,
+            "superseded": 0
+          },
+          "live_transport_errors": {},
+          "planned": 240,
+          "recording_acks": 240,
+          "rejection_reasons": {},
+          "replies": {
+            "201": 240
+          },
+          "skipped": 0,
+          "submitted": 240,
+          "upload_reconciliations": [],
+          "upload_transport_errors": {},
+          "write_failure_categories": {}
+        },
+        {
+          "accepted": 240,
+          "accepted_per_minute": {
+            "0": 120,
+            "1": 120
+          },
+          "live_samples": {
+            "busy": 0,
+            "matched": 24,
+            "stale": 0,
+            "superseded": 0
+          },
+          "live_transport_errors": {},
+          "planned": 240,
+          "recording_acks": 240,
+          "rejection_reasons": {},
+          "replies": {
+            "201": 240
+          },
+          "skipped": 0,
+          "submitted": 240,
+          "upload_reconciliations": [],
+          "upload_transport_errors": {},
+          "write_failure_categories": {}
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 227.624,
+        "p50": 101.838,
+        "p95": 196.561,
+        "samples": 48
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 279.556,
+        "p50": 80.575,
+        "p95": 139.51,
+        "samples": 480
+      },
+      "configured_seconds": 120,
+      "cpu_seconds": 34.0,
+      "filesystem_available_by_minute_bytes": {
+        "0": {
+          "maximum": 682913792,
+          "minimum": 677855232,
+          "samples": 30
+        },
+        "1": {
+          "maximum": 677818368,
+          "minimum": 676798464,
+          "samples": 30
+        }
+      },
+      "filesystem_capacity_bytes": 1468006400,
+      "filesystem_free_after_bytes": 676782080,
+      "filesystem_free_before_bytes": 682913792,
+      "full_cadence_met": true,
+      "host_load_by_minute": {
+        "0": [
+          0.586,
+          0.65,
+          0.959
+        ],
+        "1": [
+          0.516,
+          0.596,
+          0.918
+        ]
+      },
+      "init_ms": 68.308,
+      "live_sampling": "independent_exact_frame",
+      "mean_cpu_percent_of_one_core": 28.28,
+      "measurement_failures": [],
+      "media_index_bytes": 986640,
+      "motion": true,
+      "motion_events": 66,
+      "object_detections": 0,
+      "objects": false,
+      "observed_seconds": 120.22,
+      "profile": "capture_soak",
+      "reconnection": {
+        "last_ack_to_reconnect_start_ms": 12284.464,
+        "last_ack_to_stale_sample_ms": 4015.673,
+        "outage_and_recovery_events": true,
+        "reconnect_to_live_ms": 147.833
+      },
+      "recorded_frames": 480,
+      "recording_mode": "continuous",
+      "recovered_recording_confirmations": 0,
+      "recovered_upload_confirmations": 0,
+      "resident_bytes": {
+        "end": 69402624,
+        "minute_peaks": {
+          "0": 74526720,
+          "1": 88686592,
+          "2": 69402624
+        },
+        "peak_sample": 88686592,
+        "samples": 61,
+        "start": 59756544
+      },
+      "retained_frames_per_second": 3.993,
+      "start_to_core_and_tls_ready_ms": 1052.796,
+      "station_accepted_frames": 480,
+      "station_count_matches_acks": true,
+      "station_count_matches_confirmations": true,
+      "station_detectors": {
+        "adapter": null,
+        "mean_attempt_ms": null,
+        "metrics": null,
+        "samples_per_second": 0
+      },
+      "station_gateway": {
+        "ingress": {
+          "busy_responses": 0,
+          "capacity": 8,
+          "in_flight": 0
+        },
+        "state": "online",
+        "upstream_errors": 0,
+        "vision_workers": null
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 6131712,
+        "logical_bytes": 5155312
+      },
+      "station_input_bytes": 389040,
+      "target_fps_per_camera": 2,
+      "upload_timing_by_minute_ms": {
+        "0": {
+          "inline": {
+            "ack": {
+              "maximum": 264.336,
+              "p50": 67.522,
+              "p95": 84.499,
+              "samples": 240
+            },
+            "offer_delay": {
+              "maximum": 4.629,
+              "p50": 0.937,
+              "p95": 3.095,
+              "samples": 240
+            }
+          }
+        },
+        "1": {
+          "inline": {
+            "ack": {
+              "maximum": 279.556,
+              "p50": 100.506,
+              "p95": 158.36,
+              "samples": 240
+            },
+            "offer_delay": {
+              "maximum": 3.75,
+              "p50": 0.529,
+              "p95": 1.631,
+              "samples": 240
+            }
+          }
+        }
+      }
+    }
+  ],
+  "schema": "watchtower.station-benchmark/v1",
+  "source_commit": "605247dd3a62c19112b03d9907903e9d7cfe5229"
+}
