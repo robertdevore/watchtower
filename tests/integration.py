@@ -618,6 +618,10 @@ def run(service, root, core, gateway, env, black, motion):
         moving = submit(2, motion)
         duration = time.perf_counter() - start
         assert moving["recorded"] is True, "motion fixture did not create a recording"
+        live_row, = request("/v1/cameras?brief=1", 200, key=admin)["cameras"]
+        assert live_row["id"] == camera and live_row["freshness"] == "fresh"
+        assert 0 <= live_row["receipt_age_ms"] < 4000 and live_row["indexed_frames_5s"] == 2
+        assert live_row["recent_motion"] == live_row["last_recorded"] == 1
         observed_headers = {}
         request("/v1/live?camera=" + camera, 401, response_headers=observed_headers)
         assert "x-watchtower-frame" not in observed_headers

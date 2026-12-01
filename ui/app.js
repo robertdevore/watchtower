@@ -224,6 +224,7 @@ async function live(id) {
     card.unavailable.textContent = text;
     card.status.classList.remove('fresh');
     card.status.textContent = 'Unavailable';
+    card.health.textContent = '';
     card.full.disabled = true;
     card.time = 0;
   };
@@ -261,8 +262,13 @@ async function live(id) {
         }
         if (camera.freshness !== 'fresh') { conceal(card, 'No fresh footage'); return; }
         const report = JSON.parse(camera.health);
-        card.health.textContent = (camera.width + ' × ' + camera.height) + ' · ' + camera.mode +
-          (report.battery_percent >= 0 ? ' · Battery ' + report.battery_percent + '%' : '');
+        const details = [camera.width + ' × ' + camera.height, 'Mode ' + camera.mode];
+        if (report.battery_percent >= 0) details.push('Battery ' + report.battery_percent + '%');
+        if (camera.receipt_age_ms != null) details.push('Receipt age at poll ' + (camera.receipt_age_ms / 1000).toFixed(1) + ' s');
+        if (camera.indexed_frames_5s != null) details.push((camera.indexed_frames_5s / 5).toFixed(1) + ' indexed FPS (5 s)');
+        if (camera.last_recorded != null) details.push(camera.last_recorded ? 'Latest frame retained' : 'Latest frame temporary');
+        if (camera.recent_motion === 1) details.push('Motion observed in last 4 s');
+        card.health.textContent = details.join(' · ');
         if (card.time === camera.last_at) return;
         try {
           const blob = await request('live?camera=' + camera.id, undefined, true);

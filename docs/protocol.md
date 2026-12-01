@@ -46,6 +46,8 @@ Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET
 
 Successful live and historical JPEG responses include `X-Watchtower-Frame` with the identifier of the returned frame. This identifies the frame even when successive JPEGs contain identical bytes.
 
+The administrator's `GET /v1/cameras?brief=1` includes `receipt_age_ms` for the latest station receipt, `indexed_frames_5s` for the preceding five seconds on a fresh camera, `recent_motion` as a 0 or 1 four-second observation indicator, and `last_recorded` from the latest indexed frame's retention flag. The age and flag can be null before a frame arrives. Viewer and Relay responses omit these administrator telemetry fields.
+
 `GET /v1/viewer-sessions` lists active grants for administrators without returning token material. The same POST accepts `{"action":"rotate","id":"<session-id>"}` or `{"action":"revoke","id":"<session-id>"}`. Creation and rotation disclose the replacement token only in that response. Exports through the administrator CLI retain their existing local evidence verification behavior.
 
 ## Local observation streams

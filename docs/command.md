@@ -2,6 +2,8 @@
 
 Use **Workspace layout** after signing in. Operations opens the dashboard. Live Surveillance opens the multi-camera grid. Playback opens synchronized review with shortcuts to Timeline and events. Intelligence opens findings and activity. Property opens Cartographer. Administration opens camera management with shortcuts to diagnostics, regions, viewer grants and workflows. Minimal shows only Live view and the workspace selector. A viewer's available workspaces follow the saved camera and role grants.
 
+In Live view, administrators can see the latest frame's station receipt age at the time of the poll, indexed frames per second over the preceding five seconds, whether the station retained the latest frame, and whether it observed motion in the preceding four seconds. The frame rate counts frames still indexed during the sample window. The age measures time since receipt at the station. It excludes camera encoding, network transit and browser rendering. When fresh footage is unavailable, Command clears the image and its live indicators.
+
 ## Dashboard
 
 Operations shows the registered camera count, current receipt of fresh frames, active cameras with stale or no footage, and cameras whose latest fresh frame was retained. Alerts, recent events, health readings and candidate findings come from the local station. Network status identifies the loopback management interface and whether a LAN TLS gateway was configured. Live preview loads an authenticated frame for the selected camera and identifies synthetic sources.

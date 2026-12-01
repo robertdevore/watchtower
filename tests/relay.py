@@ -73,7 +73,9 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         assert relayed("/v1/live?camera=" + camera, 200, live["token"]).startswith(b"\xff\xd8")
         profile = relayed("/v1/session", 200, review["token"])
         assert profile["transport"] == "relay" and profile["recordings"] and not profile["exports"]
-        assert [row["id"] for row in relayed("/v1/cameras?brief=1", 200, review["token"])["cameras"]] == [camera]
+        live_camera, = relayed("/v1/cameras?brief=1", 200, review["token"])["cameras"]
+        assert live_camera["id"] == camera
+        assert not {"receipt_age_ms", "indexed_frames_5s", "recent_motion", "last_recorded"}.intersection(live_camera)
         assert relayed("/v1/recordings/frame?id=" + frame, 200, review["token"]) == footage
         relayed("/v1/recordings/frame?id=" + other_frame, 404, review["token"])
         answer = relayed("/v1/analyst", 200, review["token"], {"question": "Show motion last 24 hours"})

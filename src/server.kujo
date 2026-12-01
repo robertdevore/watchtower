@@ -361,7 +361,9 @@ func camera_rows(db) {
 func cameras(db, req, session) {
     if session["id"] == "" {
         if field(req["query"], "brief", "") == "1" {
-            let rows := db_query(db, "SELECT id,name,group_name,source,state,mode,last_at,health,width,height,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [current_timestamp() - 4000])
+            let at := current_timestamp()
+            let fresh_since := at - 4000
+            let rows := db_query(db, "SELECT c.id,c.name,c.group_name,c.source,c.state,c.mode,c.last_at,c.health,c.width,c.height,CASE WHEN c.state='active' AND c.last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness, CASE WHEN c.last_at>0 THEN max(0,?-c.last_at) END AS receipt_age_ms, CASE WHEN c.state='active' AND c.last_at>=? THEN (SELECT count(*) FROM frames WHERE camera_id=c.id AND received_at>? AND received_at<=?) END AS indexed_frames_5s, CASE WHEN c.last_motion>0 AND c.last_motion>=? THEN 1 ELSE 0 END AS recent_motion, f.recorded AS last_recorded FROM cameras c LEFT JOIN frames f ON f.id=c.last_frame WHERE c.state<>'revoked' ORDER BY c.group_name,c.name,c.id", [fresh_since, at, fresh_since, at-5000, at, fresh_since])
             return json(200, {"cameras": rows})
         }
         return json(200, {"cameras": camera_rows(db)})
