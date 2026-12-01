@@ -20,7 +20,7 @@ The [demonstration guide](docs/demo.md) covers the synthetic and physical walkth
 
 ## Pair Android
 
-Use Android API 35, SDK Build Tools 35.0.0, and JDK 17. Set `ANDROID_HOME` and run `scripts/build-android`. It signs and verifies `build/watchtower-camera.apk` with a local development key. Install it over an authorized USB debugging connection with `adb install -r build/watchtower-camera.apk`.
+Use Android API 35, SDK Build Tools 35.0.0, and JDK 17. Set `ANDROID_HOME` and run `scripts/build-android`. It signs and verifies `build/watchtower-camera.apk` with a local development key. The build also creates `build/watchtower-camera-sideload.zip` with installation instructions and a verification receipt. Install the APK over an authorized USB debugging connection. [Build and verification instructions](docs/installation.md#android-camera)
 
 1. Start Watchtower with `WATCHTOWER_LAN=MAC_PRIVATE_IP:8781 ./watchtower start`, substituting the Mac's private address that the phone can reach.
 2. In Command, open **Cameras**, create a pairing ticket, and run `./watchtower gateway-info` on the Mac to read the TLS fingerprint.

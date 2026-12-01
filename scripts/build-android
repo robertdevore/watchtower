@@ -22,6 +22,13 @@ if [[ ! -f "$keystore" ]]; then
     keytool -genkeypair -noprompt -keystore "$keystore" -storepass android -keypass android -alias androiddebugkey -dname 'CN=Watchtower Development' -keyalg RSA -keysize 2048 -validity 3650 >&2
 fi
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$work/watchtower-camera.apk" "$work/aligned.apk"
-"$tools/apksigner" verify --verbose "$work/watchtower-camera.apk"
-mv "$work/watchtower-camera.apk" build/watchtower-camera.apk
+mkdir "$work/sideload"
+mv "$work/watchtower-camera.apk" "$work/sideload/watchtower-camera.apk"
+scripts/verify-android-apk "$work/sideload/watchtower-camera.apk" > "$work/sideload/verification.json"
+cp "$app/SIDELOAD.md" "$work/sideload/INSTALL.md"
+cp LICENSE "$work/sideload/LICENSE"
+(cd "$work/sideload" && zip -q -X "$work/watchtower-camera-sideload.zip" watchtower-camera.apk verification.json INSTALL.md LICENSE)
+mv "$work/sideload/watchtower-camera.apk" build/watchtower-camera.apk
+mv "$work/watchtower-camera-sideload.zip" build/watchtower-camera-sideload.zip
 shasum -a 256 build/watchtower-camera.apk
+shasum -a 256 build/watchtower-camera-sideload.zip

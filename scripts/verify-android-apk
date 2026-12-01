@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+[[ $# -ge 1 && $# -le 3 ]] || fail 'Usage: verify-android-apk APK [expected-apk-sha256 [expected-signer-sha256]]'
+apk=$1
+[[ "$apk" = /* ]] || apk="$PWD/$apk"
+[[ -f "$apk" && -r "$apk" ]] || fail 'APK must be a readable file.'
+source "$(dirname "$0")/android-toolchain"
+android_toolchain
+
+"$tools/zipalign" -c 4 "$apk" || fail 'APK alignment verification failed.'
+signature=$("$tools/apksigner" verify --verbose --print-certs "$apk") || fail 'APK signature verification failed.'
+for required in 'Number of signers: 1' \
+    'Verified using v2 scheme (APK Signature Scheme v2): true' \
+    'Verified using v3 scheme (APK Signature Scheme v3): true'; do
+    grep -Fxq "$required" <<< "$signature" || fail 'Expected one APK signer and valid v2 and v3 signatures.'
+done
+signer=$(awk '/^Signer #1 certificate SHA-256 digest: / { print $NF }' <<< "$signature")
+digest=$(shasum -a 256 < "$apk" | awk '{print $1}')
+[[ "$digest" =~ ^[a-f0-9]{64}$ && "$signer" =~ ^[a-f0-9]{64}$ ]] || fail 'Could not read APK and signer SHA-256 digests.'
+[[ -z "${2:-}" || "$digest" = "$2" ]] || fail 'APK SHA-256 digest differs from the expected value.'
+[[ -z "${3:-}" || "$signer" = "$3" ]] || fail 'Signer SHA-256 digest differs from the expected value.'
+
+badging=$("$tools/aapt2" dump badging "$apk")
+package=$(awk -F "'" '/^package: / { print $2 }' <<< "$badging")
+code=$(awk -F "'" '/^package: / { print $4 }' <<< "$badging")
+version=$(awk -F "'" '/^package: / { print $6 }' <<< "$badging")
+minimum=$(awk -F "'" '/^minSdkVersion:/ { print $2 }' <<< "$badging")
+target=$(awk -F "'" '/^targetSdkVersion:/ { print $2 }' <<< "$badging")
+permissions=$("$tools/aapt2" dump permissions "$apk" | awk -F "'" '/^uses-permission/ { print $2 }' | sort)
+[[ "$package" = 'org.kujolang.watchtower' && "$code" =~ ^[1-9][0-9]*$ &&
+    "$version" =~ ^[0-9][a-zA-Z0-9._+-]*$ && "$minimum" =~ ^[1-9][0-9]*$ &&
+    "$target" =~ ^[1-9][0-9]*$ ]] || fail 'Unexpected APK package or version metadata.'
+[[ "$permissions" = $'android.permission.CAMERA\nandroid.permission.INTERNET' ]] || fail 'APK declares unexpected permissions.'
+
+printf '{\n  "schema": "watchtower.android-apk/v1",\n  "apk_sha256": "%s",\n  "signer_sha256": "%s",\n  "signature_schemes": [2, 3],\n  "package": "%s",\n  "version_code": %s,\n  "version_name": "%s",\n  "min_sdk": %s,\n  "target_sdk": %s,\n  "permissions": ["android.permission.CAMERA", "android.permission.INTERNET"]\n}\n' \
+    "$digest" "$signer" "$package" "$code" "$version" "$minimum" "$target"
