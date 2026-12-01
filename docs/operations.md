@@ -126,7 +126,7 @@ Binding stays local to the station and its recording volume. To replace a bound 
 | Android | APK built and signing verified. Physical model, performance, sensor orientation, reconnect and offline proof await an authorized handset. |
 | Local MP4 fixture | Verified through FFmpeg ingest, authenticated device protocol, historical playback and H.264 derivative export. |
 | HTTP JPEG snapshots | Adapter accepts explicit private-IP HTTP(S) URLs without redirects. Hardware verification pending. |
-| MJPEG and RTSP | Adapters supplied for operator-authorized private endpoints without embedded credentials. Hardware and authentication variants remain unverified. |
+| MJPEG and RTSP | Authorized private endpoints use separate credential files. Loopback fixtures passed HTTPS MJPEG and anonymous and Digest RTSP video. Physical cameras and broader codec compatibility await testing. |
 | USB or built-in camera | AVFoundation on macOS and V4L2 on Linux adapters supplied. Actual webcam verification pending. |
 | Linux | Ubuntu 24.04 x86-64 passed core source acceptance in an isolated container. The ARM64 native adapter and Kujo runtime passed the same core fixture under QEMU user-mode emulation. Physical V4L2, physical media, and physical ARM64 systems await testing. [Linux verification](linux-source-verification.md) |
 | Windows and iOS | No supported station or camera app in this build. |
