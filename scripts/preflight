@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+require() {
+    local program
+    for program in "$@"; do
+        command -v "$program" >/dev/null || fail "Required executable is unavailable: $program"
+    done
+}
+
+version_at_least() {
+    local label=$1 output=$2 pattern=$3 required_major=$4 required_minor=$5
+    [[ $output =~ $pattern ]] || fail "Could not determine the $label version."
+    local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
+    if (( 10#$major < required_major || (10#$major == required_major && 10#$minor < required_minor) )); then
+        fail "$label $required_major.$required_minor or newer is required."
+    fi
+    printf '%s %s.%s\n' "$label" "$major" "$minor"
+}
+
+if (( $# > 1 )); then
+    fail 'Use scripts/preflight station|android|vision.'
+fi
+os=$(uname -s)
+arch=$(uname -m)
+case "${1:-station}" in
+    station)
+        case "$os" in Darwin|Linux) ;; *) fail 'The station launcher requires macOS or Linux.' ;; esac
+        runtime=${WATCHTOWER_KUJO:-kujo}
+        require "$runtime" go ffmpeg ffprobe openssl
+        kujo_version=$("$runtime" --version) || fail 'Could not run Kujo.'
+        go_version=$(go version) || fail 'Could not run Go.'
+        version_at_least Kujo "$kujo_version" '([0-9]+)\.([0-9]+)' 1 10
+        version_at_least Go "$go_version" 'go([0-9]+)\.([0-9]+)' 1 23
+        encoders=$(ffmpeg -hide_banner -encoders) || fail 'Could not inspect FFmpeg encoders.'
+        for codec in mjpeg libx264; do
+            [[ $encoders =~ [[:space:]]$codec[[:space:]] ]] || fail "FFmpeg encoder is unavailable: $codec"
+        done
+        data=${WATCHTOWER_DATA:-"$PWD/.watchtower"}
+        [[ $data == /* ]] || fail 'WATCHTOWER_DATA must be an absolute path.'
+        volume=$data
+        until [[ -d "$volume" ]]; do volume=$(dirname "$volume"); done
+        printf 'Station platform %s %s\n' "$os" "$arch"
+        if [[ $os == Darwin ]]; then
+            printf 'Logical CPUs %s · RAM bytes %s\n' "$(sysctl -n hw.logicalcpu)" "$(sysctl -n hw.memsize)"
+        else
+            printf 'Logical CPUs %s\n' "$(getconf _NPROCESSORS_ONLN)"
+        fi
+        df -h "$volume"
+        ;;
+    android)
+        require java javac jar keytool zip shasum
+        javac_version=$(javac -version 2>&1) || fail 'Could not run javac. Install JDK 17.'
+        version_at_least JDK "$javac_version" '([0-9]+)\.([0-9]+)' 17 0
+        source scripts/android-toolchain
+        android_toolchain
+        printf 'Android API 35 and build tools available\n'
+        if command -v adb >/dev/null || [[ -x "$sdk/platform-tools/adb" ]]; then
+            printf 'Android platform-tools available\n'
+        else
+            printf 'Install Android platform-tools for supervised USB acceptance\n'
+        fi
+        ;;
+    vision)
+        [[ $os == Darwin ]] || fail 'The Apple Vision adapter requires macOS.'
+        require swiftc xcode-select
+        xcode-select -p >/dev/null || fail 'Install the macOS command-line developer tools.'
+        printf 'Apple Vision build tools available on %s\n' "$arch"
+        ;;
+    *) fail 'Use scripts/preflight station|android|vision.' ;;
+esac

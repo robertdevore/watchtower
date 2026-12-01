@@ -1,0 +1,21 @@
+# Sourced by build-android and preflight.
+
+android_toolchain() {
+    sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-"$HOME/Library/Android/sdk"}}
+    tools=${WATCHTOWER_ANDROID_BUILD_TOOLS:-"$sdk/build-tools/35.0.0"}
+    if [[ ! -x "$tools/aapt2" && -z "${WATCHTOWER_ANDROID_BUILD_TOOLS:-}" && -x "$sdk/build-tools/android-15/aapt2" ]]; then
+        tools="$sdk/build-tools/android-15"
+    fi
+    jar="$sdk/platforms/android-35/android.jar"
+    if [[ ! -r "$jar" ]]; then
+        echo 'Install Android API 35 and set ANDROID_HOME.' >&2
+        return 1
+    fi
+    local program
+    for program in aapt2 d8 zipalign apksigner; do
+        if [[ ! -x "$tools/$program" ]]; then
+            echo "Install Android Build Tools 35.0.0. Missing $program." >&2
+            return 1
+        fi
+    done
+}

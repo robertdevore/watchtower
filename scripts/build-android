@@ -2,16 +2,8 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-"$HOME/Library/Android/sdk"}}
-tools=${WATCHTOWER_ANDROID_BUILD_TOOLS:-"$sdk/build-tools/35.0.0"}
-if [[ ! -x "$tools/aapt2" && -x "$sdk/build-tools/android-15/aapt2" ]]; then
-    tools="$sdk/build-tools/android-15"
-fi
-jar="$sdk/platforms/android-35/android.jar"
-if [[ ! -r "$jar" || ! -x "$tools/aapt2" ]]; then
-    echo 'Install Android API 35 and Build Tools 35.0.0, then set ANDROID_HOME.' >&2
-    exit 1
-fi
+source scripts/android-toolchain
+android_toolchain
 app=apps/android-camera
 mkdir -p build
 work=$(mktemp -d "$PWD/build/android.XXXXXXXX")

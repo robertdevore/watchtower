@@ -7,6 +7,7 @@ A local-first camera station powered by Kujo. Enroll an authorized camera, watch
 Install Kujo 1.10.0, Go 1.23 or newer, Bash, and FFmpeg with `ffprobe` and `libx264`. The device gateway also uses OpenSSL for its local certificate. macOS Intel is the verified development environment.
 
 ```sh
+./watchtower preflight station
 scripts/build-native
 ./watchtower init
 ./watchtower start
@@ -32,6 +33,7 @@ The APK targets Android 35 and requires API 26 or later. The development signing
 
 ## Documentation
 
+- [Installation, upgrades, and distribution](docs/installation.md)
 - [Operator guide and compatibility](docs/operations.md)
 - [Adapter, API and integration contracts](docs/protocol.md)
 - [Camera discovery and connection tests](docs/camera-discovery.md)

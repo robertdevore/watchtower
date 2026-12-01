@@ -20,6 +20,7 @@ case "$command" in
     help|--help|-h)
         cat <<'HELP'
 Watchtower commands
+  preflight [station|android|vision]  Check tools and host capabilities
   init                     Initialize private state and an administrator token
   start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
   token                    Print the local administrator token
@@ -82,6 +83,7 @@ HELP
         ;;
     version) echo 'Watchtower 0.1.0-dev' ;;
     dashboard) printf 'http://127.0.0.1:%s/\n' "$WATCHTOWER_PORT" ;;
+    preflight) exec scripts/preflight "$@" ;;
     init|rotate-admin)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
         if [[ $command == init && $# == 0 ]]; then

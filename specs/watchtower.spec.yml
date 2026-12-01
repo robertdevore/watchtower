@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "The source install provides local dependency and platform preflight checks, a signed development APK build, and instructions for upgrade and rollback."
   - "Optional Relay binds an explicit private listener, checks the approved peer CIDR and TLS host, and serves only camera-scoped viewing to valid viewer grants."
   - "Analyst answers supported natural-language questions locally using authorized camera observations, UTC time ranges, linked recordings and explicit coverage limitations."
   - "Camera discovery requires a confirmed private interface and IPv4 scope. ONVIF metadata inspection requires explicit endpoints and a private credential file. Enrollment stays separate."

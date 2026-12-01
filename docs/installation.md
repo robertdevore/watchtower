@@ -1,0 +1,57 @@
+# Install or upgrade Watchtower
+
+The source build runs a Kujo station, a small native media and TLS adapter, and browser-based Command. Use an unprivileged station account and storage that supports private file modes, file locking, and durable writes. Intel macOS is the verified host. Linux adapter builds are supported by the source and still need an end-to-end platform run. See the [compatibility and operator guide](operations.md#compatibility).
+
+## Station
+
+Install Kujo 1.10.0, Go 1.23 or newer, Bash, OpenSSL, FFmpeg, and ffprobe. FFmpeg must provide MJPEG and `libx264` for the media adapter and clip paths. The first build can fetch the Go dependency pinned by `adapters/native/go.sum`. Prepare the runtime, compiler, sources, and module cache in advance for an offline build. The installed station runs locally without fetching dependencies.
+
+```sh
+./watchtower preflight station
+scripts/build-native
+./watchtower init
+./watchtower start
+```
+
+The preflight reports platform, CPU, disk space, and tool capability without starting a listener. To use a separate local volume, set an absolute `WATCHTOWER_DATA` before initialization and use the same value for subsequent commands. Set `WATCHTOWER_PORT` consistently if using a nondefault management port. Use `./watchtower dashboard` and `./watchtower token` on the workstation to unlock Command. Set the retention window and quota in **Storage & diagnostics** before leaving recording active. The station starts in the foreground and can run under a local service supervisor as the station account. Keep its working checkout and state directory accessible to that account.
+
+For Apple Vision on macOS, run `./watchtower preflight vision`, then `scripts/build-vision` before starting the station. Capture, motion detection, and local playback also work without this adapter. See [local detector setup](detectors.md).
+
+## Android camera
+
+Install JDK 17, Android SDK API 35, Build Tools 35.0.0 and Platform Tools. Install the versioned packages with the official SDK tools and set `ANDROID_HOME` to that SDK. The platform-tools `adb` command is needed for supervised USB installation. [Android SDK package setup](https://developer.android.com/tools/sdkmanager) · [ADB documentation](https://developer.android.com/tools/adb)
+
+```sh
+./watchtower preflight android
+scripts/build-android
+```
+
+The build produces `build/watchtower-camera.apk`, verifies its Android signature, and prints a SHA-256 digest. A private keystore under `build/` signs development builds. Keep the signing identity for updates to existing development installations. Before a distribution release, build with a dedicated production signing identity under operator control and verify its certificate and artifact digest through the release channel. [Android signing guidance](https://developer.android.com/studio/publish/app-signing)
+
+Use the [Android pairing guide](../README.md#pair-android) with a camera you control. The station listens on loopback by default. Opt into the device gateway on the authorized private interface using `WATCHTOWER_LAN`, compare the TLS fingerprint on the station, and approve the new device in Command. The [supervised acceptance procedure](../specs/android-acceptance.md) covers capture, permissions, reconnect and offline operation.
+
+## Upgrade and recovery
+
+Stop the current station. Run a verified offline backup using the current checkout before changing software or migrating storage.
+
+```sh
+./watchtower backup create /absolute/new-backup
+./watchtower backup verify /absolute/new-backup
+```
+
+In the replacement checkout, run preflight and rebuild the native adapter. Use the same private data directory when starting the replacement to apply schema migrations. Check `./watchtower doctor`, test playback, and confirm the enrolled camera and listener settings. For rollback, use the prior checkout to restore its verified backup to a new directory and point that checkout at the restored directory. Keep the current and restored station processes from using the same port. Review restored credentials before reconnecting devices. See [storage and backups](operations.md).
+
+To uninstall, stop the station and any optional Relay process. Remove the source checkout separately from the private data directory, using the recording owner's retention policy. Revoke a retired camera before removing its Android app.
+
+## Distribution and third-party components
+
+| Component | Distribution boundary |
+| --- | --- |
+| Watchtower source | The repository uses [MIT](../LICENSE). The current station distribution is source plus the locally built native executable. |
+| Kujo runtime | Install the version used by the station separately and preserve its upstream license if you distribute it. Kennel can distribute Kujo source packages. A Watchtower package still needs a reviewed install contract for the native executables and Android artifact. [Kujo source](https://github.com/kujolang/kujo) · [Kennel source](https://github.com/kujolang/kennel) |
+| Native adapter | The Go build pins `golang.org/x/sys` v0.30.0, under a BSD-style license. Include its notices when packaging the binary. [Dependency license](https://github.com/golang/sys/blob/v0.30.0/LICENSE) |
+| FFmpeg and codecs | Watchtower invokes the operator's FFmpeg executable. FFmpeg's upstream license varies with build options, and its legal page discusses codec patent considerations. Review the precise FFmpeg build, notices, source obligations, and target jurisdictions before bundling an executable for distribution. [FFmpeg license and legal considerations](https://ffmpeg.org/legal.html) |
+| Apple Vision and imported models | The adapter uses operating-system frameworks. Imported model artifacts have their own license and selected label contract. Keep each package's provenance and license with any distributed model. [Model installation](detectors.md) |
+| Android SDK and development APK | Build with separately installed SDK tools. The development APK is intended for supervised sideloading. Public packaging, production signature verification and device acceptance remain release gates. [Official Android signing guidance](https://developer.android.com/studio/publish/app-signing) |
+
+For the current physical test and publication gates, see the [verification report](verification.md).
