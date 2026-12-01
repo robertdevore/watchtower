@@ -637,25 +637,16 @@ func vision_due(row, limits, zones, detector, at) {
 }
 
 func vision_policy(row, limits, zones) {
-    return sha256(to_json([row["last_inference"],row["zones"],zones,limits["object_model"],limits["object_interval_ms"],limits["object_confidence_percent"]]))
+    mut names := []
+    for zone in zones { names = push(names,zone["name"]) }
+    return sha256(to_json([row["last_inference"],row["zones"],names,limits["object_model"],limits["object_interval_ms"],limits["object_confidence_percent"]]))
 }
 
-func capture_prepare(db, req) {
-    let row := device(db, req)
-    let at := current_timestamp()
-    let rejected := frame_rejection(row, req, at)
-    if rejected != null { return rejected }
-    let limits := settings(db)
-    let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
-    let zones := active_zones(parse_json(row["zones"]), at)
-    let detector := detector_named(detectors,limits["object_model"])
-    mut plan := {"pixels":masks["pixels"],"rotation":int_header(req,"x-watchtower-rotation",0,0,270),"media_policy":media_policy(row)}
-    if vision_due(row,limits,zones,detector,at) {
-        plan["model"] = detector["id"]
-        plan["vision_policy"] = vision_policy(row,limits,zones)
-        if len(masks["analytics"])>len(masks["pixels"]) { plan["analysis"] = masks["analytics"] }
-    }
-    return json(200,plan)
+func capture_plan(row, limits, masks, zones, detector, rotation) {
+    mut plan := {"pixels":masks["pixels"],"rotation":rotation,"media_policy":media_policy(row),
+        "model":detector["id"],"vision_policy":vision_policy(row,limits,zones)}
+    if len(masks["analytics"])>len(masks["pixels"]) { plan["analysis"] = masks["analytics"] }
+    return json(202,plan)
 }
 
 func frame(db, req, prepared) {
@@ -666,6 +657,14 @@ func frame(db, req, prepared) {
     let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
     let rotation := int_header(req, "x-watchtower-rotation", 0, 0, 270)
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
+    let limits := settings(db)
+    let configured := parse_json(row["zones"])
+    let zones := active_zones(configured, now)
+    let selected_detector := detector_named(detectors,limits["object_model"])
+    let due := vision_due(row,limits,zones,selected_detector,now)
+    if prepared == null && due && capture_authorized(req) {
+        return capture_plan(row,limits,masks,zones,selected_detector,rotation)
+    }
     mut bytes := null
     mut normalized := null
     mut input_bytes := 0
@@ -690,9 +689,6 @@ func frame(db, req, prepared) {
             return problem(422,"invalid_prepared_frame")
         }
     }
-    let limits := settings(db)
-    let configured := parse_json(row["zones"])
-    let zones := active_zones(configured, now)
     mut prior := parse_json(row["zone_state"])
     let valid_previous := row["last_grid"] != null && now-row["last_at"]<4000 &&
         normalized["width"] == row["width"] && normalized["height"] == row["height"]
@@ -714,8 +710,6 @@ func frame(db, req, prepared) {
     let jpg := decode_base64(normalized["jpeg"])
     let jpg_size := len(jpg)
     mut inference := {"state": "disabled", "objects": [], "model": ""}
-    let selected_detector := detector_named(detectors,limits["object_model"])
-    let due := vision_due(row,limits,zones,selected_detector,now)
     let scan := due && (prepared == null || field(prepared,"vision_policy","") == vision_policy(row,limits,zones))
     let inference_started := current_timestamp()
     mut inference_elapsed := 0
@@ -798,11 +792,6 @@ func frame(db, req, prepared) {
 
 func accept_frame(req) {
     return connected(func(db, request) { return frame(db,request,null) }, req, true)
-}
-
-func gateway_prepare(req) {
-    if !capture_authorized(req) { return problem(404,"route_unavailable") }
-    return connected(capture_prepare,req,false)
 }
 
 func gateway_commit(req) {
@@ -1814,7 +1803,6 @@ server = server.route("GET", "/v1/health", func(req) {
 })
 server = server.route("POST", "/v1/device/claim", func(req) { return connected(claim, req, true) })
 server = server.route("POST", "/v1/device/status", func(req) { return connected(status, req, false) })
-server = server.route("POST", "/_capture/prepare", gateway_prepare)
 server = server.route("POST", "/_capture/commit", gateway_commit)
 server = server.route_upload("POST", "/v1/device/frame", root + "/spool", max_frame, approve_upload, accept_frame)
 server = server.route("GET", "/_relay/v1/session", scoped_viewer_route(current_session, "", true))

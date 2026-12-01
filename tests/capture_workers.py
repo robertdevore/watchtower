@@ -1,0 +1,151 @@
+"""Exercise the staged gateway's privacy, admission, and policy rechecks."""
+from concurrent.futures import ThreadPoolExecutor
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+from integration import ROOT, fixture, port
+
+
+def verify(root):
+    checkout = root / "checkout"
+    checkout.mkdir()
+    shutil.copytree(ROOT / "src", checkout / "src")
+    shutil.copy2(ROOT / "watchtower", checkout)
+    build = checkout / "build"
+    build.mkdir()
+    (build / "watchtower-native").symlink_to(ROOT / "build" / "watchtower-native")
+    entered, pause = root / "entered", root / "pause"
+    detector = build / "watchtower-vision"
+    detector.write_text(f"""#!{sys.executable}
+import json, pathlib, sys, time
+if sys.argv[1:] == ["--capabilities"]:
+    print(json.dumps({{"architecture":"fixture"}}))
+    sys.exit(0)
+sys.stdin.buffer.read()
+pathlib.Path({str(entered)!r}).touch()
+while pathlib.Path({str(pause)!r}).exists():
+    time.sleep(.01)
+print(json.dumps({{"model":"fixture","detections":[{{"label":"person","confidence":.95,"rect":[200,200,500,500]}}]}}))
+""")
+    detector.chmod(0o700)
+    station = root / "station"
+    core, lan = port(), port()
+    while core == lan:
+        lan = port()
+    env = dict(os.environ, WATCHTOWER_DATA=str(station), WATCHTOWER_PORT=str(core),
+               WATCHTOWER_LAN=f"127.0.0.1:{lan}", WATCHTOWER_FRAME_WORKERS="1")
+    subprocess.run(["./watchtower", "init"], cwd=checkout, env=env, check=True, stdout=subprocess.DEVNULL)
+    service = subprocess.Popen(["./watchtower", "start"], cwd=checkout, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        exercise(checkout, station, service, core, lan, entered, pause)
+    except BaseException:
+        service.terminate()
+        print(service.communicate(timeout=10)[0].decode())
+        raise
+    finally:
+        if service.poll() is None:
+            service.terminate()
+            service.communicate(timeout=10)
+
+
+def exercise(checkout, root, service, core, lan, entered, pause):
+    admin = (root / "admin.token").read_text().strip()
+    tls = None
+
+    def request(path, expected, data=None, token="", gateway=False, extra=None):
+        headers = {"Content-Type": "application/json", **(extra or {})}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        if isinstance(data, dict):
+            data = json.dumps(data).encode()
+        base = f"https://127.0.0.1:{lan}" if gateway else f"http://127.0.0.1:{core}"
+        req = urllib.request.Request(base + path, data=data, headers=headers)
+        try:
+            result = urllib.request.urlopen(req, context=tls if gateway else None, timeout=5)
+        except urllib.error.HTTPError as error:
+            result = error
+        with result:
+            body = result.read()
+            assert result.status == expected, (path, expected, result.status, body[:300])
+            return json.loads(body) if result.headers.get_content_type() == "application/json" else body
+
+    for _ in range(250):
+        assert service.poll() is None
+        try:
+            request("/v1/health", 200)
+            tls = ssl.create_default_context(cafile=str(root / "device.crt"))
+            tls.check_hostname = False
+            break
+        except OSError:
+            time.sleep(.04)
+    else:
+        raise RuntimeError("fixture station did not start")
+
+    ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
+    device = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Capture worker", "source":"fixture"}, gateway=True)
+    key, camera = device["credential"], device["camera_id"]
+    request("/v1/cameras", 200, {"id":camera, "action":"approve"}, admin)
+    request("/v1/cameras", 200, {"id":camera, "mode":"continuous"}, admin)
+    request("/v1/storage", 200, {"object_enabled":1, "object_interval_ms":4000}, admin)
+    for path in ("/_capture/prepare", "/_capture/commit"):
+        request(path, 404, {}, admin, extra={"X-Watchtower-Internal":"0" * 64})
+        request(path, 404, {}, key, gateway=True)
+    jpg = fixture("color=white:s=320x240")
+
+    def upload(seq, code):
+        return request("/v1/device/frame", code, jpg, key, gateway=True, extra={
+            "Content-Type":"image/jpeg", "X-Watchtower-Sequence":str(seq),
+            "X-Watchtower-Captured-At":str(round(time.time()*1000)),
+        })
+
+    def change_during_sample(change, expected):
+        entered.unlink(missing_ok=True)
+        pause.touch()
+        with ThreadPoolExecutor(max_workers=1) as thread:
+            pending = thread.submit(upload, 1, expected)
+            try:
+                deadline = time.monotonic() + 4
+                while not entered.exists():
+                    if pending.done() or time.monotonic() >= deadline:
+                        raise RuntimeError("detector did not reach its gate")
+                    time.sleep(.01)
+                change()
+            finally:
+                pause.unlink(missing_ok=True)
+            return pending.result()
+
+    def change_masks():
+        busy = upload(2, 429)
+        assert busy["error"] == "frame_workers_busy"
+        request("/v1/cameras", 200, {"id":camera, "masks":[[0,0,1000,1000]]}, admin)
+
+    rejected = change_during_sample(change_masks, 429)
+    assert rejected["error"] == "frame_policy_changed"
+    request("/v1/live?camera=" + camera, 404, token=admin)
+    assert not list((root / "media").glob("*.jpg")) and not list((root / "spool").iterdir())
+
+    posted = change_during_sample(lambda: request("/v1/storage", 200, {"object_enabled":0}, admin), 201)
+    assert posted["recorded"]
+    expected = subprocess.run(["./build/watchtower-native", "jpeg", "[[0,0,1000,1000]]", "0"], cwd=checkout,
+                              input=jpg, capture_output=True, check=True)
+    masked = base64.b64decode(json.loads(expected.stdout)["jpeg"])
+    assert request("/v1/live?camera=" + camera, 200, token=admin) == masked and masked != jpg
+    assert not request("/v1/detectors", 200, token=admin)["metrics"]
+    assert not any(row["kind"] == "object" for row in request("/v1/events", 200, token=admin)["events"])
+    assert upload(1, 409)["error"] == "frame_sequence_reused"
+    print("Gateway worker admission, policy rechecks and masked commit passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="watchtower-capture-worker-") as folder:
+        verify(Path(folder))

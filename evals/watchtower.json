@@ -84,6 +84,14 @@
       "timeout_seconds": 10
     },
     {
+      "name": "Bounded LAN capture worker and privacy policy evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "python3 tests/capture_workers.py"
+      },
+      "timeout_seconds": 35
+    },
+    {
       "name": "Offline capture integration",
       "check": "command_succeeds",
       "params": {
