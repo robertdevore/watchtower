@@ -23,6 +23,7 @@
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
 - Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.
 - Improved keyboard focus through Command sign-in, sign-out, and access-token rejection.
+- Added offline recording reconciliation with private batches and receipts for unindexed JPEGs and interrupted writes.
 - Added dedicated recording-volume binding, deferred removal receipts, and retention rollback on failed writes.
 - Added transactional media byte accounting, bounded indexed expiry, and a release checklist with a per-scenario physical receipt.
 - Moved scheduled LAN Vision samples into bounded native workers and revalidated authorization and privacy policy before saving the frame.
