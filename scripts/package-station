@@ -34,7 +34,14 @@ def copy_notices(source, destination):
 def add_dependencies(native, bundle, env):
     goroot = Path(output("go", "env", "GOROOT", cwd=native, env=env))
     notices = bundle / "licenses"
-    copy_notices(goroot, notices / "go")
+    go_notices = notices / "go"
+    if goroot.name == "libexec" and not (goroot / "LICENSE").is_file():
+        # Homebrew installs the top-level license alongside, rather than in, GOROOT.
+        copy_notices(goroot.parent, go_notices)
+        if (goroot / "PATENTS").is_file():
+            (go_notices / "PATENTS").write_bytes((goroot / "PATENTS").read_bytes())
+    else:
+        copy_notices(goroot, go_notices)
     vendor = goroot / "src" / "vendor"
     fields = '{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}'
     dependencies = output("go", "list", "-deps", "-f", fields, ".", cwd=native, env=env)
