@@ -1137,6 +1137,21 @@ func count_alerts(db, req) {
     return json(200, {"unread": unread_alerts(db), "notice": notice})
 }
 
+func alert_webhook_feed(db, req) {
+    let query := req["query"]
+    let since := field(query, "since", "")
+    let after := field(query, "after", "")
+    if since == "" && after == "" {
+        return json(200, {"since": current_timestamp(), "notices": []})
+    }
+    if !regex_match(since, "^[0-9]{1,15}$") || (after != "" && !valid_id(after)) {
+        return problem(400, "invalid_alert_cursor")
+    }
+    let at := to_int(since)
+    let notices := db_query(db, "SELECT id,last_notice FROM alerts WHERE resolved_at IS NULL AND acknowledged_at IS NULL AND last_notice>=? AND (last_notice>? OR (?<>'' AND last_notice=? AND id>?)) ORDER BY last_notice,id LIMIT 16", [at, at, after, at, after])
+    return json(200, {"since": at, "notices": notices})
+}
+
 func list_alerts(db, req) {
     let state := field(req["query"], "state", "active")
     if !contains(["active", "resolved", "all"], state) { return problem(400, "invalid_alert_state") }
@@ -2229,6 +2244,7 @@ server = server.route("POST", "/v1/events/ack", admin_route(acknowledge, true))
 server = server.route("GET", "/v1/evidence", viewer_route(evidence, "exports"))
 server = server.route("POST", "/v1/evidence", admin_route(protect, true))
 server = server.route("GET", "/v1/alerts/count", admin_route(count_alerts, false))
+server = server.route("GET", "/v1/alerts/webhook-feed", admin_route(alert_webhook_feed, false))
 server = server.route("GET", "/v1/alerts", admin_route(list_alerts, false))
 server = server.route("POST", "/v1/alerts", admin_route(update_alert, true))
 server = server.route("GET", "/v1/alert-rules", admin_route(list_alert_rules, false))

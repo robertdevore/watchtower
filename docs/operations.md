@@ -63,6 +63,14 @@ A maintenance window suppresses new notices at the station or for the selected c
 
 On a supported desktop browser, select **Enable desktop alerts** in **Alerts** and grant the browser permission. During that signed-in Command session, the tab checks for new notices about every ten seconds. A desktop alert gives a generic prompt to open Command. Camera names, rule labels, and footage stay in Command. Disable desktop alerts in **Alerts** or sign out to stop them. Browser notification permission and OS notification settings still apply. [Browser notification permissions](https://developer.mozilla.org/en-US/docs/Web/API/Notifications_API)
 
+To forward new unread notices to an approved receiver on the station host, run the optional local webhook process while Watchtower is running.
+
+```sh
+./watchtower alert-webhook http://127.0.0.1:8785/alerts --confirm
+```
+
+Use a literal loopback address and a port separate from Command. The receiver gets a generic JSON message and an opaque `Idempotency-Key` header. Deduplicate retries using that key. The forwarder retries temporary failures while the notice remains active and unread, and stops on permanent refusal. It starts at the current station time and keeps its cursor in memory for the lifetime of the process. Stop it with Ctrl+C.
+
 ## Reports and review briefs
 
 Open **Reports** as an administrator. Choose a report, camera scope, and date range. The default is the latest 24 hours, or seven days for Camera Health. A manual report can cover up to 31 days. The available reports cover daily property activity, camera health, coverage, storage, motion, object detections, zones, infrastructure incidents, evidence verification, and camera performance.

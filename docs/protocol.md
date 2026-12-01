@@ -79,6 +79,8 @@ The shareable diagnostic receipt recommends `review_recording_volume_headroom` a
 
 Administrator access is required. `GET /v1/alerts?state=active|resolved|all` returns up to 100 incidents, newest first. `GET /v1/alerts/count` returns unread count and latest notice metadata. To change an active incident, POST `{"id":"...","action":"acknowledge"}`, `resolve`, or `false_positive` to `/v1/alerts`.
 
+The optional local webhook uses the administrator-only `GET /v1/alerts/webhook-feed`. A request without a cursor returns the current station time in `since`. Subsequent requests use `since` and an optional `after` notice ID to read up to 16 active unread notice cursors, ordered by time and ID. The forwarder sends only `{"schema":"watchtower.alert-notice/v1","message":"Open Command to review a new alert."}` and a stable `Idempotency-Key` to the explicitly approved loopback receiver. Station credentials and notice IDs stay at the station.
+
 `GET /v1/alert-rules` returns rules and supported observation keys. Create a rule with a JSON POST:
 
 ```json

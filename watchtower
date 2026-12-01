@@ -56,6 +56,7 @@ Watchtower commands
   recordings | events     Read recent recordings or events
   acknowledge JSON         Acknowledge an event
   alerts | alert JSON      List, acknowledge, resolve, or mark alerts as false positives
+  alert-webhook URL --confirm  Forward new alert notices to an approved loopback receiver
   alert-rules | alert-rule JSON  Manage alert rules
   alert-windows | alert-window JSON  Manage notification maintenance windows
   evidence ID              Verify a recorded frame
@@ -102,6 +103,13 @@ HELP
     dashboard) printf 'http://127.0.0.1:%s/\n' "$WATCHTOWER_PORT" ;;
     preflight) exec scripts/preflight "$@" ;;
     report-pack) exec scripts/report-pack "$@" ;;
+    alert-webhook)
+        if [[ $# != 2 || "$2" != --confirm ]]; then
+            echo 'Use watchtower alert-webhook LOOPBACK_URL --confirm.' >&2
+            exit 2
+        fi
+        exec build/watchtower-native alert-webhook "$WATCHTOWER_DATA" "$WATCHTOWER_PORT" "$1"
+        ;;
     init|rotate-admin)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
         if [[ $command == init && $# == 0 ]]; then

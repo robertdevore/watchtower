@@ -1,19 +1,23 @@
 """Watchtower loopback and TLS integration using generated JPEGs."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 import base64
 import hashlib
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import runpy
+from queue import Queue
+import select
 import socket
 import sqlite3
 import ssl
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
 import urllib.error
 import urllib.request
@@ -27,6 +31,42 @@ from perimeter import verify_perimeter
 from relay import verify_relay
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@contextmanager
+def webhook_receiver(env):
+    received = Queue()
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(503 if self.server.first else 204)
+            self.server.first = False
+            self.end_headers()
+            received.put((self.path, self.headers.get("Idempotency-Key"),
+                          self.headers.get("Authorization"), json.loads(payload)))
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as listener:
+        listener.first = True
+        thread = Thread(target=listener.serve_forever)
+        thread.start()
+        url = f"http://127.0.0.1:{listener.server_port}/alerts"
+        child = subprocess.Popen(["./watchtower", "alert-webhook", url, "--confirm"], cwd=ROOT,
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            ready, _, _ = select.select([child.stdout], [], [], 10)
+            assert ready and child.stdout.readline().strip() == b"Alert webhook ready"
+            yield received
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            _, errors = child.communicate(timeout=6)
+            listener.shutdown()
+            thread.join()
+            assert child.returncode == 0, errors.decode()
 
 def port():
     with socket.socket() as conn:
@@ -457,6 +497,8 @@ def run(service, root, core, gateway, env, black, motion):
     rule("zone", "Other area notice", selector="Separate room")
     request("/v1/alert-rules", 400, {"kind": "thermal", "label": "Invalid threshold", "threshold": 7}, admin)
     request("/v1/alerts", 401, key=key)
+    request("/v1/alerts/webhook-feed", 401, key=key)
+    request("/v1/alerts/webhook-feed?since=invalid", 400, key=admin)
     request("/v1/cameras", 400, {"id": camera, "masks": [[0, 0, 1001, 400]]}, admin)
     zone = {"name": "Near wall", "rect": [0, 0, 800, 1000], "threshold": 25, "minimum": .08}
     request("/v1/cameras", 400, {"id": camera, "tags": [" Gate ", "Gate"]}, admin)
@@ -471,19 +513,27 @@ def run(service, root, core, gateway, env, black, motion):
     with sqlite3.connect(root / "state.sqlite") as database:
         database.execute("UPDATE cameras SET motion_cells='' WHERE id=?", (camera,))
     time.sleep(.23)
-    start = time.perf_counter()
-    moving = submit(2, motion)
-    duration = time.perf_counter() - start
+    with webhook_receiver(env) as webhook:
+        start = time.perf_counter()
+        moving = submit(2, motion)
+        duration = time.perf_counter() - start
+        observed_headers = {}
+        request("/v1/live?camera=" + camera, 401, response_headers=observed_headers)
+        assert "x-watchtower-frame" not in observed_headers
+        assert request("/v1/live?camera=" + camera, 200, key=admin, response_headers=observed_headers).startswith(b"\xff\xd8")
+        assert observed_headers["x-watchtower-frame"] == moving["id"]
+        deliveries = [webhook.get(timeout=12) for _ in range(4)]
+        assert deliveries[0][1] == deliveries[1][1]
+        assert len({delivery[1] for delivery in deliveries[1:]}) == 3
+        for path, identifier, authorization, payload in deliveries:
+            assert path == "/alerts" and len(identifier) == 64 and authorization is None
+            assert payload == {"schema": "watchtower.alert-notice/v1",
+                               "message": "Open Command to review a new alert."}
     assert moving["recorded"] is True
     with sqlite3.connect(root / "state.sqlite") as database:
         cached, = database.execute("SELECT motion_cells FROM cameras WHERE id=?", (camera,)).fetchone()
         assert json.loads(cached)["Near wall"]
     submit(2, motion, 409)
-    observed_headers = {}
-    request("/v1/live?camera=" + camera, 401, response_headers=observed_headers)
-    assert "x-watchtower-frame" not in observed_headers
-    assert request("/v1/live?camera=" + camera, 200, key=admin, response_headers=observed_headers).startswith(b"\xff\xd8")
-    assert observed_headers["x-watchtower-frame"] == moving["id"]
     recordings = request("/v1/recordings?camera=" + camera, 200, key=admin)["frames"]
     assert len(recordings) == 2, "pre-event frame promotion"
     events = request("/v1/events", 200, key=admin)["events"]
