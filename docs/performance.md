@@ -1,4 +1,4 @@
-# Intel Mac station benchmark
+# Station performance benchmark
 
 Watchtower ran generated 320 × 240 JPEGs through its loopback TLS camera gateway on a MacBookPro16,1 with an Intel Core i7-9750H, 12 logical CPUs, and 16 GiB RAM. The development host ran macOS 26.6.2. Each profile used a fresh private station directory. The workstation was shared with ordinary host processes.
 
@@ -14,6 +14,13 @@ scripts/benchmark-station --seconds 20 --soak-seconds 600 > build/station-benchm
 
 Use `--profile idle|recording|multi_recording|motion|object|combined|soak` to run a subset. Each new receipt records the final gateway snapshot in `station_gateway`, alongside station counters and client acknowledgments. The target rate defaults to two frames per second per camera. Every camera uses authenticated fixture enrollment and bounded one-frame uploads. Late scheduled slots are skipped. Receipts marked `independent_exact_frame` sample live delivery separately from upload with at most one pending view per camera. Samples use the response frame ID and verify the JPEG bytes against the indexed file. Superseded, stale, and skipped busy observations are counted separately. Only exact matches enter the latency distribution. Live timings include upload, station processing, and the matching JPEG download. They exclude physical exposure, camera encoding, browser rendering, and physical network transit.
 
+Linux uses the native station adapter, Python 3, FFmpeg and procps `ps`. The default Linux run covers idle, recording, multi-recording, motion and `capture_soak`. The last profile runs two continuous cameras with motion enabled and uses the same strict cadence and outage/recovery checks as the macOS soak. The `object`, `combined`, and `soak` profiles require Apple Vision. The `capture_soak` profile can also be selected explicitly on macOS for comparable load.
+
+```sh
+scripts/build-native
+scripts/benchmark-station --profile capture_soak --soak-seconds 1200 --require-full-cadence > build/linux-capture-soak.json
+```
+
 The harness checks the device status once after an ambiguous upload response. Per-camera `upload_reconciliations` records the sequence and confirmation outcome. `station_count_matches_confirmations` compares the station count with direct acknowledgments and recovered confirmations together. The harness keeps direct acknowledgment and latency totals separate and preserves the strict transport failure.
 
 Use `--require-full-cadence` for acceptance runs. The benchmark still writes the JSON receipt, then exits unsuccessfully if any scheduled frame was missed or if any expected continuous recording is missing from the station. The `full_cadence_met` field records this result for each profile.
@@ -22,7 +29,7 @@ For long runs, use `--progress-file` with a new filename on persistent storage. 
 
 The receipt's `measurement_failures` field records invalid CPU samples, an active profile with no accepted frames, or a detection profile that produced no required workload signal. The benchmark writes its capture and rejection details before returning failure for these conditions. A timeout or invalid response from a final station measurement preserves the available client and resource data, marks the affected observation unavailable, and fails the command. Unavailable station counts appear as JSON null.
 
-CPU uses the difference between macOS `ps -S` CPU times for the station process tree at the sampling boundaries. A reading of 100% represents one logical CPU. The sum includes exited children accounted for by the parent at each boundary. Peak sampled RSS sums the resident memory of the station processes every two seconds and can count shared pages more than once. Storage growth records changes in logical bytes and allocated filesystem blocks for the temporary station, including media and SQLite. Free and total volume space describe the shared host volume.
+CPU uses the difference between `ps -S` CPU times for the station process tree at the sampling boundaries. A reading of 100% represents one logical CPU. The sum includes exited children accounted for by the parent at each boundary. Peak sampled RSS sums the resident memory of the station processes every two seconds and can count shared pages more than once. Storage growth records changes in logical bytes and allocated filesystem blocks for the temporary station, including media and SQLite. Free and total volume space describe the measured filesystem. [Linux procps process accounting](https://gitlab.com/procps-ng/procps/-/raw/v4.0.4/man/ps.1)
 
 Timed receipts include acknowledgment and offer-delay distributions for each minute. Worker-mode receipts also separate ordinary frames from Vision samples and include gateway and station timing stages. Receipts with `store_prepare` separate parsing, JPEG decode and hashing from connection setup and SQLite write admission in `store_wait`. Older receipts include JSON decode in store wait. Store work ends before the final database commit. Host load snapshots record the one-, five-, and fifteen-minute system load averages at each minute boundary.
 

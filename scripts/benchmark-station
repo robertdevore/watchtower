@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure an isolated Watchtower station on macOS using generated JPEGs."""
+"""Measure an isolated Watchtower station on macOS or Linux using generated JPEGs."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -48,7 +48,9 @@ PROFILES = (
     Profile("object", 1, "object", objects=True),
     Profile("combined", 2, "continuous", motion=True, objects=True),
     Profile("soak", 2, "continuous", motion=True, objects=True),
+    Profile("capture_soak", 2, "continuous", motion=True),
 )
+SOAK_PROFILES = {"soak", "capture_soak"}
 
 
 def command(*args, **options):
@@ -155,6 +157,25 @@ def cpu_seconds(text):
     for index, field in enumerate(reversed((rest if separator else days).split(":"))):
         seconds += 60 ** index * float(field)
     return seconds
+
+
+def host_details(system):
+    details = {"system": system, "architecture": platform.machine(), "logical_cpus": os.cpu_count()}
+    if system == "Darwin":
+        details.update(
+            model=command("sysctl", "-n", "hw.model", capture_output=True, text=True).stdout.strip(),
+            macos=platform.mac_ver()[0],
+            ram_bytes=int(command("sysctl", "-n", "hw.memsize", capture_output=True, text=True).stdout),
+        )
+    else:
+        model = Path("/sys/devices/virtual/dmi/id/product_name")
+        try:
+            product = model.read_text().strip()
+        except OSError:
+            product = None
+        details.update(model=product, linux_kernel=platform.release(),
+                       ram_bytes=os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
+    return details
 
 
 def process_sample(root):
@@ -627,7 +648,7 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps, progress_path
                                       "samples_per_second": round(inference["successes"] / elapsed, 3) if inference else (0 if detectors else None),
                                       "mean_attempt_ms": round(inference["total_ms"] / inference["attempts"], 3) if inference else None},
             }
-            if profile.name == "soak":
+            if profile.name in SOAK_PROFILES:
                 result["all_submissions_accepted"] = sum(item["submitted"] for item in results) == accepted
                 if "_last_accept_at" in results[0]:
                     try:
@@ -654,11 +675,19 @@ def main():
     parser.add_argument("--progress-file", type=Path,
                         help="keep an atomic capture checkpoint in a new file on persistent storage")
     arguments = parser.parse_args()
-    if platform.system() != "Darwin":
-        parser.error("process sampling uses macOS ps -S")
+    system = platform.system()
+    if system not in ("Darwin", "Linux"):
+        parser.error("station benchmarks require macOS or Linux")
     if not (ROOT / "build/watchtower-native").is_file():
         parser.error("build the station with scripts/build-native")
-    profiles = [profile for profile in PROFILES if not arguments.profile or profile.name in arguments.profile]
+    if arguments.profile:
+        profiles = [profile for profile in PROFILES if profile.name in arguments.profile]
+    elif system == "Darwin":
+        profiles = [profile for profile in PROFILES if profile.name != "capture_soak"]
+    else:
+        profiles = [profile for profile in PROFILES if not profile.objects]
+    if system == "Linux" and any(profile.objects for profile in profiles):
+        parser.error("object, combined, and soak use Apple Vision. Use capture_soak on Linux")
     if any(profile.objects for profile in profiles) and not (ROOT / "build/watchtower-vision").is_file():
         parser.error("build the Apple Vision adapter with scripts/build-vision")
     jpeg_pair = [command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", pose, "-frames:v", "1",
@@ -666,10 +695,7 @@ def main():
     report = {"schema": "watchtower.station-benchmark/v1",
               "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "source_commit": command("git", "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip(),
-              "host": {"model": command("sysctl", "-n", "hw.model", capture_output=True, text=True).stdout.strip(),
-                       "macos": platform.mac_ver()[0], "architecture": platform.machine(),
-                       "logical_cpus": os.cpu_count(), "ram_bytes": int(command("sysctl", "-n", "hw.memsize",
-                                                                                 capture_output=True, text=True).stdout)},
+              "host": host_details(system),
               "lan_frame_workers": int(os.environ.get("WATCHTOWER_FRAME_WORKERS") or 0),
               "input": {"kind": "generated fixture over loopback TLS", "width": 320, "height": 240,
                         "jpeg_bytes": [len(jpeg) for jpeg in jpeg_pair]},
@@ -688,7 +714,7 @@ def main():
         })
     with tempfile.TemporaryDirectory(prefix="watchtower-performance-") as temporary:
         for profile in profiles:
-            length = arguments.soak_seconds if profile.name == "soak" else arguments.seconds
+            length = arguments.soak_seconds if profile.name in SOAK_PROFILES else arguments.seconds
             report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair,
                                                        length, arguments.fps, progress_path, report["source_commit"]))
     print(json.dumps(report, indent=2, sort_keys=True))
