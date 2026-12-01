@@ -79,7 +79,7 @@ Example CLI calls:
 
 ## Storage and backup
 
-Set `WATCHTOWER_DATA` to an absolute path owned by the service user. Default is `.watchtower` beside the launcher. Initialize the directory before starting. The default retained-media quota is 1 GiB and retention is seven days. Media is kept separately from the SQLite index. Consider byte quota, metadata, recent-frame storage, SQLite growth, disk free space and export scratch space when planning capacity. Protected footage survives expiration. A 15-second local maintenance task expires media incrementally and emits observed outages for previously active cameras. Physical file removals are queued after the SQLite commit and retried if storage is unavailable.
+Set `WATCHTOWER_DATA` to an absolute path owned by the service user. Default is `.watchtower` beside the launcher. Initialize the directory before starting. The default retained-media quota is 1 GiB and retention is seven days. Media is kept separately from the SQLite index. Consider byte quota, metadata, recent-frame storage, SQLite growth, disk free space and export scratch space when planning capacity. Protected footage survives expiration. A 15-second local maintenance task expires media incrementally and emits observed outages for previously active cameras. Retention commits index changes and queues file removals in the same SQLite transaction. Maintenance removes files in batches of up to 256 and keeps entries queued until unlink succeeds or the original media directory confirms the file is absent.
 
 Stop the station before running manual `backup create` or the offline storage check. Use the [bounded online workflow](workflows.md#scheduled-backup) for scheduled small-station backups. Watchtower locks the data directory so either operation will refuse an active station, even if it is listening on another port. Use absolute paths with an existing parent and a new destination. These commands copy validated state into a private directory before publishing it.
 
@@ -97,7 +97,13 @@ The station migrates pre-index databases to schema 13 on startup. The migration 
 
 Backups contain the administrator token, paired-device credential digests and the station TLS private key, when present. Use an encrypted, access-controlled volume. The station accepts paired devices as of the snapshot. Review any subsequent revocations and rotate credentials as appropriate before re-enabling the LAN listener. Verify a backup before retiring original data. Checksums detect corruption against the manifest; traceability to a trusted archive requires protected storage and custody of the manifest. A hard interruption during export may leave a private `.watchtower-stage-*` directory alongside the destination.
 
-Use a local volume that preserves POSIX ownership and permissions, locks, and directory rename semantics. The backup and restore workflow has been exercised on local macOS storage. External drive, network filesystem, and long-running recovery behavior remain unverified. For upgrades, retain a verified pre-upgrade copy for rollback.
+### Dedicated media volume
+
+Keep the station data directory on permanent local storage. To dedicate a second volume to recordings, stop Watchtower and mount the intended volume directly at `$WATCHTOWER_DATA/media`. Use an owner-accessible local filesystem that supports mode 0700 directories, mode 0600 files, hard links, and file and directory synchronization. Preserve any existing indexed files when moving to the volume.
+
+Run `./watchtower storage-bind --confirm` with that volume mounted. On a new station the volume must be empty. On an existing station binding checks the recording index and file digests first. Starting the station with its bound volume detached keeps Command and the SQLite index available. Capture returns HTTP 507 and retained playback returns HTTP 503 while the bound volume is unavailable. Reconnect the original volume to resume capture and deferred retention. Failed capture does not advance the camera sequence. The Storage & diagnostics view reports a missing or mismatched volume.
+
+Binding stays local to the station and its recording volume. To replace a bound volume, stop Watchtower, make a verified backup, and copy the media directory including its hidden identity file. Mount the copy at the same path and run `storage-check` before starting. Backups and restored stations are portable. Run `storage-bind --confirm` again on a restored station only if it needs a dedicated volume. Use a verified pre-upgrade backup for rollback.
 
 
 ## Compatibility

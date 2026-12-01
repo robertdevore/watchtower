@@ -13,6 +13,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Capture and storage | Passed FFmpeg MP4 ingestion, authenticated synthetic frame upload, freshness expiry and resumed uploads, recording, pre-event promotion, privacy masking and paused-frame isolation. |
 | LAN Vision workers | Passed private-route isolation, bounded worker admission, concurrent management, policy changes during sampling, stored-byte checks, and duplicate sequence rejection using a gated detector fixture. |
 | Backup, restore and reconciliation | Passed an offline database and media round trip, WAL recovery, storage discrepancy reporting, concurrent station exclusion, and tamper refusal on macOS fixtures. |
+| Dedicated recording volume | A portable directory fixture and a detachable APFS image verified capture refusal, retained indexes and pending removals during detachment, mismatch refusal after restart, rollback on a read-only mount, recovery after reattachment, and a verified restore without the binding. |
 | Evidence and playback | Passed historical frame delivery, digest check, protection flag, JPEG plus manifest export, and H.264 clip conversion verified with ffprobe. |
 | Command | Passed camera status, raw JPEG payload accounting, local ingest timing, health and recording charts, event-to-evidence lineage, and layout authorization checks. Chrome exercised sign-in with delayed layouts, panel visibility, ordering and width, saved presets, role-scoped navigation, evidence verification, and synchronized comparison of two synthetic camera tracks. |
 | Alerts | Passed synthetic motion and zone routing, cooldowns, maintenance suppression, severity, health recovery, outage, write fault and daily summary, scope enforcement, and Chrome rule creation. Object and package routing passed deterministic fixture checks. |
@@ -24,11 +25,11 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Peer exchange | Passed authenticated, recipient-bound report and selected JPEG export, tamper rejection, and extraction. The installed Overwatch CLI (643893a) authenticated a synthetic packet used to find a selected camera outage. The installed Citadel CLI (c7fcb2a) imported the exact bundle, raised its classification to the compartment floor, and verified the encrypted original. |
 | Analyst | Passed grounded question interpretation, UTC periods, scope and revocation checks, object and motion citations, and Chrome follow-up and recording review. Detection counts are from stored model observations. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
-| Source installation | Fresh source preflight, Go build from cached dependencies, local startup and doctor passed. The Android toolchain also rebuilt and verified a signed development APK. |
+| Source installation | Fresh source preflight, Go build from cached dependencies, local startup and doctor passed. The native adapter also cross-built for Linux amd64. The Android toolchain also rebuilt and verified a signed development APK. |
 | Android package | Camera capability selection tests passed on JDK 17. The APK was built, aligned and verified with APK Signature Schemes v2 and v3. Manifest permissions are Camera and Internet. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB with verified Platform Tools listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
-| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed all thirteen synthetic and procedure checks. Its artifact manifest verified eight SHA-256 checksums. |
+| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed all fourteen synthetic and procedure checks. Its artifact manifest verified eight SHA-256 checksums. |
 
 The development APK SHA-256 for this build is `8d865e82c9363f4c9094d9495fc991a4c1d13e7e3c2cec40fdfc118ecec214db`. A rebuild may use a different development signing key or zip timestamps.
 
@@ -44,6 +45,6 @@ The [Kujo implementation report](implementation.md) records the component bounda
 
 - Supply the existing command center path to finish the reuse audit. Run the [physical Android procedure](../specs/android-acceptance.md) and record all results.
 - Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Exercise the [camera discovery and profile workflow](camera-discovery.md) with authorized physical cameras. Evaluate remaining interoperability, iOS and WebRTC if those platforms remain in release scope.
-- Complete broader storage and external-volume recovery testing, process isolation, and longer-duration security, privacy and performance testing.
+- Verify recovery on the selected physical removable drive and filesystem. Complete process isolation and longer-duration security, privacy and performance testing.
 - Complete physical Perimeter calibration, one-way camera transport timing, broader inference models, baseline policies, event correlation, broader alert delivery integrations and authorized workflows. Test Relay on the selected private network and measure sustained playback.
 - Add peer-native interpretation of Watchtower reports and richer recording attachments if required for release. Review third-party licenses, production signing and distribution.

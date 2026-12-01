@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "An explicitly bound recording volume keeps its index and pending removals during detachment or mismatch. Failed capture rolls back retention changes, and recovery resumes normal ingest and portable backups."
   - "Scheduled LAN Vision samples use bounded native workers. The station rechecks device authorization, sequence, and pixel privacy policy before saving a prepared frame."
   - "Indexed frame-byte accounting stays consistent through retention, transaction rollback, schema upgrade, and backup pruning."
   - "Intel Mac fixture profiles report process and storage use, ingest and live latency, retained throughput, detection, outage recovery, and missed capture slots with measured workload limits."
