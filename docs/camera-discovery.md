@@ -30,7 +30,9 @@ Run a separate confirmed operation for each address or profile you review. The D
 ./watchtower adapter-enroll rtsp "$RTSP_ENDPOINT" "Driveway" "$ADAPTER_CONFIG"
 ```
 
-The RTSP adapter accepts anonymous RTSP at a private IP and a URI without a query. Snapshot and MJPEG adapters support anonymous HTTP(S) and optional HTTPS Basic authentication. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
+The RTSP adapter accepts anonymous RTSP at a private IP and a URI without a query. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
+
+For HTTPS Digest, add `"auth":"digest"` to the camera credential file. The adapter selects the strongest supported Digest algorithm across separate challenge headers (SHA-512/256, SHA-256, then legacy MD5). Digest applies to GET requests at the configured URL only, requires a trusted certificate valid for the camera IP, and refuses redirects. Set `"auth":"basic"` or omit `auth` for Basic. The `allow_http` setting applies to ONVIF metadata calls only. ONVIF uses WS-Security regardless of this HTTP adapter setting. [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616)
 
 ## Read a Media2 profile
 
@@ -54,4 +56,4 @@ Resolve the selected profile's snapshot URI with the command for its media servi
 ./watchtower adapter-probe snapshot "$SNAPSHOT_ENDPOINT" --confirm
 ```
 
-The lookup reads metadata. The separately confirmed probe fetches and validates one JPEG. For a camera that uses HTTPS Basic credentials for the JPEG endpoint, pass its private credential-file path before `--confirm` in the probe. To begin using a verified snapshot source, enroll it with `adapter-enroll snapshot` and approve it in Command.
+The lookup reads metadata. The separately confirmed probe fetches and validates one JPEG. For a camera that requires Basic or Digest credentials for the JPEG endpoint, pass its private credential-file path before `--confirm` in the probe. To begin using a verified snapshot source, enroll it with `adapter-enroll snapshot` and approve it in Command.

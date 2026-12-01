@@ -31,6 +31,7 @@ const nonceEncoding = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-s
 type cameraLogin struct {
 	Username  string `json:"username"`
 	Password  string `json:"password"`
+	Auth      string `json:"auth"`
 	AllowHTTP bool   `json:"allow_http"`
 }
 
@@ -51,7 +52,8 @@ func readCameraLogin(path string) (cameraLogin, error) {
 	parse := json.NewDecoder(bytes.NewReader(data))
 	parse.DisallowUnknownFields()
 	if parse.Decode(&login) != nil || parse.Decode(new(any)) != io.EOF ||
-		!cleanText(login.Username, 128) || !cleanText(login.Password, 512) {
+		!cleanText(login.Username, 128) || !cleanText(login.Password, 512) ||
+		(login.Auth != "" && login.Auth != "basic" && login.Auth != "digest") {
 		return login, errors.New("invalid camera credential document")
 	}
 	return login, nil
