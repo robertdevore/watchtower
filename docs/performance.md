@@ -62,3 +62,12 @@ An exploratory Kujo 1.10.0 loopback probe ran 2,400 requests against a JSON-only
 The station can run scheduled LAN Vision samples in bounded native workers. The default remains inline processing. Set `WATCHTOWER_FRAME_WORKERS=2` before the benchmark to measure the two-worker configuration on the same checkout.
 
 In the initial ten-minute trial, sending every LAN frame through native preparation produced rejected fixture uploads. In the follow-up at `1ad1a11`, only frames due for Vision used native workers. A fixture client timed out after six seconds waiting for a TLS frame response. Both attempts exited before producing complete benchmark receipts. The host ran other compute-heavy workloads during the follow-up, so the trial cannot identify the cause of the timeout or isolate the throughput effect. The sustained combined-workload gate remains open. The benchmark now records per-camera transport errors, acknowledgment totals and the station's independent accepted count, and writes its receipt before failing transport or recovery checks.
+
+Two subsequent 30-second runs used the same build (`d31c778`) under shared host load. Both offered 120 slots, every submitted upload returned HTTP 201, and station counts matched the acknowledgments.
+
+| Configuration | Retained / slots | Retained FPS | Upload p95 | Live p95 | Vision samples | CPU, one core |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Inline | 83 / 120 | 2.71 | 1,155 ms | 2,498 ms | 14 | 41.8% |
+| Two workers | 102 / 120 | 3.27 | 1,090 ms | 2,072 ms | 16 | 53.1% |
+
+Live p95 reflects 10 and 11 matching samples. The sequential runs show a short-run improvement on this host and leave sustained capacity unverified. [Inline measurement](benchmarks/intel-mac-2026-11-30-combined-inline.json) · [Two-worker measurement](benchmarks/intel-mac-2026-11-30-combined-workers.json)
