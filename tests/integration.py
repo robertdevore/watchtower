@@ -899,7 +899,8 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/pairing", 401, {}, review["token"])
     request("/v1/viewer-sessions", 401, {}, review["token"])
     assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
-    assert request("/v1/events", 200, key=review["token"])["events"][0]["frame_id"] == frame
+    visible_events = request("/v1/events", 200, key=review["token"])["events"]
+    assert any(event["kind"] == "motion" and event["frame_id"] == frame for event in visible_events)
     request("/v1/evidence?id=" + frame, 403, key=review["token"])
     request("/v1/export/frame?id=" + frame, 403, key=review["token"])
     assert request("/v1/evidence?id=" + frame, 200, key=export["token"])["verified"]

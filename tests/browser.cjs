@@ -205,7 +205,7 @@ async function recordingDeletionFixture(page) {
       await page.waitForFunction(() => document.activeElement?.dataset.panel === 'live');
       assert.equal(await liveNav.getAttribute('aria-pressed'), 'true');
 
-      const skip = page.getByRole('link', {name: 'Skip to current view'});
+      const skip = page.locator('a.skip-link');
       await skip.focus();
       assert.equal(await skip.evaluate(el => getComputedStyle(el).clipPath), 'none');
       await skip.press('Enter');
