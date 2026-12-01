@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+from secrets import token_urlsafe
 from queue import Queue
 import select
 import shutil
@@ -163,7 +164,8 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (14,)
+        assert database.execute("PRAGMA user_version").fetchone() == (15,)
+        assert database.execute("SELECT retention_hours FROM cameras WHERE name='Synthetic evaluation'").fetchone() == (72,)
         assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         assert database.execute("SELECT count(*) FROM frames WHERE recorded<>1").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
@@ -198,6 +200,8 @@ os._exit(0)
             DROP TABLE motion_baseline_progress;
             ALTER TABLE cameras DROP COLUMN motion_analysis_after;
             ALTER TABLE cameras DROP COLUMN last_upload;
+            DROP INDEX cameras_retention_override;
+            ALTER TABLE cameras DROP COLUMN retention_hours;
             PRAGMA user_version=12;
         """)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored))
@@ -252,7 +256,8 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (14,)
+            assert database.execute("PRAGMA user_version").fetchone() == (15,)
+            assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         for rejected_token in (evidence["admin"], rotated, recovered):
             rejected = urllib.request.Request(base + "/v1/cameras", headers={"Authorization": "Bearer " + rejected_token})
@@ -273,6 +278,7 @@ os._exit(0)
                     assert response.read() == evidence["bytes"]
                 else:
                     assert json.load(response)["state"] == "active"
+        verify_camera_retention(base, restored, new_admin, evidence["bytes"])
     finally:
         if station_service.poll() is None:
             station_service.terminate()
@@ -332,6 +338,46 @@ os._exit(0)
     decision = json.loads(incomplete.stdout)
     assert incomplete.returncode == 1 and decision["media_before"]["missing"] == 1 and decision["moved"] == []
     print("Offline backup, restore and storage reconciliation passed")
+
+
+def verify_camera_retention(base, restored, token, jpeg):
+    def post(path, fields):
+        request = urllib.request.Request(base + path, data=json.dumps(fields).encode(), headers={
+            "Authorization": "Bearer " + token, "Content-Type": "application/json",
+        })
+        with urllib.request.urlopen(request, timeout=6) as response:
+            return json.load(response)
+
+    with sqlite3.connect(restored / "state.sqlite") as database:
+        cameras = dict(database.execute("SELECT name,id FROM cameras"))
+    short = cameras["Synthetic evaluation"]
+    extended = cameras["File fixture"]
+    inherited = cameras["Media changes fixture"]
+    post("/v1/storage", {"retention_hours": 2})
+    post("/v1/cameras", {"id": short, "retention_hours": 1})
+    post("/v1/cameras", {"id": extended, "retention_hours": 3})
+
+    now = int(time.time() * 1000)
+    digest = hashlib.sha256(jpeg).hexdigest()
+    frames = [(token_urlsafe(16), camera, now - age, protected) for camera, age, protected in
+              [(short, 5400000, 0), (short, 5400000, 1), (inherited, 5400000, 0), (extended, 9000000, 0)]]
+    with sqlite3.connect(restored / "state.sqlite") as database:
+        for frame, camera, timestamp, protected in frames:
+            path = restored / "media" / (frame + ".jpg")
+            path.write_bytes(jpeg)
+            path.chmod(0o600)
+            database.execute("INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,protected,masks) "
+                             "VALUES(?,?,?,?,?,?,1,?,'[]')", (frame, camera, timestamp, timestamp, digest, len(jpeg), protected))
+    assert post("/v1/maintenance", {})["within_quota"]
+    with sqlite3.connect(restored / "state.sqlite") as database:
+        for index, (frame, _, _, _) in enumerate(frames):
+            indexed = database.execute("SELECT 1 FROM frames WHERE id=?", (frame,)).fetchone()
+            path = restored / "media" / (frame + ".jpg")
+            if index == 0:
+                assert indexed is None and not path.exists()
+            else:
+                assert indexed == (1,) and path.read_bytes() == jpeg
+    print("Camera retention expired only the eligible unprotected recording")
 
 
 def verify_backup_rejects_live_camera_state(backup, env, frame_id):
@@ -568,6 +614,13 @@ def run(service, root, core, gateway, env, black, motion):
 
     submit(1, black, 403)
     request("/v1/cameras", 200, {"id": camera, "action": "approve"}, admin)
+    assert request("/v1/cameras", 200, key=admin)["cameras"][0]["retention_hours"] is None
+    assert request("/v1/cameras", 400, {"id": camera, "retention_hours": 0}, admin)["error"] == "invalid_camera_retention"
+    request("/v1/cameras", 200, {"id": camera, "retention_hours": 2}, admin)
+    assert request("/v1/cameras", 200, key=admin)["cameras"][0]["retention_hours"] == 2
+    request("/v1/cameras", 200, {"id": camera, "retention_hours": None}, admin)
+    assert request("/v1/cameras", 200, key=admin)["cameras"][0]["retention_hours"] is None
+    request("/v1/cameras", 200, {"id": camera, "retention_hours": 72}, admin)
 
     # Reject the final configuration statement after earlier updates in the same write transaction.
     with sqlite3.connect(root / "state.sqlite") as database:

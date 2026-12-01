@@ -419,6 +419,11 @@ async function cameras(id) {
     const mode = labeled(config, 'Recording mode', element('select'));
     for (const value of ['off', 'continuous', 'motion', 'object', 'scheduled']) mode.append(element('option', value));
     mode.value = camera.mode;
+    const retention = input(config, 'Camera retention in hours (blank uses station policy)', camera.retention_hours ?? '');
+    retention.type = 'number';
+    retention.min = 1;
+    retention.max = 8760;
+    config.append(element('small', 'Reducing retention can expire existing unprotected recordings.'));
     const start = input(config, 'Schedule opens at hour (UTC)', camera.schedule_start);
     start.type = 'number';
     const end = input(config, 'Schedule closes at hour (UTC)', camera.schedule_end);
@@ -426,7 +431,8 @@ async function cameras(id) {
     const masks = input(config, 'Privacy rectangles (JSON, 0–1000)', camera.masks, 'textarea');
     const zones = input(config, 'Motion zones (JSON)', camera.zones, 'textarea');
     config.append(action('Save camera settings', async () => {
-      await request('cameras', {id: camera.id, name: name.value, group: group.value, tags: JSON.parse(tags.value), mode: mode.value, schedule_start: Number(start.value), schedule_end: Number(end.value), masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
+      if (!retention.reportValidity()) return;
+      await request('cameras', {id: camera.id, name: name.value, group: group.value, tags: JSON.parse(tags.value), mode: mode.value, retention_hours: retention.value === '' ? null : retention.valueAsNumber, schedule_start: Number(start.value), schedule_end: Number(end.value), masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
       await openPanel('cameras');
     }));
     card.append(config);
