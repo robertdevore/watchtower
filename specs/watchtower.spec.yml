@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "Offline indexed recording repair verifies the backup, matches the live index size and digest, and preserves changed bytes and the station database."
   - "Offline reconciliation preserves eligible leftover recording bytes in a private batch and leaves indexed, queued, and unknown entries in place."
   - "An explicitly bound recording volume keeps its index and pending removals during detachment or mismatch. Failed capture rolls back retention changes, and recovery resumes normal ingest and portable backups."
   - "Scheduled LAN Vision samples use bounded native workers. The station rechecks device authorization, sequence, and pixel privacy policy before saving a prepared frame."
