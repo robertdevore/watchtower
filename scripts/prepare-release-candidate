@@ -78,24 +78,29 @@ def android_artifacts(scratch, candidate, commit):
     apk = source / "build/watchtower-camera.apk"
     sideload = source / "build/watchtower-camera-sideload.zip"
     receipt = json.loads(output("scripts/verify-android-apk", apk, cwd=source))
-    license_text = (source / "LICENSE").read_bytes()
+    notices = {"LICENSE": (source / "LICENSE").read_bytes(),
+               "LICENSE-R8": (source / "apps/android-camera/LICENSE-R8").read_bytes()}
     with zipfile.ZipFile(apk) as application:
-        if application.namelist().count("assets/LICENSE") != 1 or application.read("assets/LICENSE") != license_text:
-            raise RuntimeError("Signed APK is missing the exact Watchtower license")
+        for name, content in notices.items():
+            path = f"assets/{name}"
+            if application.namelist().count(path) != 1 or application.read(path) != content:
+                raise RuntimeError(f"Signed APK notice differs from the selected source: {name}")
     with zipfile.ZipFile(sideload) as distribution:
-        expected = ["INSTALL.md", "LICENSE", "verification.json", apk.name]
+        expected = sorted(["INSTALL.md", "verification.json", apk.name, *notices])
         if sorted(distribution.namelist()) != expected:
             raise RuntimeError("Unexpected Android sideload archive contents")
         if distribution.read(apk.name) != apk.read_bytes():
             raise RuntimeError("Sideload APK does not match the signed standalone APK")
-        if distribution.read("LICENSE") != license_text:
-            raise RuntimeError("Sideload license differs from the committed Watchtower license")
+        for name, content in notices.items():
+            if distribution.read(name) != content:
+                raise RuntimeError(f"Sideload notice differs from the selected source: {name}")
         if json.loads(distribution.read("verification.json")) != receipt:
             raise RuntimeError("Sideload metadata does not match the verified APK")
     for path in (apk, sideload):
         shutil.copyfile(path, candidate / path.name)
     return {"apk": apk.name, "sideload": sideload.name, "signing": "development",
-            "license_sha256": sha256(license_text).hexdigest(), **receipt}
+            "notice_sha256": {name: sha256(content).hexdigest() for name, content in notices.items()},
+            **receipt}
 
 
 def main():

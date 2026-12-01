@@ -15,6 +15,7 @@ java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.CameraT
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
 cp LICENSE "$work/assets/LICENSE"
+cp "$app/LICENSE-R8" "$work/assets/LICENSE-R8"
 "$tools/aapt2" link -I "$jar" --manifest "$app/AndroidManifest.xml" -A "$work/assets" -o "$work/unsigned.apk"
 (cd "$work/dex" && zip -q "$work/unsigned.apk" classes.dex)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
@@ -28,7 +29,8 @@ mv "$work/watchtower-camera.apk" "$work/sideload/watchtower-camera.apk"
 scripts/verify-android-apk "$work/sideload/watchtower-camera.apk" > "$work/sideload/verification.json"
 cp "$app/SIDELOAD.md" "$work/sideload/INSTALL.md"
 cp LICENSE "$work/sideload/LICENSE"
-(cd "$work/sideload" && zip -q -X "$work/watchtower-camera-sideload.zip" watchtower-camera.apk verification.json INSTALL.md LICENSE)
+cp "$app/LICENSE-R8" "$work/sideload/LICENSE-R8"
+(cd "$work/sideload" && zip -q -X "$work/watchtower-camera-sideload.zip" watchtower-camera.apk verification.json INSTALL.md LICENSE LICENSE-R8)
 mv "$work/sideload/watchtower-camera.apk" build/watchtower-camera.apk
 mv "$work/watchtower-camera-sideload.zip" build/watchtower-camera-sideload.zip
 shasum -a 256 build/watchtower-camera.apk
