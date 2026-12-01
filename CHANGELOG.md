@@ -19,6 +19,7 @@
 - Added polygon camera regions, analytic and pixel exclusion, zone schedules and recording rules, calibration metrics, and aggregate presence transitions.
 - Added offline Core ML detector installation, fingerprinted versions, private model selection, and inference diagnostics.
 - Added confirmed ONVIF discovery, camera tags, adapter capability and connection checks, and local camera authentication.
+- Added a dedicated Android capture screen with display dimming, measured acknowledgments, and camera-capability checks for manual tuning.
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
 - Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.
 - Improved keyboard focus through Command sign-in, sign-out, and access-token rejection.

@@ -26,7 +26,7 @@ Install JDK 17, Android SDK API 35, Build Tools 35.0.0 and Platform Tools. Insta
 scripts/build-android
 ```
 
-The build produces `build/watchtower-camera.apk`, verifies its Android signature, and prints a SHA-256 digest. A private keystore under `build/` signs development builds. Keep the signing identity for updates to existing development installations. Before a distribution release, build with a dedicated production signing identity under operator control and verify its certificate and artifact digest through the release channel. [Android signing guidance](https://developer.android.com/studio/publish/app-signing)
+The build runs the camera capability selection tests on the JDK, produces `build/watchtower-camera.apk`, verifies its Android signature, and prints a SHA-256 digest. A private keystore under `build/` signs development builds. Keep the signing identity for updates to existing development installations. Before a distribution release, build with a dedicated production signing identity under operator control and verify its certificate and artifact digest through the release channel. [Android signing guidance](https://developer.android.com/studio/publish/app-signing)
 
 Use the [Android pairing guide](../README.md#pair-android) with a camera you control. The station listens on loopback by default. Opt into the device gateway on the authorized private interface using `WATCHTOWER_LAN`, compare the TLS fingerprint on the station, and approve the new device in Command. The [supervised acceptance procedure](../specs/android-acceptance.md) covers capture, permissions, reconnect and offline operation.
 

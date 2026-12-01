@@ -25,12 +25,12 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Analyst | Passed grounded question interpretation, UTC periods, scope and revocation checks, object and motion citations, and Chrome follow-up and recording review. Detection counts are from stored model observations. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
 | Source installation | Fresh source preflight, Go build from cached dependencies, local startup and doctor passed. The Android toolchain also rebuilt and verified a signed development APK. |
-| Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
+| Android package | Camera capability selection tests passed on JDK 17. The APK was built, aligned and verified with APK Signature Schemes v2 and v3. Manifest permissions are Camera and Internet. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB with verified Platform Tools listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
 | Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed all thirteen synthetic and procedure checks. Its artifact manifest verified eight SHA-256 checksums. |
 
-The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9f5da53a4d77cc5d12e370b2d8531504`. A rebuild may use a different development signing key or zip timestamps.
+The development APK SHA-256 for this build is `8d865e82c9363f4c9094d9495fc991a4c1d13e7e3c2cec40fdfc118ecec214db`. A rebuild may use a different development signing key or zip timestamps.
 
 ## Measurements
 

@@ -24,6 +24,7 @@ acceptance_criteria:
   - "Motion and object observations remain distinguishable from findings and fixture footage."
   - "The device credential and management interface stay separate."
   - "A local owner can recover or rotate the administrator credential under the offline station lock, and retired administrator tokens fail after restart."
+  - "The Android capture screen keeps Stop available and reports pairing, station, JPEG format, upload acknowledgment rate, and available power and thermal status. The display dimming override is cleared when capture stops."
   - "A physical Android phone completes every scenario in specs/android-acceptance.md before release."
 human_approval_points:
   - "Authorize USB debugging and install the APK on the operator's available device."
