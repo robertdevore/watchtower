@@ -124,6 +124,7 @@ def verify(root, mounted):
 
     def assert_filesystem(readonly):
         summary = status()
+        assert summary["gateway"] == {"state":"disabled"}
         disk = summary["media_filesystem"]
         blocks = os.statvfs(media)
         assert summary["media_available"] and disk["read_only"] is readonly

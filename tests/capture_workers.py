@@ -94,6 +94,8 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
     device = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Capture worker", "source":"fixture"}, gateway=True)
     key, camera = device["credential"], device["camera_id"]
+    request("/v1/diagnostics", 404, token=key, gateway=True)
+    request("/v1/diagnostics", 401, token=key)
     request("/v1/cameras", 200, {"id":camera, "action":"approve"}, admin)
     request("/v1/cameras", 200, {"id":camera, "mode":"continuous"}, admin)
     request("/v1/storage", 200, {"object_enabled":1, "object_interval_ms":4000}, admin)
@@ -128,6 +130,11 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     def change_masks():
         busy = upload(2, 429)
         assert busy["error"] == "frame_workers_busy"
+        snapshot = request("/v1/diagnostics", 200, token=admin)["gateway"]
+        assert set(snapshot) == {"state", "ingress", "vision_workers", "upstream_errors"}
+        assert snapshot["state"] == "online" and snapshot["upstream_errors"] == 0
+        assert snapshot["ingress"]["capacity"] == 8 and snapshot["ingress"]["in_flight"] >= 1
+        assert snapshot["vision_workers"] == {"capacity":1,"in_flight":1,"busy_responses":1,"sampled":0,"failed":0}
         request("/v1/cameras", 200, {"id":camera, "masks":[[0,0,1000,1000]]}, admin)
 
     rejected, _ = change_during_sample(change_masks, 429)
@@ -162,6 +169,8 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         "Content-Type":"image/jpeg", "X-Watchtower-Sequence":"1", "X-Watchtower-Rotation":"90",
     })
     assert entered.exists()
+    workers = request("/v1/diagnostics", 200, token=admin)["gateway"]["vision_workers"]
+    assert workers["sampled"] >= 1 and workers["busy_responses"] == 1
     print("Gateway worker admission, receipt time, policy rechecks and masked commit passed")
 
 

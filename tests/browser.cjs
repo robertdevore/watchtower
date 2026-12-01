@@ -167,6 +167,7 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await page.getByText(/^Recording filesystem ·/).waitFor();
     await page.getByText(/^Station peak resident memory ·/).waitFor();
     await page.getByText(/^Station CPU since start ·/).waitFor();
+    await page.getByText(/^LAN gateway ·/).waitFor();
     const inference = page.getByLabel('Inference interval (ms)');
     await inference.fill('9000');
     const savedPolicy = page.waitForResponse(response =>
