@@ -200,8 +200,14 @@ async function desktopAlertFixture(page) {
       await page.getByLabel('Upstream camera').selectOption({label: 'Synthetic evaluation'});
       await page.getByLabel('Dependent camera').selectOption({label: 'File fixture'});
       await page.getByRole('button', {name: 'Apply correlation group'}).click();
+      const groups = page.getByText('Event correlation groups', {exact: true});
+      const previousGroups = await groups.elementHandle();
+      const savedProperty = page.waitForResponse(response =>
+        response.url().endsWith('/v1/properties') && response.request().method() === 'POST');
       await page.getByRole('button', {name: 'Save property'}).click();
-      await page.getByText('Event correlation groups', {exact: true}).click();
+      assert.equal((await savedProperty).status(), 200);
+      await previousGroups.waitForElementState('hidden');
+      await groups.click();
       await page.getByRole('button', {name: 'Edit PoE dependency'}).waitFor();
       assert.deepEqual(unexpected, []);
       process.stdout.write('Browser synchronized playback and finding evidence passed\n');
