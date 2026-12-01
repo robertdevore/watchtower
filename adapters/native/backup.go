@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const backupSchema = "watchtower.backup/v1"
@@ -90,10 +92,15 @@ func receive(source, destination string, limit int64) (receipt, error) {
 		return receipt{}, err
 	}
 	defer input.Close()
+	return receiveFile(input, destination, limit)
+}
+
+func receiveFile(input *os.File, destination string, limit int64) (receipt, error) {
 	hash := sha256.New()
 	var output io.Writer = hash
 	var file *os.File
 	if destination != "" {
+		var err error
 		file, err = os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
 			return receipt{}, err
@@ -165,14 +172,18 @@ func validDigest(value string) bool {
 	return len(value) == 64 && err == nil && strings.ToLower(value) == value
 }
 
-func traverseDirectory(path string, visit func(os.DirEntry)) error {
+func traverseDirectory(path string, visit func(string)) error {
 	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
+	return visitDirectory(dir, visit)
+}
+
+func visitDirectory(dir *os.File, visit func(string)) error {
 	for {
-		entries, err := dir.ReadDir(512)
+		entries, err := dir.Readdirnames(512)
 		for _, entry := range entries {
 			visit(entry)
 		}
@@ -185,13 +196,24 @@ func traverseDirectory(path string, visit func(os.DirEntry)) error {
 	}
 }
 
+func receiveRecording(media *os.File, name, destination string, limit int64) (receipt, error) {
+	fd, err := unix.Openat(int(media.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return receipt{}, err
+	}
+	input := os.NewFile(uintptr(fd), name)
+	defer input.Close()
+	info, err := input.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return receipt{}, errors.New("expected a private regular recording")
+	}
+	return receiveFile(input, destination, limit)
+}
+
 // walkMedia compares the database index against the volume. Copy and verify
 // modes abort on any changed or missing referenced image.
-func walkMedia(ctx context.Context, runtime, action, database, media, target string, allowExtras bool, maxBytes int64, bound bool) (storageReport, error) {
+func walkMedia(ctx context.Context, runtime, action, database string, media *os.File, target string, allowExtras bool, maxBytes int64, bound bool) (storageReport, error) {
 	report := storageReport{Sample: []string{}}
-	if err := privateDirectory(media); err != nil {
-		return report, err
-	}
 	if target != "" {
 		if err := os.Mkdir(target, 0700); err != nil {
 			return report, err
@@ -229,7 +251,7 @@ func walkMedia(ctx context.Context, runtime, action, database, media, target str
 		if target != "" {
 			destination = filepath.Join(target, name)
 		}
-		actual, err := receive(filepath.Join(media, name), destination, entry.Bytes)
+		actual, err := receiveRecording(media, name, destination, entry.Bytes)
 		if err == nil && actual == (receipt{Bytes: entry.Bytes, Digest: entry.Digest}) {
 			report.Verified++
 			return nil
@@ -249,20 +271,26 @@ func walkMedia(ctx context.Context, runtime, action, database, media, target str
 		return report, err
 	}
 	var count int64
-	err = traverseDirectory(media, func(entry os.DirEntry) {
-		if station && bound && entry.Name() == mediaMarkerName {
+	err = visitDirectory(media, func(name string) {
+		if station && bound && name == mediaMarkerName {
 			return
 		}
 		count++
 		if station {
-			name := entry.Name()
-			if name == recoveryDirectory && privateRecoveryDirectory(entry) {
+			var info unix.Stat_t
+			if unix.Fstatat(int(media.Fd()), name, &info, unix.AT_SYMLINK_NOFOLLOW) != nil {
+				report.Unknown++
 				return
 			}
+			mode := info.Mode & (unix.S_IFMT | 0777)
+			if name == recoveryDirectory && mode == unix.S_IFDIR|0700 {
+				return
+			}
+			regular := mode&unix.S_IFMT == unix.S_IFREG
 			id := strings.TrimSuffix(name, ".jpg")
-			if entry.Type().IsRegular() && interruptedRecording.MatchString(name) {
+			if regular && interruptedRecording.MatchString(name) {
 				report.Interrupted++
-			} else if !entry.Type().IsRegular() || id+".jpg" != name || !frameID.MatchString(id) {
+			} else if !regular || id+".jpg" != name || !frameID.MatchString(id) {
 				report.Unknown++
 				return
 			} else if _, exists := known[name]; !exists {
@@ -271,7 +299,7 @@ func walkMedia(ctx context.Context, runtime, action, database, media, target str
 			} else {
 				return
 			}
-			if len(report.leftovers) < recoveryBatchLimit && recoverableEntry(entry) {
+			if len(report.leftovers) < recoveryBatchLimit && mode == unix.S_IFREG|0600 && info.Size <= maxFrame {
 				report.leftovers = append(report.leftovers, name)
 			}
 		}
@@ -306,7 +334,7 @@ func loadManifest(root string) (backupManifest, error) {
 		return manifest, errors.New("invalid backup manifest")
 	}
 	count := 0
-	if err := traverseDirectory(root, func(os.DirEntry) { count++ }); err != nil || count != len(manifest.Files)+2 {
+	if err := traverseDirectory(root, func(string) { count++ }); err != nil || count != len(manifest.Files)+2 {
 		return manifest, errors.New("unexpected entries in backup")
 	}
 	for name, sum := range manifest.Files {
@@ -359,7 +387,16 @@ func readBackup(runtime, root, stage string) (storageReport, error) {
 	if err := verifyCredentials(databaseRoot, manifest.Files); err != nil {
 		return storageReport{}, err
 	}
-	return walkMedia(context.Background(), runtime, "backup-index", filepath.Join(databaseRoot, databaseName), filepath.Join(root, "media"), target, false, 0, false)
+	media, err := openMedia(root, "")
+	if err != nil {
+		return storageReport{}, err
+	}
+	defer media.Close()
+	report, err := walkMedia(context.Background(), runtime, "backup-index", filepath.Join(databaseRoot, databaseName), media, target, false, 0, false)
+	if err != nil {
+		return report, err
+	}
+	return report, confirmMedia(root, "", media)
 }
 
 func stageBackup(source, destination string) (string, error) {
@@ -420,9 +457,15 @@ func stationDatabase(root string) (string, error) {
 }
 
 func createBackup(ctx context.Context, runtime, root, stage string, maxBytes int64) (storageReport, error) {
-	if _, err := validateMedia(root); err != nil {
+	expected, err := mediaBinding(root)
+	if err != nil {
 		return storageReport{}, err
 	}
+	media, err := openMedia(root, expected)
+	if err != nil {
+		return storageReport{}, err
+	}
+	defer media.Close()
 	database, err := stationDatabase(root)
 	if err != nil {
 		return storageReport{}, err
@@ -467,11 +510,11 @@ func createBackup(ctx context.Context, runtime, root, stage string, maxBytes int
 			return storageReport{}, errors.New("scheduled backup database byte limit exceeded")
 		}
 	}
-	report, err := walkMedia(ctx, runtime, "backup-index", snapshot, filepath.Join(root, "media"), filepath.Join(stage, "media"), true, mediaLimit, false)
+	report, err := walkMedia(ctx, runtime, "backup-index", snapshot, media, filepath.Join(stage, "media"), true, mediaLimit, false)
 	if err != nil {
 		return report, err
 	}
-	if _, err := validateMedia(root); err != nil {
+	if err := confirmMedia(root, expected, media); err != nil {
 		return report, err
 	}
 	encoded, err := json.Marshal(manifest)
@@ -547,19 +590,24 @@ func backupCommand(runtime, action, root, destination string) error {
 		defer lock.Close()
 	}
 	if action == "audit" {
-		expected, err := validateMedia(root)
+		expected, err := mediaBinding(root)
 		if err != nil {
 			return err
 		}
+		media, err := openMedia(root, expected)
+		if err != nil {
+			return err
+		}
+		defer media.Close()
 		database, err := stationDatabase(root)
 		if err != nil {
 			return err
 		}
-		report, err := walkMedia(context.Background(), runtime, "station-index", database, filepath.Join(root, "media"), "", false, 0, expected != "")
+		report, err := walkMedia(context.Background(), runtime, "station-index", database, media, "", false, 0, expected != "")
 		if err != nil {
 			return err
 		}
-		if _, err := validateMedia(root); err != nil {
+		if err := confirmMedia(root, expected, media); err != nil {
 			return err
 		}
 		healthy := report.healthy()

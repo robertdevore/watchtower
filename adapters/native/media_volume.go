@@ -97,16 +97,25 @@ func openMedia(root, expected string) (*os.File, error) {
 	return directory, nil
 }
 
-func validateMedia(root string) (string, error) {
-	expected, err := mediaBinding(root)
+func confirmMedia(root, expected string, original *os.File) error {
+	binding, err := mediaBinding(root)
 	if err != nil {
-		return "", err
+		return err
+	}
+	if binding != expected {
+		return errors.New("recording volume binding changed during operation")
 	}
 	directory, err := openMedia(root, expected)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return expected, directory.Close()
+	defer directory.Close()
+	before, beforeErr := original.Stat()
+	after, afterErr := directory.Stat()
+	if beforeErr != nil || afterErr != nil || !os.SameFile(before, after) {
+		return errors.New("recording volume changed during operation")
+	}
+	return nil
 }
 
 func bindMedia(runtime, root string) error {
@@ -132,7 +141,6 @@ func bindMedia(runtime, root string) error {
 	if expected != "" {
 		return nil
 	}
-	media := filepath.Join(root, "media")
 	database, err := stationDatabase(root)
 	if err != nil {
 		if _, missing := os.Lstat(filepath.Join(root, databaseName)); !errors.Is(missing, os.ErrNotExist) {
@@ -142,13 +150,16 @@ func bindMedia(runtime, root string) error {
 			return errors.New("a new recording volume must be empty")
 		}
 	} else {
-		report, err := walkMedia(context.Background(), runtime, "station-index", database, media, "", false, 0, false)
+		report, err := walkMedia(context.Background(), runtime, "station-index", database, directory, "", false, 0, false)
 		if err != nil {
 			return err
 		}
 		if !report.healthy() {
 			return errors.New("recording volume discrepancies must be reconciled before binding")
 		}
+	}
+	if err := confirmMedia(root, expected, directory); err != nil {
+		return err
 	}
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil {

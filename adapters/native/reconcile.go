@@ -27,16 +27,6 @@ type recoveryReport struct {
 	Unresolved int64         `json:"unresolved"`
 }
 
-func privateRecoveryDirectory(entry os.DirEntry) bool {
-	info, err := entry.Info()
-	return err == nil && info.IsDir() && info.Mode().Perm() == 0700
-}
-
-func recoverableEntry(entry os.DirEntry) bool {
-	info, err := entry.Info()
-	return err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0600 && info.Size() <= maxFrame
-}
-
 func recoveryDirectoryAt(parent int, name string) (*os.File, error) {
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -119,19 +109,12 @@ func reconcileMedia(runtime, root string, output io.Writer) error {
 		return err
 	}
 	defer media.Close()
-	before, err := walkMedia(context.Background(), runtime, "station-index", database, media.Name(), "", false, 0, expected != "")
+	before, err := walkMedia(context.Background(), runtime, "station-index", database, media, "", false, 0, expected != "")
 	if err != nil {
 		return err
 	}
-	current, err := openMedia(root, expected)
-	if err != nil {
+	if err := confirmMedia(root, expected, media); err != nil {
 		return err
-	}
-	defer current.Close()
-	originalInfo, origErr := media.Stat()
-	currentInfo, curErr := current.Stat()
-	if origErr != nil || curErr != nil || !os.SameFile(originalInfo, currentInfo) {
-		return errors.New("recording volume changed during reconciliation")
 	}
 	report := recoveryReport{Schema: "watchtower.storage-reconcile/v1", Before: before, Moved: []string{}}
 	var operationErr error
