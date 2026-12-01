@@ -23,8 +23,9 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Peer exchange | Passed authenticated, recipient-bound report and selected JPEG export, tamper rejection, and extraction. The installed Overwatch CLI (643893a) authenticated a synthetic packet used to find a selected camera outage. The installed Citadel CLI (c7fcb2a) imported the exact bundle, raised its classification to the compartment floor, and verified the encrypted original. |
 | Analyst | Passed grounded question interpretation, UTC periods, scope and revocation checks, object and motion citations, and Chrome follow-up and recording review. Detection counts are from stored model observations. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
+| Source installation | Fresh source preflight, Go build from cached dependencies, local startup and doctor passed. The Android toolchain also rebuilt and verified a signed development APK. |
 | Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
-| Physical Android | Pending. ADB listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
+| Physical Android | Pending. ADB with verified Platform Tools listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
 | Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its eleven synthetic and procedure checks. |
 
@@ -32,13 +33,11 @@ The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9
 
 ## Measurements
 
-Host is a 16 GiB Intel MacBookPro16,1. In one Chrome-enabled synthetic integration run, one 320 × 240 frame traveled from the test client through the loopback TLS gateway, Kujo normalization and SQLite recording in **172.4 ms** wall time. Two file-backed demo cameras reached fresh status within **4.774 seconds** from launching the demo, including fixture generation and enrollment. These are fixture observations from this workstation. Physical-network latency, idle CPU, sustained throughput, inference accuracy and long-run reliability remain unmeasured.
+The [Intel Mac benchmark](performance.md) records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. These runs use generated input. Physical-camera latency and published capacity limits remain open.
 
 ## Source composition
 
-Physical line counts include comments and blank lines and separate by source language. At source commit `ad2136c`, Kujo had 894 lines, including deterministic tests. Go had 706, Java 600, Swift 52, Bash 227, SQL 14, JavaScript 544 including the browser workflow, Python 210 for test orchestration, CSS 51 and HTML 30.
-
-Kujo owns data and application policy. Go supplies TLS and media adapters, Java supplies Android capture and pairing, Swift accesses system inference, and FFmpeg performs media conversions. VideoOps and the source ecosystem informed interface choices, with no dependency on a render factory. The checks use Spec, Eval and RunLedger. The device HTTP API and adapter configuration are documented without a separate SDK package.
+The [Kujo implementation report](implementation.md) records the component boundaries, integration decisions, and measured source counts at the current documentation baseline.
 
 ## Remaining release gates
 

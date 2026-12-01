@@ -20,4 +20,5 @@
 - Added offline Core ML detector installation, fingerprinted versions, private model selection, and inference diagnostics.
 - Added confirmed ONVIF discovery, camera tags, adapter capability and connection checks, and local camera authentication.
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
+- Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

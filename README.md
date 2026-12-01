@@ -45,5 +45,7 @@ The APK targets Android 35 and requires API 26 or later. The development signing
 - [Perimeter camera regions](docs/perimeter.md)
 - [Local object detectors](docs/detectors.md)
 - [Kujo and existing system audit](docs/audit.md)
+- [Implementation report and measured source composition](docs/implementation.md)
+- [Intel Mac performance benchmarks](docs/performance.md)
 - [Threat model](docs/threat-model.md)
 - [Verification and release status](docs/verification.md)

@@ -1,0 +1,157 @@
+{
+  "host": {
+    "architecture": "x86_64",
+    "logical_cpus": 12,
+    "macos": "26.6.2",
+    "model": "MacBookPro16,1",
+    "ram_bytes": 17179869184
+  },
+  "input": {
+    "height": 240,
+    "jpeg_bytes": [
+      671,
+      950
+    ],
+    "kind": "generated fixture over loopback TLS",
+    "width": 320
+  },
+  "measured_at": "2026-12-01T01:11:11+00:00",
+  "profiles": [
+    {
+      "accepted_frames_per_second": 2.887,
+      "cameras": 2,
+      "capture": [
+        {
+          "accepted": 867,
+          "accepted_per_minute": {
+            "0": 116,
+            "1": 117,
+            "2": 96,
+            "3": 93,
+            "4": 76,
+            "5": 75,
+            "6": 80,
+            "7": 76,
+            "8": 73,
+            "9": 65
+          },
+          "planned": 1200,
+          "recording_acks": 867,
+          "replies": {
+            "201": 867
+          },
+          "skipped": 333,
+          "submitted": 867
+        },
+        {
+          "accepted": 868,
+          "accepted_per_minute": {
+            "0": 118,
+            "1": 116,
+            "2": 95,
+            "3": 94,
+            "4": 76,
+            "5": 75,
+            "6": 79,
+            "7": 76,
+            "8": 73,
+            "9": 66
+          },
+          "planned": 1200,
+          "recording_acks": 868,
+          "replies": {
+            "201": 868
+          },
+          "skipped": 332,
+          "submitted": 868
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 2072.399,
+        "p50": 873.497,
+        "p95": 1636.224,
+        "samples": 174
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 1737.305,
+        "p50": 592.964,
+        "p95": 1167.188,
+        "samples": 1735
+      },
+      "configured_seconds": 600,
+      "cpu_seconds": 342.4,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 3590705152,
+      "filesystem_free_before_bytes": 3875491840,
+      "init_ms": 184.458,
+      "mean_cpu_percent_of_one_core": 56.98,
+      "media_index_bytes": 3574955,
+      "motion": true,
+      "motion_events": 325,
+      "object_detections": 0,
+      "objects": true,
+      "observed_seconds": 600.871,
+      "profile": "soak",
+      "reconnection": {
+        "last_ack_to_reconnect_start_ms": 12340.981,
+        "last_ack_to_stale_sample_ms": 3868.879,
+        "outage_and_recovery_events": true,
+        "reconnect_to_live_ms": 1591.068
+      },
+      "recorded_frames": 1735,
+      "recording_mode": "continuous",
+      "resident_bytes": {
+        "end": 58818560,
+        "minute_peaks": {
+          "0": 58273792,
+          "1": 82755584,
+          "2": 79814656,
+          "3": 60301312,
+          "4": 102903808,
+          "5": 92700672,
+          "6": 60215296,
+          "7": 95780864,
+          "8": 96014336,
+          "9": 68046848,
+          "10": 68026368
+        },
+        "peak_sample": 102903808,
+        "samples": 287,
+        "start": 34172928
+      },
+      "retained_frames_per_second": 2.887,
+      "start_to_core_and_tls_ready_ms": 1162.659,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": 358.475,
+        "metrics": {
+          "attempts": 278,
+          "latest_at": 1796088071663,
+          "latest_state": "sampled",
+          "model": "apple-vision",
+          "successes": 278,
+          "total_ms": 99656
+        },
+        "samples_per_second": 0.463
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 7774208,
+        "logical_bytes": 4242603
+      },
+      "station_input_bytes": 1410821,
+      "target_fps_per_camera": 2
+    }
+  ],
+  "schema": "watchtower.station-benchmark/v1",
+  "source_commit": "4bc14ebaf7ba35406ac5b0745003bf8697804c70"
+}

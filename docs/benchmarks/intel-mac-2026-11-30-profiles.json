@@ -1,0 +1,519 @@
+{
+  "host": {
+    "architecture": "x86_64",
+    "logical_cpus": 12,
+    "macos": "26.6.2",
+    "model": "MacBookPro16,1",
+    "ram_bytes": 17179869184
+  },
+  "input": {
+    "height": 240,
+    "jpeg_bytes": [
+      671,
+      950
+    ],
+    "kind": "generated fixture over loopback TLS",
+    "width": 320
+  },
+  "measured_at": "2026-12-01T01:08:57+00:00",
+  "profiles": [
+    {
+      "accepted_frames_per_second": 0.0,
+      "cameras": 0,
+      "capture": [],
+      "capture_to_matching_live_jpeg_ms": null,
+      "capture_to_upload_ack_ms": null,
+      "configured_seconds": 20,
+      "cpu_seconds": 0.22,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 3861155840,
+      "filesystem_free_before_bytes": 3862564864,
+      "init_ms": 244.043,
+      "mean_cpu_percent_of_one_core": 1.08,
+      "media_index_bytes": 0,
+      "motion": false,
+      "motion_events": 0,
+      "object_detections": 0,
+      "objects": false,
+      "observed_seconds": 20.282,
+      "profile": "idle",
+      "recorded_frames": 0,
+      "recording_mode": "off",
+      "resident_bytes": {
+        "end": 32354304,
+        "minute_peaks": {
+          "0": 37507072
+        },
+        "peak_sample": 37507072,
+        "samples": 11,
+        "start": 31789056
+      },
+      "retained_frames_per_second": 0.0,
+      "start_to_core_and_tls_ready_ms": 1303.769,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": null,
+        "metrics": null,
+        "samples_per_second": 0
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 0,
+        "logical_bytes": 0
+      },
+      "station_input_bytes": 0,
+      "target_fps_per_camera": 0
+    },
+    {
+      "accepted_frames_per_second": 1.971,
+      "cameras": 1,
+      "capture": [
+        {
+          "accepted": 40,
+          "accepted_per_minute": {
+            "0": 40
+          },
+          "planned": 40,
+          "recording_acks": 40,
+          "replies": {
+            "201": 40
+          },
+          "skipped": 0,
+          "submitted": 40
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 205.913,
+        "p50": 193.202,
+        "p95": 205.913,
+        "samples": 4
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 258.272,
+        "p50": 157.34,
+        "p95": 204.945,
+        "samples": 40
+      },
+      "configured_seconds": 20,
+      "cpu_seconds": 3.05,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 3860799488,
+      "filesystem_free_before_bytes": 3860791296,
+      "init_ms": 179.609,
+      "mean_cpu_percent_of_one_core": 15.03,
+      "media_index_bytes": 82220,
+      "motion": false,
+      "motion_events": 0,
+      "object_detections": 0,
+      "objects": false,
+      "observed_seconds": 20.29,
+      "profile": "recording",
+      "recorded_frames": 40,
+      "recording_mode": "continuous",
+      "resident_bytes": {
+        "end": 38031360,
+        "minute_peaks": {
+          "0": 40120320
+        },
+        "peak_sample": 40120320,
+        "samples": 11,
+        "start": 34828288
+      },
+      "retained_frames_per_second": 1.971,
+      "start_to_core_and_tls_ready_ms": 693.252,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": null,
+        "metrics": null,
+        "samples_per_second": 0
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 172032,
+        "logical_bytes": 90412
+      },
+      "station_input_bytes": 32420,
+      "target_fps_per_camera": 2
+    },
+    {
+      "accepted_frames_per_second": 3.941,
+      "cameras": 2,
+      "capture": [
+        {
+          "accepted": 40,
+          "accepted_per_minute": {
+            "0": 40
+          },
+          "planned": 40,
+          "recording_acks": 40,
+          "replies": {
+            "201": 40
+          },
+          "skipped": 0,
+          "submitted": 40
+        },
+        {
+          "accepted": 40,
+          "accepted_per_minute": {
+            "0": 40
+          },
+          "planned": 40,
+          "recording_acks": 40,
+          "replies": {
+            "201": 40
+          },
+          "skipped": 0,
+          "submitted": 40
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 417.798,
+        "p50": 186.016,
+        "p95": 417.798,
+        "samples": 8
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 213.447,
+        "p50": 160.972,
+        "p95": 207.997,
+        "samples": 80
+      },
+      "configured_seconds": 20,
+      "cpu_seconds": 6.27,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 3868823552,
+      "filesystem_free_before_bytes": 3860332544,
+      "init_ms": 186.149,
+      "mean_cpu_percent_of_one_core": 30.89,
+      "media_index_bytes": 164440,
+      "motion": false,
+      "motion_events": 0,
+      "object_detections": 0,
+      "objects": false,
+      "observed_seconds": 20.301,
+      "profile": "multi_recording",
+      "recorded_frames": 80,
+      "recording_mode": "continuous",
+      "resident_bytes": {
+        "end": 38764544,
+        "minute_peaks": {
+          "0": 47427584
+        },
+        "peak_sample": 47427584,
+        "samples": 11,
+        "start": 33443840
+      },
+      "retained_frames_per_second": 3.941,
+      "start_to_core_and_tls_ready_ms": 978.756,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": null,
+        "metrics": null,
+        "samples_per_second": 0
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 339968,
+        "logical_bytes": 176728
+      },
+      "station_input_bytes": 64840,
+      "target_fps_per_camera": 2
+    },
+    {
+      "accepted_frames_per_second": 1.972,
+      "cameras": 1,
+      "capture": [
+        {
+          "accepted": 40,
+          "accepted_per_minute": {
+            "0": 40
+          },
+          "planned": 40,
+          "recording_acks": 38,
+          "replies": {
+            "201": 40
+          },
+          "skipped": 0,
+          "submitted": 40
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 263.719,
+        "p50": 211.252,
+        "p95": 263.719,
+        "samples": 4
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 250.959,
+        "p50": 163.553,
+        "p95": 233.029,
+        "samples": 40
+      },
+      "configured_seconds": 20,
+      "cpu_seconds": 3.35,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 3869732864,
+      "filesystem_free_before_bytes": 3868610560,
+      "init_ms": 184.641,
+      "mean_cpu_percent_of_one_core": 16.52,
+      "media_index_bytes": 82220,
+      "motion": true,
+      "motion_events": 6,
+      "object_detections": 0,
+      "objects": false,
+      "observed_seconds": 20.284,
+      "profile": "motion",
+      "recorded_frames": 40,
+      "recording_mode": "motion",
+      "resident_bytes": {
+        "end": 36184064,
+        "minute_peaks": {
+          "0": 45113344
+        },
+        "peak_sample": 45113344,
+        "samples": 11,
+        "start": 33087488
+      },
+      "retained_frames_per_second": 1.972,
+      "start_to_core_and_tls_ready_ms": 837.601,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": null,
+        "metrics": null,
+        "samples_per_second": 0
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 172032,
+        "logical_bytes": 90412
+      },
+      "station_input_bytes": 32420,
+      "target_fps_per_camera": 2
+    },
+    {
+      "accepted_frames_per_second": 1.923,
+      "cameras": 1,
+      "capture": [
+        {
+          "accepted": 39,
+          "accepted_per_minute": {
+            "0": 39
+          },
+          "planned": 40,
+          "recording_acks": 0,
+          "replies": {
+            "201": 39
+          },
+          "skipped": 1,
+          "submitted": 39
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 1471.416,
+        "p50": 227.514,
+        "p95": 1471.416,
+        "samples": 4
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 1453.936,
+        "p50": 154.802,
+        "p95": 499.041,
+        "samples": 39
+      },
+      "configured_seconds": 20,
+      "cpu_seconds": 2.95,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 3876024320,
+      "filesystem_free_before_bytes": 3869364224,
+      "init_ms": 246.306,
+      "mean_cpu_percent_of_one_core": 14.54,
+      "media_index_bytes": 63983,
+      "motion": false,
+      "motion_events": 0,
+      "object_detections": 0,
+      "objects": true,
+      "observed_seconds": 20.283,
+      "profile": "object",
+      "recorded_frames": 0,
+      "recording_mode": "object",
+      "resident_bytes": {
+        "end": 37470208,
+        "minute_peaks": {
+          "0": 43397120
+        },
+        "peak_sample": 43397120,
+        "samples": 11,
+        "start": 34279424
+      },
+      "retained_frames_per_second": 0.0,
+      "start_to_core_and_tls_ready_ms": 662.789,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": 518.8,
+        "metrics": {
+          "attempts": 5,
+          "latest_at": 1796087444155,
+          "latest_state": "sampled",
+          "model": "apple-vision",
+          "successes": 5,
+          "total_ms": 2594
+        },
+        "samples_per_second": 0.247
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 135168,
+        "logical_bytes": 72175
+      },
+      "station_input_bytes": 31749,
+      "target_fps_per_camera": 2
+    },
+    {
+      "accepted_frames_per_second": 3.684,
+      "cameras": 2,
+      "capture": [
+        {
+          "accepted": 37,
+          "accepted_per_minute": {
+            "0": 37
+          },
+          "planned": 40,
+          "recording_acks": 37,
+          "replies": {
+            "201": 37
+          },
+          "skipped": 3,
+          "submitted": 37
+        },
+        {
+          "accepted": 38,
+          "accepted_per_minute": {
+            "0": 38
+          },
+          "planned": 40,
+          "recording_acks": 38,
+          "replies": {
+            "201": 38
+          },
+          "skipped": 2,
+          "submitted": 38
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 2067.541,
+        "p50": 409.778,
+        "p95": 2067.541,
+        "samples": 8
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 1792.185,
+        "p50": 210.251,
+        "p95": 535.663,
+        "samples": 75
+      },
+      "configured_seconds": 20,
+      "cpu_seconds": 6.85,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 3872669696,
+      "filesystem_free_before_bytes": 3874279424,
+      "init_ms": 188.479,
+      "mean_cpu_percent_of_one_core": 33.65,
+      "media_index_bytes": 153900,
+      "motion": true,
+      "motion_events": 11,
+      "object_detections": 0,
+      "objects": true,
+      "observed_seconds": 20.358,
+      "profile": "combined",
+      "recorded_frames": 75,
+      "recording_mode": "continuous",
+      "resident_bytes": {
+        "end": 38240256,
+        "minute_peaks": {
+          "0": 46764032
+        },
+        "peak_sample": 46764032,
+        "samples": 11,
+        "start": 35176448
+      },
+      "retained_frames_per_second": 3.684,
+      "start_to_core_and_tls_ready_ms": 1716.7,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": 434.3,
+        "metrics": {
+          "attempts": 10,
+          "latest_at": 1796087468928,
+          "latest_state": "sampled",
+          "model": "apple-vision",
+          "successes": 10,
+          "total_ms": 4343
+        },
+        "samples_per_second": 0.491
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 319488,
+        "logical_bytes": 166188
+      },
+      "station_input_bytes": 60648,
+      "target_fps_per_camera": 2
+    }
+  ],
+  "schema": "watchtower.station-benchmark/v1",
+  "source_commit": "4bc14ebaf7ba35406ac5b0745003bf8697804c70"
+}
