@@ -184,7 +184,7 @@ if action == "clip" {
         cursor -= 1
     }
     let conversion := spawn_process(["build/watchtower-native", "clip", root + "/media", command[4]], {
-        "stdin": to_json(ordered), "timeout_ms": 100000, "max_output_bytes": 4096
+        "stdin": to_json(ordered), "timeout_ms": 100000, "max_output_bytes": 4096, "inherit_env": true
     })
     if !conversion.success {
         print(to_json({"error": "clip_failed", "detail": trim(conversion.stderr)}))

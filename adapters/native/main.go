@@ -264,6 +264,10 @@ func main() {
 		err = recoverSpool(os.Args[2])
 	case len(os.Args) == 4 && os.Args[1] == "clip":
 		err = clip(os.Args[2], os.Args[3])
+	case len(os.Args) >= 4 && os.Args[1] == "clip-sandbox":
+		if runConfinedClip(os.Args[2:]) != nil {
+			os.Exit(clipSandboxFailure)
+		}
 	case len(os.Args) == 4 && os.Args[1] == "source":
 		err = source(os.Args[2], os.Args[3])
 	case len(os.Args) == 4 && os.Args[1] == "stream-events":

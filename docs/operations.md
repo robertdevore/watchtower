@@ -12,6 +12,8 @@ Watchtower uses individual timestamped JPEG frames as its first transport and re
 
 Timeline plays one camera at a time, at the measured receive cadence, stepping through an indexed display window of up to 251 frames. Playback stops at gaps longer than five seconds. Use a chosen UTC epoch-millisecond range with `./watchtower clip CAMERA FROM TO /absolute/file.mp4` to render up to 250 contiguous retained frames. The export is a 640 × 480 H.264 derivative. A digest-verified normalized frame plus JSON manifest can be copied with `./watchtower export FRAME /absolute/protected/directory`. Put exported material in storage that meets the camera owner's privacy policy.
 
+On Linux with Landlock ABI 4 or later, set `WATCHTOWER_CLIP_SANDBOX=required` in the shell that runs clip or exchange clip exports. The FFmpeg process can read staged frames and system libraries, write only the preallocated clip file, and cannot bind or connect TCP sockets. Use a native FFmpeg binary with libraries installed in standard system paths. The export fails if the policy cannot be applied. Leave the variable unset for the default export path on macOS or Linux without Landlock. [Linux Landlock documentation](https://docs.kernel.org/userspace-api/landlock.html)
+
 ## Administrator access
 
 The administrator credential is held in the station’s private `admin.token` file. The local station owner can stop Watchtower, run `./watchtower rotate-admin --confirm`, and start the station again. Use `./watchtower token` in a private terminal to unlock Command with the replacement. The rotation command reports success without printing the token. Rotation also recovers a missing or malformed credential for an existing station. The prior administrator bearer fails after the restart.

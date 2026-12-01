@@ -25,7 +25,13 @@ type clipFrame struct {
 
 var frameID = regexp.MustCompile(`^[a-zA-Z0-9_-]{22}$`)
 
+const clipSandboxFailure = 125
+
 func clip(root, destination string) error {
+	sandbox := os.Getenv("WATCHTOWER_CLIP_SANDBOX")
+	if sandbox != "" && sandbox != "required" {
+		return errors.New("WATCHTOWER_CLIP_SANDBOX must be unset or required")
+	}
 	if !filepath.IsAbs(destination) || filepath.Ext(destination) != ".mp4" {
 		return errors.New("clip destination must be an absolute MP4 path")
 	}
@@ -60,18 +66,39 @@ func clip(root, destination string) error {
 	if err := os.WriteFile(filepath.Join(dir, "frames.txt"), []byte(manifest.String()), 0600); err != nil {
 		return err
 	}
+	output := filepath.Join(dir, "clip.mp4")
+	file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	process := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-n",
+	process := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
 		"-safe", "1", "-f", "concat", "-protocol_whitelist", "file,pipe", "-i", "frames.txt",
 		"-vf", "fps=10,scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2",
 		"-pix_fmt", "yuv420p", "-c:v", "libx264", "-threads", "2", "-movflags", "+faststart", "clip.mp4")
 	process.Dir = dir
 	process.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
+	if sandbox == "required" {
+		process, err = confinedClipCommand(ctx, process)
+		if err != nil {
+			return err
+		}
+	}
 	if err := process.Run(); err != nil {
+		var exit *exec.ExitError
+		if sandbox == "required" && errors.As(err, &exit) && exit.ExitCode() == clipSandboxFailure {
+			return errors.New("required FFmpeg clip sandbox could not be applied")
+		}
 		return errors.New("FFmpeg could not render the selected clip")
 	}
-	output := filepath.Join(dir, "clip.mp4")
+	info, err := os.Lstat(output)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("FFmpeg did not produce a clip")
+	}
 	if err := os.Chmod(output, 0600); err != nil {
 		return err
 	}
