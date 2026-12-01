@@ -215,7 +215,8 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
     viewer = http.client.HTTPConnection("127.0.0.1", core, timeout=6)
     total = round(duration * fps)
     result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
-              "replies": {}, "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}}
+              "replies": {}, "upload_transport_errors": {}, "live_transport_errors": {},
+              "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}}
     index = 0
     phase = order / (2 * fps)
     try:
@@ -232,7 +233,15 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
             result["submitted"] += 1
             before = time.monotonic()
             jpeg = jpeg_pair[(index // max(1, fps)) % 2]
-            status, response = publish(upstream, camera, index + 1, jpeg)
+            try:
+                status, response = publish(upstream, camera, index + 1, jpeg)
+            except (OSError, http.client.HTTPException) as error:
+                category = type(error).__name__
+                errors = result["upload_transport_errors"]
+                errors[category] = errors.get(category, 0) + 1
+                upstream.close()
+                index += 1
+                continue
             elapsed = ms(time.monotonic() - before)
             code = str(status)
             result["replies"][code] = result["replies"].get(code, 0) + 1
@@ -245,7 +254,13 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
                 result["accepted_per_minute"][bucket] = result["accepted_per_minute"].get(bucket, 0) + 1
                 result["ingest_ms"].append(elapsed)
                 if result["accepted"] % max(1, 5 * fps) == 1:
-                    result["capture_to_live_ms"].append(live_sample(viewer, admin, directory, camera, frame, before))
+                    try:
+                        result["capture_to_live_ms"].append(live_sample(viewer, admin, directory, camera, frame, before))
+                    except (OSError, http.client.HTTPException) as error:
+                        category = type(error).__name__
+                        errors = result["live_transport_errors"]
+                        errors[category] = errors.get(category, 0) + 1
+                        viewer.close()
             index += 1
     finally:
         upstream.close()
@@ -337,8 +352,7 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             accepted = sum(item["accepted"] for item in results)
             ingest = command_summary["ingest"]
             activity = command_summary["activity"]
-            if sum(row["accepted_frames"] for row in ingest) != accepted:
-                raise RuntimeError(f"profile {profile.name} disagreed with the station frame count")
+            indexed = sum(row["accepted_frames"] for row in ingest)
             cpu = end["cpu_seconds"] - first["cpu_seconds"]
             if cpu < 0 or (cameras and accepted == 0):
                 raise RuntimeError(f"profile {profile.name} had an invalid CPU sample or received no frames")
@@ -363,6 +377,8 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                 "capture": [{key: value for key, value in item.items() if not key.startswith("_") and not key.endswith("_ms")}
                             for item in results],
                 "accepted_frames_per_second": round(accepted / elapsed, 3),
+                "station_accepted_frames": indexed,
+                "station_count_matches_acks": indexed == accepted,
                 "recorded_frames": stats["recorded_frames"], "retained_frames_per_second": round(stats["recorded_frames"] / elapsed, 3),
                 "media_index_bytes": stats["media_bytes"],
                 "station_growth_bytes": {key: ending_storage[key] - starting_storage[key] for key in starting_storage},
@@ -375,9 +391,15 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                                       "mean_attempt_ms": round(inference["total_ms"] / inference["attempts"], 3) if inference else None},
             }
             if profile.name == "soak":
-                result["reconnection"] = reconnect(directory, core, gateway, tls, admin,
-                                                   cameras[0], jpeg_pair[0], results[0]["_last_accept_at"])
                 result["all_submissions_accepted"] = sum(item["submitted"] for item in results) == accepted
+                if "_last_accept_at" in results[0]:
+                    try:
+                        result["reconnection"] = reconnect(directory, core, gateway, tls, admin,
+                                                           cameras[0], jpeg_pair[0], results[0]["_last_accept_at"])
+                    except (OSError, http.client.HTTPException, RuntimeError) as error:
+                        result["reconnection"] = {"outage_and_recovery_events": False, "failure": str(error)}
+                else:
+                    result["reconnection"] = {"outage_and_recovery_events": False, "failure": "camera received no acknowledgments"}
             return result
         finally:
             upstream.close()
@@ -416,8 +438,12 @@ def main():
             length = arguments.soak_seconds if profile.name == "soak" else arguments.seconds
             report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair, length, arguments.fps))
     print(json.dumps(report, indent=2, sort_keys=True))
-    if any(profile.get("all_submissions_accepted") is False for profile in report["profiles"]):
-        raise SystemExit("soak contained rejected fixture frames; see JSON receipt")
+    if any(not profile["station_count_matches_acks"] or
+           profile.get("all_submissions_accepted") is False or
+           profile.get("reconnection", {}).get("outage_and_recovery_events") is False or
+           any(camera["upload_transport_errors"] or camera["live_transport_errors"] for camera in profile["capture"])
+           for profile in report["profiles"]):
+        raise SystemExit("benchmark encountered capture, transport, or recovery failures; see JSON receipt")
 
 
 if __name__ == "__main__":
