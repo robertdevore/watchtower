@@ -556,6 +556,19 @@ async function storage(id) {
   const [data, detector] = await Promise.all([request('diagnostics'), request('detectors')]);
   if (!current(id)) return;
   if (data.media_available === false) workspace.append(element('p', 'Recording volume unavailable. Reconnect it to resume recording and retention.', 'metrics'));
+  const volume = data.media_filesystem;
+  if (volume) {
+    workspace.append(element('p', 'Recording filesystem · ' + formatBytes(volume.used_bytes) + ' used of ' +
+      formatBytes(volume.total_bytes) + ' · ' + formatBytes(volume.available_bytes) + ' available to Watchtower', 'metrics'));
+    if (volume.read_only) workspace.append(element('p', 'Recording volume is mounted read-only.', 'metrics'));
+  } else if (data.media_available) {
+    workspace.append(element('p', 'Recording filesystem capacity unavailable.', 'metrics'));
+  }
+  const usage = data.station_process;
+  if (usage?.average_cpu_percent_one_core != null) workspace.append(element('p',
+    'Station CPU since start · ' + usage.average_cpu_percent_one_core.toLocaleString() + '% of one core', 'metrics'));
+  if (usage?.peak_rss_bytes != null) workspace.append(element('p',
+    'Station peak resident memory · ' + formatBytes(usage.peak_rss_bytes), 'metrics'));
   workspace.append(element('p', data.media_bytes.toLocaleString() + ' bytes of media · ' + data.recorded_frames + ' recorded frames · ' + data.unacknowledged_events + ' unacknowledged events', 'metrics'));
   const config = element('section', undefined, 'setting');
   const hours = input(config, 'Retention hours', data.settings.retention_hours);

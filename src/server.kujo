@@ -17,6 +17,11 @@ let port := to_int(env("WATCHTOWER_PORT"))
 let host := "127.0.0.1:" + to_string(port)
 let admin := admin_credential(root)
 let capture_key := env("WATCHTOWER_CAPTURE_KEY")
+func read_process_usage() {
+    try { return process_usage() } except error { return {"cpu_seconds":null,"peak_rss_bytes":null} }
+}
+let process_started := performance_now()
+let process_initial_cpu := read_process_usage()["cpu_seconds"]
 let media_root := root + "/media"
 let binding_path := root + "/.media-volume"
 mut media_identity := ""
@@ -1170,12 +1175,37 @@ func detector_status(db, req) {
         "metrics":db_query(db,"SELECT * FROM detector_metrics ORDER BY latest_at DESC LIMIT 20",[])})
 }
 
+func diagnostics_filesystem() {
+    try {
+        let result := spawn_process(["build/watchtower-native", "media-filesystem", root],
+            {"timeout_ms":1000,"max_output_bytes":1024,"inherit_env":false})
+        if result.success && !result.stdout_truncated { return parse_json(result.stdout) }
+    } except error {}
+    return null
+}
+
+func diagnostics_process() {
+    let data := read_process_usage()
+    let elapsed_ms := performance_now() - process_started
+    mut percent := null
+    if process_initial_cpu != null && data["cpu_seconds"] != null && elapsed_ms >= 100.0 {
+        let used_cpu := max(0.0, data["cpu_seconds"] - process_initial_cpu)
+        percent = round(used_cpu * 1000000.0 / elapsed_ms) / 10.0
+    }
+    return {"average_cpu_percent_one_core":percent,"peak_rss_bytes":data["peak_rss_bytes"]}
+}
+
 func diagnostics(db, req) {
+    let available := media_online()
+    mut volume := null
+    if available { volume = diagnostics_filesystem() }
     return json(200, {
         "schema": "watchtower.diagnostics/v1",
         "settings": settings(db),
         "media_bytes": stored_bytes(db),
-        "media_available": media_online(),
+        "media_available": available,
+        "media_filesystem": volume,
+        "station_process": diagnostics_process(),
         "pending_media_removals": one(db, "SELECT count(*) AS count FROM media_purge", [])["count"],
         "recorded_frames": one(db, "SELECT count(*) AS count FROM frames WHERE recorded=1", [])["count"],
         "unread_alerts": unread_alerts(db),
