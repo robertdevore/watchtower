@@ -52,6 +52,7 @@ async function request(path, data, binary = false) {
     if (response.status === 401 && issued && issued === credential) signOut('Session expired or token rejected.');
     const error = new Error(code.replaceAll('_', ' ') + ' (' + response.status + ')');
     error.status = response.status;
+    error.code = code;
     throw error;
   }
   return binary ? response.blob() : response.json();
@@ -141,7 +142,7 @@ $('#navigation').addEventListener('click', async (event) => {
 
 function isAdministrator() { return profile?.role === 'administrator'; }
 function canOpen(panelName) {
-  return panelName === 'live' || isAdministrator() || (profile?.recordings && ['recordings', 'syncPlayback', 'events'].includes(panelName));
+  return panelName === 'live' || isAdministrator() || (profile?.recordings && ['recordings', 'syncPlayback', 'events', 'analyst'].includes(panelName));
 }
 
 async function openPanel(selected) {
@@ -154,7 +155,7 @@ async function openPanel(selected) {
   }
   const id = generation;
   try {
-    await ({live, cameras, recordings, events, alerts, reports, workflows, properties, zones, storage, viewers, commandCenter, intelligenceView, syncPlayback, evidenceIndex})[panel](id);
+    await ({live, cameras, recordings, events, alerts, reports, analyst, workflows, properties, zones, storage, viewers, commandCenter, intelligenceView, syncPlayback, evidenceIndex})[panel](id);
   } catch (error) { if (current(id)) message(error.message); }
 }
 
@@ -888,6 +889,123 @@ function downloadReport(blob, filename) {
   link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+const analystKinds = {
+  motion: 'Motion',
+  object: 'Object detection',
+  camera_stale: 'Camera outage',
+  camera_restored: 'Camera recovered',
+  recording_write_failure: 'Recording write failure',
+};
+const analystErrors = {
+  analyst_question_unsupported: 'Try an activity, movement, package, animal detection, or recording interruption question.',
+  analyst_camera_unavailable: 'Choose a camera you can review or use its exact registered name.',
+  analyst_camera_ambiguous: 'More than one camera has that name. Select the intended camera.',
+};
+
+function analystEvidence(citation, id) {
+  const item = element('li', undefined, 'setting');
+  item.append(element('h3', citation.camera + ' · ' + analystKinds[citation.kind]),
+    element('p', localTime(citation.time) + (citation.zone ? ' · ' + citation.zone : ''), 'muted'));
+  if (citation.detection) {
+    const {count, classes, model} = citation.detection;
+    item.append(element('p', count + ' · ' + classes.join(', ') + (model ? ' · ' + model : '')));
+  }
+  if (citation.event_id) item.append(element('p', 'Event ' + citation.event_id, 'muted'));
+  if (citation.alert_id) item.append(element('p', 'Alert ' + citation.alert_id, 'muted'));
+  if (!citation.recording_id) {
+    item.append(element('p', 'No retained recording is linked to this observation.', 'muted'));
+    return item;
+  }
+  item.append(element('p', 'Recording ' + citation.recording_id + ' · ' + localTime(citation.recording_at), 'muted'));
+  const preview = element('img');
+  preview.alt = 'Recorded frame from ' + citation.camera;
+  preview.hidden = true;
+  const show = action('View cited frame', async () => {
+    if (!preview.hidden) {
+      clearImage(preview);
+      preview.hidden = true;
+      show.textContent = 'View cited frame';
+      return;
+    }
+    const blob = await request('recordings/frame?id=' + encodeURIComponent(citation.recording_id), undefined, true);
+    if (!current(id) || !item.isConnected) return;
+    paint(preview, blob);
+    preview.hidden = false;
+    show.textContent = 'Hide cited frame';
+  });
+  const imageArea = element('div', undefined, 'command-preview');
+  imageArea.append(preview);
+  item.append(show, imageArea);
+  return item;
+}
+
+async function analyst(id) {
+  heading('Analyst');
+  const {cameras: registry} = await request('cameras?brief=1');
+  if (!current(id)) return;
+  const form = element('form', undefined, 'setting');
+  const camera = selectControl(form, 'Analyst camera', [['', 'All authorized cameras'], ...registry.map(row => [row.id, row.name])]);
+  const question = input(form, 'Ask about activity');
+  question.placeholder = 'Was a package delivered today?';
+  question.maxLength = 250;
+  question.required = true;
+  const submit = element('button', 'Ask Analyst');
+  form.append(submit);
+  const examples = element('details');
+  examples.append(element('summary', 'Example questions'));
+  const list = element('ul');
+  for (const example of ['When was movement detected in the garage?', 'How many animal detections occurred this week?', 'Which cameras experienced recording interruptions?', 'What about yesterday?']) {
+    list.append(element('li', example));
+  }
+  examples.append(list);
+  const history = element('div', undefined, 'stack');
+  history.setAttribute('role', 'log');
+  history.setAttribute('aria-label', 'Analyst conversation');
+  workspace.append(form, examples, history);
+  let context = null;
+  camera.addEventListener('change', () => { context = null; });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const value = question.value.trim();
+    if (!value || submit.disabled) return;
+    submit.disabled = true;
+    camera.disabled = true;
+    message();
+    try {
+      const answer = await request('analyst', {question: value, camera_id: camera.value || null, context});
+      if (!current(id)) return;
+      context = answer.context;
+      const turn = element('article', undefined, 'setting');
+      const formatter = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC'});
+      turn.append(element('h2', value),
+        element('p', answer.count + ' · ' + answer.summary),
+        element('p', formatter.format(answer.from) + ' to ' + formatter.format(answer.to) + ' UTC', 'muted'));
+      const limits = element('ul');
+      for (const line of answer.limitations) limits.append(element('li', line));
+      turn.append(limits);
+      if (answer.evidence.length) {
+        const citations = element('details');
+        const rows = element('ul', undefined, 'stack');
+        citations.append(element('summary', 'Cited observations (' + answer.evidence.length + ')'), rows);
+        for (const citation of answer.evidence) rows.append(analystEvidence(citation, id));
+        turn.append(citations);
+      }
+      history.append(turn);
+      if (history.children.length > 8) {
+        for (const image of history.firstElementChild.querySelectorAll('img')) clearImage(image);
+        history.firstElementChild.remove();
+      }
+      question.value = '';
+      question.focus();
+    } catch (error) {
+      if (current(id)) message(analystErrors[error.code] || error.message);
+    } finally {
+      submit.disabled = false;
+      camera.disabled = false;
+    }
+  });
 }
 
 function reportTable(rows) {
