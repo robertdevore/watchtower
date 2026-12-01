@@ -43,3 +43,15 @@ Media2 uses a separate authorized path through the same private credential file.
 ```
 
 Media v1 and Media2 operations have read-only loopback fixture coverage for profile metadata and endpoint restrictions. Physical ONVIF compatibility requires testing the selected device. The station ingests video. Audio encoding is reported as profile metadata when available. Camera controls, audio capture, and upstream authentication for the RTSP stream remain outside the implemented subset.
+
+## Test a JPEG snapshot
+
+Resolve the selected profile's snapshot URI with the command for its media service. Review the returned `snapshot_endpoint` before probing. Lookup keeps the selected camera IP and HTTP(S) scheme and rejects credentials or query parameters in the returned URI. [ONVIF Media v1 WSDL](https://www.onvif.org/ver10/media/wsdl/media.wsdl) · [ONVIF Media2 specification](https://www.onvif.org/specs/srv/media/ONVIF-Media2-Service-Spec.pdf)
+
+```sh
+./watchtower onvif-snapshot "$MEDIA_ENDPOINT" "$AUTH_FILE" "$PROFILE_TOKEN" --confirm
+./watchtower onvif-media2-snapshot "$MEDIA2_ENDPOINT" "$AUTH_FILE" "$PROFILE_TOKEN" --confirm
+./watchtower adapter-probe snapshot "$SNAPSHOT_ENDPOINT" --confirm
+```
+
+The lookup reads metadata. The separately confirmed probe fetches and validates one JPEG. For a camera that uses HTTPS Basic credentials for the JPEG endpoint, pass its private credential-file path before `--confirm` in the probe. To begin using a verified snapshot source, enroll it with `adapter-enroll snapshot` and approve it in Command.

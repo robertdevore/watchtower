@@ -136,6 +136,16 @@ func selectMedia2Service(services []advertisedService, endpoint *url.URL) (any, 
 		"version": map[string]int{"major": chosen.Version.Major, "minor": chosen.Version.Minor}}, nil
 }
 
+type mediaURIResponse struct {
+	Media struct {
+		URI string `xml:"http://www.onvif.org/ver10/schema Uri"`
+	} `xml:"http://www.onvif.org/ver10/media/wsdl MediaUri"`
+}
+
+type media2URIResponse struct {
+	URI string `xml:"http://www.onvif.org/ver20/media/wsdl Uri"`
+}
+
 type onvifResponse struct {
 	XMLName xml.Name `xml:"http://www.w3.org/2003/05/soap-envelope Envelope"`
 	Body    struct {
@@ -150,21 +160,21 @@ type onvifResponse struct {
 		Profiles *struct {
 			Values []mediaProfile `xml:"http://www.onvif.org/ver10/media/wsdl Profiles"`
 		} `xml:"http://www.onvif.org/ver10/media/wsdl GetProfilesResponse"`
-		Stream *struct {
-			Media struct {
-				URI string `xml:"http://www.onvif.org/ver10/schema Uri"`
-			} `xml:"http://www.onvif.org/ver10/media/wsdl MediaUri"`
-		} `xml:"http://www.onvif.org/ver10/media/wsdl GetStreamUriResponse"`
+		Stream   *mediaURIResponse `xml:"http://www.onvif.org/ver10/media/wsdl GetStreamUriResponse"`
+		Snapshot *mediaURIResponse `xml:"http://www.onvif.org/ver10/media/wsdl GetSnapshotUriResponse"`
 		Services *struct {
 			Values []advertisedService `xml:"http://www.onvif.org/ver10/device/wsdl Service"`
 		} `xml:"http://www.onvif.org/ver10/device/wsdl GetServicesResponse"`
 		Media2Profiles *struct {
 			Values []media2Profile `xml:"http://www.onvif.org/ver20/media/wsdl Profiles"`
 		} `xml:"http://www.onvif.org/ver20/media/wsdl GetProfilesResponse"`
-		Media2Stream *struct {
-			URI string `xml:"http://www.onvif.org/ver20/media/wsdl Uri"`
-		} `xml:"http://www.onvif.org/ver20/media/wsdl GetStreamUriResponse"`
+		Media2Stream   *media2URIResponse `xml:"http://www.onvif.org/ver20/media/wsdl GetStreamUriResponse"`
+		Media2Snapshot *media2URIResponse `xml:"http://www.onvif.org/ver20/media/wsdl GetSnapshotUriResponse"`
 	} `xml:"http://www.w3.org/2003/05/soap-envelope Body"`
+}
+
+func onvifNeedsProfile(kind string) bool {
+	return kind == "stream" || kind == "media2-stream" || kind == "snapshot" || kind == "media2-snapshot"
 }
 
 func requestONVIF(ctx context.Context, endpoint *url.URL, login cameraLogin, kind, profile string) (any, error) {
@@ -173,6 +183,9 @@ func requestONVIF(ctx context.Context, endpoint *url.URL, login cameraLogin, kin
 	}
 	if !authorizedLocalURL(endpoint, "http", "https") || endpoint.Path == "" {
 		return nil, errors.New("provide an explicit private-IP ONVIF service endpoint")
+	}
+	if onvifNeedsProfile(kind) && !cleanText(profile, 128) {
+		return nil, errors.New("invalid ONVIF profile token")
 	}
 	var service, method, body string
 	switch kind {
@@ -188,18 +201,18 @@ func requestONVIF(ctx context.Context, endpoint *url.URL, login cameraLogin, kin
 		service, method = media2Service, "GetProfiles"
 		body = "<m:GetProfiles><m:Type>VideoEncoder</m:Type><m:Type>AudioEncoder</m:Type></m:GetProfiles>"
 	case "media2-stream":
-		if !cleanText(profile, 128) {
-			return nil, errors.New("invalid ONVIF profile token")
-		}
 		service, method = media2Service, "GetStreamUri"
 		body = "<m:GetStreamUri><m:Protocol>RTSP</m:Protocol><m:ProfileToken>" + xmlText(profile) + "</m:ProfileToken></m:GetStreamUri>"
 	case "stream":
-		if !cleanText(profile, 128) {
-			return nil, errors.New("invalid ONVIF profile token")
-		}
 		service, method = mediaService, "GetStreamUri"
 		body = "<m:GetStreamUri><m:StreamSetup><t:Stream>RTP-Unicast</t:Stream><t:Transport><t:Protocol>RTSP</t:Protocol></t:Transport></m:StreamSetup><m:ProfileToken>" +
 			xmlText(profile) + "</m:ProfileToken></m:GetStreamUri>"
+	case "snapshot", "media2-snapshot":
+		service, method = mediaService, "GetSnapshotUri"
+		if kind == "media2-snapshot" {
+			service = media2Service
+		}
+		body = "<m:GetSnapshotUri><m:ProfileToken>" + xmlText(profile) + "</m:ProfileToken></m:GetSnapshotUri>"
 	default:
 		return nil, errors.New("unknown ONVIF operation")
 	}
@@ -266,6 +279,17 @@ func requestONVIF(ctx context.Context, endpoint *url.URL, login cameraLogin, kin
 			}
 		}
 		return map[string]any{"profiles": profiles}, nil
+	case "snapshot", "media2-snapshot":
+		var address string
+		if kind == "media2-snapshot" && decoded.Body.Media2Snapshot != nil {
+			address = strings.TrimSpace(decoded.Body.Media2Snapshot.URI)
+		} else if kind == "snapshot" && decoded.Body.Snapshot != nil {
+			address = strings.TrimSpace(decoded.Body.Snapshot.Media.URI)
+		}
+		if !sameCameraAddress(address, endpoint, endpoint.Scheme) {
+			return nil, errors.New("ONVIF snapshot URI must match the selected camera and scheme with no credentials or query")
+		}
+		return map[string]string{"snapshot_endpoint": address, "profile": profile}, nil
 	default:
 		var address string
 		if kind == "media2-stream" && decoded.Body.Media2Stream != nil {
@@ -289,8 +313,7 @@ func onvifCommand(args []string) error {
 	if len(args) < 4 || len(args) > 5 || args[len(args)-1] != "--confirm" {
 		return errors.New("explicit camera endpoint, private credentials and --confirm required")
 	}
-	stream := args[0] == "stream" || args[0] == "media2-stream"
-	if stream != (len(args) == 5) {
+	if onvifNeedsProfile(args[0]) != (len(args) == 5) {
 		return errors.New("explicit camera endpoint, private credentials and --confirm required")
 	}
 	endpoint, err := url.Parse(args[1])

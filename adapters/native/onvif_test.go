@@ -25,6 +25,7 @@ func TestONVIFReadOnlyMediaSelection(t *testing.T) {
 			Nonce    string `xml:"Header>Security>UsernameToken>Nonce"`
 			Created  string `xml:"Header>Security>UsernameToken>Created"`
 			Token    string `xml:"Body>GetStreamUri>ProfileToken"`
+			Snapshot string `xml:"Body>GetSnapshotUri>ProfileToken"`
 		}
 		body, _ := io.ReadAll(r.Body)
 		err := xml.Unmarshal(body, &packet)
@@ -44,6 +45,8 @@ func TestONVIFReadOnlyMediaSelection(t *testing.T) {
 			response = fmt.Sprintf(`<d:GetCapabilitiesResponse><d:Capabilities><t:Media><t:XAddr>http://%s/media</t:XAddr></t:Media></d:Capabilities></d:GetCapabilitiesResponse>`, r.Host)
 		case strings.HasSuffix(action, `/GetProfiles"`):
 			response = `<m:GetProfilesResponse><m:Profiles token="camera&lt;&amp;&gt;"><t:Name>Main</t:Name><t:VideoEncoderConfiguration><t:Encoding>H264</t:Encoding><t:Resolution><t:Width>320</t:Width><t:Height>240</t:Height></t:Resolution></t:VideoEncoderConfiguration></m:Profiles></m:GetProfilesResponse>`
+		case strings.HasSuffix(action, mediaService+`/GetSnapshotUri"`) && packet.Snapshot == profile:
+			response = fmt.Sprintf("<m:GetSnapshotUriResponse><m:MediaUri><t:Uri>http://%s/snapshot.jpg</t:Uri></m:MediaUri></m:GetSnapshotUriResponse>", r.Host)
 		case strings.HasSuffix(action, `/GetStreamUri"`) && packet.Token == profile:
 			response = `<m:GetStreamUriResponse><m:MediaUri><t:Uri>rtsp://127.0.0.1/live</t:Uri></m:MediaUri></m:GetStreamUriResponse>`
 			if r.URL.Path == "/cross-host" {
@@ -76,6 +79,7 @@ func TestONVIFReadOnlyMediaSelection(t *testing.T) {
 	}{
 		{"services", "/device", "", server.URL + "/media"},
 		{"profiles", "/media", "", "H264"},
+		{"snapshot", "/media", profile, server.URL + "/snapshot.jpg"},
 		{"stream", "/media", profile, "rtsp://127.0.0.1/live"},
 		{"stream", "/cross-host", profile, ""},
 		{"stream", "/redirect", profile, ""},
@@ -153,6 +157,25 @@ func TestONVIFMedia2Selection(t *testing.T) {
 			if r.URL.Path == "/legacy-response" {
 				wire = strings.ReplaceAll(wire, "m:", "v:")
 			}
+		case strings.HasSuffix(action, media2Service+`/GetSnapshotUri"`):
+			var packet struct {
+				Token string `xml:"Body>GetSnapshotUri>ProfileToken"`
+			}
+			if xml.Unmarshal(body, &packet) != nil || packet.Token != token {
+				t.Error("invalid Media2 snapshot profile token")
+			}
+			uri := "http://" + r.Host + "/snapshot.jpg"
+			switch r.URL.Path {
+			case "/snapshot-credentials":
+				uri = "http://fixture:secret@" + r.Host + "/snapshot.jpg"
+			case "/snapshot-query":
+				uri += "?token=fixture"
+			case "/snapshot-other-host":
+				uri = "http://127.0.0.2/snapshot.jpg"
+			case "/snapshot-other-scheme":
+				uri = "https://" + r.Host + "/snapshot.jpg"
+			}
+			wire = "<m:GetSnapshotUriResponse><m:Uri>" + xmlText(uri) + "</m:Uri></m:GetSnapshotUriResponse>"
 		default:
 			t.Error("unrecognized Media2 HTTP request")
 			w.WriteHeader(http.StatusBadRequest)
@@ -189,12 +212,21 @@ func TestONVIFMedia2Selection(t *testing.T) {
 	if err != nil || stream.(map[string]string)["rtsp_endpoint"] != "rtsp://127.0.0.1:554/live" {
 		t.Fatalf("unexpected Media2 stream: %v, %v", stream, err)
 	}
+	snapshot, err := read("/media2", "media2-snapshot", token)
+	if err != nil || snapshot.(map[string]string)["snapshot_endpoint"] != server.URL+"/snapshot.jpg" {
+		t.Fatalf("unexpected Media2 snapshot: %v, %v", snapshot, err)
+	}
 	if _, err := read("/ambiguous", "media2-services", ""); err == nil {
 		t.Error("ambiguous Media2 service was accepted")
 	}
 	for _, path := range []string{"/credentials", "/query", "/other-host", "/legacy-response"} {
 		if _, err := read(path, "media2-stream", token); err == nil {
 			t.Errorf("unsupported Media2 response accepted: %s", path)
+		}
+	}
+	for _, path := range []string{"/snapshot-credentials", "/snapshot-query", "/snapshot-other-host", "/snapshot-other-scheme"} {
+		if _, err := read(path, "media2-snapshot", token); err == nil {
+			t.Errorf("unsupported Media2 snapshot accepted: %s", path)
 		}
 	}
 }
