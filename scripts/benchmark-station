@@ -379,6 +379,7 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                 "accepted_frames_per_second": round(accepted / elapsed, 3),
                 "station_accepted_frames": indexed,
                 "station_count_matches_acks": indexed == accepted,
+                "station_gateway": stats.get("gateway"),
                 "recorded_frames": stats["recorded_frames"], "retained_frames_per_second": round(stats["recorded_frames"] / elapsed, 3),
                 "media_index_bytes": stats["media_bytes"],
                 "station_growth_bytes": {key: ending_storage[key] - starting_storage[key] for key in starting_storage},
