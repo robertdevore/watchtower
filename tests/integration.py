@@ -11,6 +11,7 @@ from pathlib import Path
 import runpy
 from queue import Queue
 import select
+import shutil
 import socket
 import sqlite3
 import ssl
@@ -155,6 +156,7 @@ os._exit(0)
     assert not (backup / "spool").exists() and not (backup / "media" / orphan.name).exists()
     assert not list(backup.glob("state.sqlite-*"))
     assert offline("backup", "verify", str(backup))["recordings_verified"] == snapshot["recordings_verified"]
+    verify_backup_rejects_live_camera_state(backup, env, evidence["id"])
     assert offline("backup", "restore", str(backup), str(restored))["recordings_verified"] == snapshot["recordings_verified"]
     assert (restored / "spool").is_dir() and not list((restored / "spool").iterdir())
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
@@ -329,6 +331,46 @@ os._exit(0)
     decision = json.loads(incomplete.stdout)
     assert incomplete.returncode == 1 and decision["media_before"]["missing"] == 1 and decision["moved"] == []
     print("Offline backup, restore and storage reconciliation passed")
+
+
+def verify_backup_rejects_live_camera_state(backup, env, frame_id):
+    with tempfile.TemporaryDirectory(dir=backup.parent, prefix="archive-snapshot-fixture-") as directory:
+        folder = Path(directory)
+        altered = folder / "archive"
+        shutil.copytree(backup, altered)
+        database = altered / "state.sqlite"
+        manifest = altered / "manifest.json"
+        clean_database = database.read_bytes()
+
+        def update_manifest():
+            changed = database.read_bytes()
+            document = json.loads(manifest.read_text())
+            document["files"]["state.sqlite"] = {"bytes": len(changed), "sha256": hashlib.sha256(changed).hexdigest()}
+            manifest.write_text(json.dumps(document))
+
+        for column, value in (
+            ("last_upload", json.dumps({"id": frame_id, "sequence": 1, "recorded": True})),
+            ("health", '{"battery_percent":75}'),
+        ):
+            database.write_bytes(clean_database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute(f"UPDATE cameras SET {column}=? WHERE state='active'", (value,))
+                assert connection.total_changes > 0
+            update_manifest()
+            destination = folder / "restored"
+            for operation, paths in (("verify", [altered]), ("restore", [altered, destination])):
+                result = subprocess.run(["./watchtower", "backup", operation, *paths], cwd=ROOT, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                assert result.returncode != 0 and "failed validation" in result.stderr, (column, operation, result)
+            assert not destination.exists()
+        database.write_bytes(clean_database)
+        # Older backup schemas did not include the upload receipt column.
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("ALTER TABLE cameras DROP COLUMN last_upload")
+            connection.execute("PRAGMA user_version=13")
+        update_manifest()
+        legacy = command("./watchtower", "backup", "verify", str(altered), env=env, capture_output=True, text=True)
+        assert json.loads(legacy.stdout)["verified"]
 
 
 def verify_reconciliation(station, env, orphan, evidence):

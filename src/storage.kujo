@@ -34,6 +34,20 @@ func validate(db) {
 }
 validate(db)
 
+func transient_camera_fields(db) {
+    mut fields := [
+        ["last_at", "0"], ["last_frame", "NULL"], ["last_grid", "NULL"], ["outage", "0"],
+        ["last_motion", "0"], ["last_object", "0"], ["health", "'{}'"],
+    ]
+    if db_query(db, "PRAGMA user_version", [])[0]["user_version"] >= 10 {
+        fields = push(fields, ["zone_state", "'{}'"])
+    }
+    if len(db_query(db, "SELECT name FROM pragma_table_info('cameras') WHERE name='last_upload'", [])) > 0 {
+        fields = push(fields, ["last_upload", "'null'"])
+    }
+    return fields
+}
+
 if action == "snapshot" {
     let copy := arguments[2]
     if len(arguments) == 4 && arguments[3] == "bounded" {
@@ -52,13 +66,11 @@ if action == "snapshot" {
     if len(db_query(snapshot, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='viewer_sessions'", [])) > 0 {
         db_execute(snapshot, "DELETE FROM viewer_sessions", [])
     }
-    db_execute(snapshot, "UPDATE cameras SET last_at=0,last_frame=NULL,last_grid=NULL,outage=0,last_motion=0,last_object=0,health='{}'", [])
-    if db_query(snapshot, "PRAGMA user_version", [])[0]["user_version"] >= 10 {
-        db_execute(snapshot, "UPDATE cameras SET zone_state='{}'", [])
+    mut resets := []
+    for field in transient_camera_fields(snapshot) {
+        resets = push(resets, field[0] + "=" + field[1])
     }
-    if len(db_query(snapshot,"SELECT name FROM pragma_table_info('cameras') WHERE name='last_upload'",[])) > 0 {
-        db_execute(snapshot,"UPDATE cameras SET last_upload='null' WHERE last_upload<>'null'",[])
-    }
+    db_execute(snapshot, "UPDATE cameras SET " + join(resets, ","), [])
     db_execute(snapshot, "VACUUM", [])
     validate(snapshot)
     db_close(snapshot)
@@ -68,11 +80,14 @@ if action == "snapshot" {
 if action != "backup-index" && action != "station-index" { throw("unknown storage operation") }
 db_execute(db, "PRAGMA query_only=ON", [])
 if action == "backup-index" {
-    let transient := db_query(db, "SELECT 1 FROM frames WHERE recorded<>1 UNION ALL SELECT 1 FROM tickets UNION ALL SELECT 1 FROM media_purge UNION ALL SELECT 1 FROM cameras WHERE last_at<>0 OR last_frame IS NOT NULL LIMIT 1", [])
+    let transient := db_query(db, "SELECT 1 FROM frames WHERE recorded<>1 UNION ALL SELECT 1 FROM tickets UNION ALL SELECT 1 FROM media_purge LIMIT 1", [])
     if len(transient) > 0 { throw("backup contains transient station state") }
-    if db_query(db, "PRAGMA user_version", [])[0]["user_version"] >= 10 &&
-       len(db_query(db, "SELECT 1 FROM cameras WHERE zone_state<>'{}' LIMIT 1", [])) > 0 {
-        throw("backup contains transient zone state")
+    mut checks := []
+    for field in transient_camera_fields(db) {
+        checks = push(checks, field[0] + " IS NOT " + field[1])
+    }
+    if len(db_query(db, "SELECT 1 FROM cameras WHERE " + join(checks, " OR ") + " LIMIT 1", [])) > 0 {
+        throw("backup contains transient camera state")
     }
     if len(db_query(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='viewer_sessions'", [])) > 0 {
         if len(db_query(db, "SELECT 1 FROM viewer_sessions LIMIT 1", [])) > 0 { throw("backup contains viewer sessions") }
