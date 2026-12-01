@@ -60,6 +60,7 @@ Watchtower commands
   model-remove SHA256 --confirm  Remove a detector from an offline station
   maintain                 Run retention and check for camera outages
   storage-check            Validate the offline database and recording index
+  storage-reconcile --confirm  Preserve unindexed recordings and interrupted writes for review
   storage-bind --confirm   Bind the current private media directory while offline
   backup create DIRECTORY  Snapshot the offline station to a new directory
   backup verify DIRECTORY  Validate a backup database and file digests
@@ -190,10 +191,13 @@ HELP
         echo 'Use watchtower help for offline model management syntax.' >&2
         exit 2
         ;;
-    storage-bind)
-        [[ $# == 1 && $1 == --confirm ]] || { echo 'Use watchtower storage-bind --confirm with the intended media volume mounted.' >&2; exit 2; }
+    storage-bind|storage-reconcile)
+        [[ $# == 1 && $1 == --confirm ]] || { echo "Use watchtower $command --confirm with the intended media volume mounted." >&2; exit 2; }
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
-        exec build/watchtower-native bind-media "$runtime" "$WATCHTOWER_DATA"
+        if [[ $command == storage-bind ]]; then
+            exec build/watchtower-native bind-media "$runtime" "$WATCHTOWER_DATA"
+        fi
+        exec build/watchtower-native reconcile-media "$runtime" "$WATCHTOWER_DATA"
         ;;
     storage-check|backup)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }

@@ -209,6 +209,8 @@ func main() {
 		err = backupCommand(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 	case len(os.Args) == 4 && os.Args[1] == "bind-media":
 		err = bindMedia(os.Args[2], os.Args[3])
+	case len(os.Args) == 4 && os.Args[1] == "reconcile-media":
+		err = reconcileMedia(os.Args[2], os.Args[3], os.Stdout)
 	case len(os.Args) == 3 && os.Args[1] == "purge-media":
 		err = purgeRecordingBatch(os.Args[2], os.Stdin, os.Stdout)
 	case len(os.Args) == 4 && os.Args[1] == "publish-media":

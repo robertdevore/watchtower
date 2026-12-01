@@ -125,7 +125,7 @@ func bindMedia(runtime, root string) error {
 		if err != nil {
 			return err
 		}
-		if report.Missing+report.Changed+report.Unindexed+report.Unknown != 0 {
+		if !report.healthy() {
 			return errors.New("recording volume discrepancies must be reconciled before binding")
 		}
 	}

@@ -39,14 +39,20 @@ type indexEntry struct {
 }
 
 type storageReport struct {
-	Indexed   int64    `json:"indexed"`
-	Verified  int64    `json:"verified"`
-	Missing   int64    `json:"missing"`
-	Changed   int64    `json:"changed"`
-	Pending   int64    `json:"pending_purge"`
-	Unindexed int64    `json:"unindexed"`
-	Unknown   int64    `json:"unknown_entries"`
-	Sample    []string `json:"sample_frame_ids"`
+	Indexed     int64    `json:"indexed"`
+	Verified    int64    `json:"verified"`
+	Missing     int64    `json:"missing"`
+	Changed     int64    `json:"changed"`
+	Pending     int64    `json:"pending_purge"`
+	Unindexed   int64    `json:"unindexed"`
+	Interrupted int64    `json:"interrupted_writes"`
+	Unknown     int64    `json:"unknown_entries"`
+	Sample      []string `json:"sample_frame_ids"`
+	leftovers   []string
+}
+
+func (report storageReport) healthy() bool {
+	return report.Missing == 0 && report.Changed == 0 && report.Unindexed == 0 && report.Interrupted == 0 && report.Unknown == 0
 }
 
 func privateDirectory(path string) error {
@@ -250,12 +256,23 @@ func walkMedia(ctx context.Context, runtime, action, database, media, target str
 		count++
 		if station {
 			name := entry.Name()
+			if name == recoveryDirectory && privateRecoveryDirectory(entry) {
+				return
+			}
 			id := strings.TrimSuffix(name, ".jpg")
-			if !entry.Type().IsRegular() || id+".jpg" != name || !frameID.MatchString(id) {
+			if entry.Type().IsRegular() && interruptedRecording.MatchString(name) {
+				report.Interrupted++
+			} else if !entry.Type().IsRegular() || id+".jpg" != name || !frameID.MatchString(id) {
 				report.Unknown++
+				return
 			} else if _, exists := known[name]; !exists {
 				report.Unindexed++
 				sample(id)
+			} else {
+				return
+			}
+			if len(report.leftovers) < recoveryBatchLimit && recoverableEntry(entry) {
+				report.leftovers = append(report.leftovers, name)
 			}
 		}
 	})
@@ -545,7 +562,7 @@ func backupCommand(runtime, action, root, destination string) error {
 		if _, err := validateMedia(root); err != nil {
 			return err
 		}
-		healthy := report.Missing == 0 && report.Changed == 0 && report.Unindexed == 0 && report.Unknown == 0
+		healthy := report.healthy()
 		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"schema": "watchtower.storage-check/v1", "sqlite_valid": true, "healthy": healthy, "media": report}); err != nil {
 			return err
 		}
