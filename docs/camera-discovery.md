@@ -30,7 +30,13 @@ Run a separate confirmed operation for each address or profile you review. The D
 ./watchtower adapter-enroll rtsp "$RTSP_ENDPOINT" "Driveway" "$ADAPTER_CONFIG"
 ```
 
-The RTSP adapter accepts anonymous RTSP at a private IP and a URI without a query. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
+The RTSP recording adapter accepts anonymous RTSP at a private IP and a URI without a query. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
+
+### Inspect an RTSP stream description
+
+Run `./watchtower rtsp-describe "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm` for a camera you are authorized to inspect. Omit the auth file for anonymous metadata. The command sends RTSP DESCRIBE to the selected private IP and returns declared track kinds and codec names. It refuses redirects and ignores track control addresses. Video decoding, audio capture, and authenticated RTSP recording remain separate capabilities.
+
+For a camera with a trusted TLS certificate valid for its IP, use an `rtsps://` endpoint. Credential files use Digest by default. Set `"auth":"basic"` only for a TLS camera that requires Basic. On an isolated authorized camera network with plain RTSP, the file must explicitly include `"auth":"digest","allow_http":true`. Plain RTSP does not encrypt metadata or Digest exchange.
 
 For HTTPS Digest, add `"auth":"digest"` to the camera credential file. The adapter selects the strongest supported Digest algorithm across separate challenge headers (SHA-512/256, SHA-256, then legacy MD5). Digest applies to GET requests at the configured URL only, requires a trusted certificate valid for the camera IP, and refuses redirects. Set `"auth":"basic"` or omit `auth` for Basic. The `allow_http` setting applies to ONVIF metadata calls only. ONVIF uses WS-Security regardless of this HTTP adapter setting. [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616)
 

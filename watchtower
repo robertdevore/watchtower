@@ -30,6 +30,7 @@ Watchtower commands
   adapter-enroll KIND INPUT NAME CONFIG [AUTH_FILE]  Create a pending adapter
   adapter-capabilities     List adapter capabilities and installed runtimes
   adapter-probe KIND INPUT [AUTH_FILE] --confirm  Test one authorized source
+  rtsp-describe ENDPOINT [AUTH_FILE] --confirm  Inspect authorized RTSP media tracks
   discover-interfaces      List eligible local IPv4 camera interfaces
   discover INTERFACE SUBNET --confirm  Request ONVIF announcements on one link
   onvif-services DEVICE_ENDPOINT AUTH_FILE --confirm  Inspect Media v1 service
@@ -110,6 +111,9 @@ HELP
         ;;
     adapter-probe)
         exec build/watchtower-native camera-probe "$@"
+        ;;
+    rtsp-describe)
+        exec build/watchtower-native rtsp-describe "$@"
         ;;
     discover-interfaces)
         [[ $# == 0 ]] || { echo 'Use watchtower discover-interfaces.' >&2; exit 2; }

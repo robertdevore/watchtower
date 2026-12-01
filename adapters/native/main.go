@@ -215,6 +215,8 @@ func main() {
 		err = cameraAdapters()
 	case len(os.Args) >= 2 && os.Args[1] == "camera-probe":
 		err = cameraProbeCommand(os.Args[2:])
+	case len(os.Args) >= 2 && os.Args[1] == "rtsp-describe":
+		err = rtspDescribeCommand(os.Args[2:])
 	case len(os.Args) >= 2 && os.Args[1] == "onvif":
 		err = onvifCommand(os.Args[2:])
 	case len(os.Args) >= 2 && os.Args[1] == "discovery":
