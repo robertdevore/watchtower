@@ -12,6 +12,8 @@ Run `scripts/build-native` and `scripts/build-vision` on macOS. Start the statio
 
 The interval accepts 4,000–12,000 ms per camera. The global floor accepts 30–99 percent. Each zone's confidence setting and class filter also apply. Changing the policy clears pending object presence and reactive recording state. Object observations identify a class and box, without face recognition, demographics or persistent identity tracking.
 
+With native LAN frame workers enabled, the gateway can warm the built-in Vision detector before serving camera requests. A compatible adapter analyzes a generated blank image once at startup. The capability check and warmup share a 2.5-second deadline. The gateway starts if the adapter is unavailable or warming fails.
+
 ## Install an imported detector
 
 Use a model from an approved source with documented weights, labels and redistribution terms. The compatible input is a Core ML detector with an image input and `confidence` and `coordinates` multi-array outputs that Vision exposes as recognized objects. The import probe rejects incompatible or nonfunctional models. Apple lists YOLOv3 variants for categories such as vehicles and bicycles. Package, forklift and other specialist classes require a compatible model trained to produce those labels. An installation label list grants output admission and does not teach a class. [Apple Core ML model gallery](https://developer.apple.com/machine-learning/models/)

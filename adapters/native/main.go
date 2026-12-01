@@ -194,6 +194,9 @@ func gateway(bind, upstream, cert, key string) error {
 		return err
 	}
 	defer listener.Close()
+	if capture != nil {
+		warmBuiltinVision()
+	}
 	if path := os.Getenv("WATCHTOWER_GATEWAY_SOCKET"); path != "" {
 		health, err := serveGatewayHealth(path, counters, capture)
 		if err == nil {

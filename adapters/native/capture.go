@@ -310,6 +310,26 @@ func (b *boundedCaptureOutput) Write(data []byte) (int, error) {
 	return b.data.Write(data)
 }
 
+func warmBuiltinVision() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	const detector = "./build/watchtower-vision"
+	probe := exec.CommandContext(ctx, detector, "--capabilities")
+	probe.Env = []string{}
+	output := &boundedCaptureOutput{}
+	probe.Stdout = output
+	var capabilities struct {
+		Warmup bool `json:"builtin_warmup"`
+	}
+	if probe.Run() != nil || json.Unmarshal(output.data.Bytes(), &capabilities) != nil || !capabilities.Warmup {
+		return
+	}
+	warm := exec.CommandContext(ctx, detector, "--warm")
+	warm.Env = []string{}
+	// Warmup is best effort and receives no camera data.
+	_ = warm.Run()
+}
+
 func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan, prepared *preparedCapture) {
 	start := time.Now()
 	defer func() { prepared.Elapsed = time.Since(start).Milliseconds() }()

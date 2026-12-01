@@ -71,6 +71,7 @@ func capabilities() -> [String: Any] {
         "memory_bytes": ProcessInfo.processInfo.physicalMemory,
         "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
         "builtin": ["person", "animal"],
+        "builtin_warmup": true,
         "imported_compute": "cpu-only",
     ]
 }
@@ -89,11 +90,43 @@ func write(_ inference: Inference) throws {
     FileHandle.standardOutput.write(try JSONEncoder().encode(inference))
 }
 
+func blankImage(width: Int, height: Int) throws -> CGImage {
+    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+        throw DetectorError.invalidImage
+    }
+    context.setFillColor(CGColor(gray: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    guard let image = context.makeImage() else { throw DetectorError.invalidImage }
+    return image
+}
+
+func builtin(_ analyzer: VNImageRequestHandler) throws -> Inference {
+    let human = VNDetectHumanRectanglesRequest()
+    human.upperBodyOnly = false
+    let animal = VNRecognizeAnimalsRequest()
+    try analyzer.perform([human, animal])
+    var detections = (human.results ?? []).compactMap { detection("person", $0.confidence, $0.boundingBox) }
+    for object in animal.results ?? [] {
+        guard let match = object.labels.first,
+              let found = detection("animal", match.confidence, object.boundingBox) else { continue }
+        detections.append(found)
+    }
+    let os = ProcessInfo.processInfo.operatingSystemVersion
+    let runtime = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+    let model = "apple-vision/\(runtime)/person-\(human.revision)/animal-\(animal.revision)"
+    return Inference(model: model, detections: Array(detections.prefix(24)))
+}
+
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     switch args.first {
     case "--capabilities" where args.count == 1:
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: capabilities(), options: [.sortedKeys]))
+    case "--warm" where args.count == 1:
+        let image = try blankImage(width: 320, height: 240)
+        _ = try builtin(VNImageRequestHandler(cgImage: image, orientation: .up))
     case "--compile" where args.count == 3:
         let source = URL(fileURLWithPath: args[1])
         let destination = URL(fileURLWithPath: args[2], isDirectory: true)
@@ -106,14 +139,7 @@ do {
         try FileManager.default.moveItem(at: compiled, to: destination)
     case "--check" where args.count == 2:
         let request = try coreMLRequest(args[1])
-        guard let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw DetectorError.incompatibleModel
-        }
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
-        guard let image = context.makeImage() else { throw DetectorError.incompatibleModel }
+        let image = try blankImage(width: 64, height: 64)
         try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
         _ = try objectResults(request)
     case "--model" where args.count == 2:
@@ -121,21 +147,8 @@ do {
         try VNImageRequestHandler(data: imageData(), orientation: .up).perform([request])
         try write(Inference(model: "coreml", detections: try objectResults(request)))
     case nil:
-        let human = VNDetectHumanRectanglesRequest()
-        human.upperBodyOnly = false
-        let animal = VNRecognizeAnimalsRequest()
         let analyzer = try VNImageRequestHandler(data: imageData(), orientation: .up)
-        try analyzer.perform([human, animal])
-        var detections = (human.results ?? []).compactMap { detection("person", $0.confidence, $0.boundingBox) }
-        for object in animal.results ?? [] {
-            guard let match = object.labels.first,
-                  let found = detection("animal", match.confidence, object.boundingBox) else { continue }
-            detections.append(found)
-        }
-        let os = ProcessInfo.processInfo.operatingSystemVersion
-        let runtime = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
-        let model = "apple-vision/\(runtime)/person-\(human.revision)/animal-\(animal.revision)"
-        try write(Inference(model: model, detections: Array(detections.prefix(24))))
+        try write(builtin(analyzer))
     default:
         throw DetectorError.invalidArguments
     }
