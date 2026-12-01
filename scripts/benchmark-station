@@ -87,6 +87,18 @@ def json_response(connection, path, expected=200, **params):
     return json.loads(response)
 
 
+def station_measurement(connection, path, admin, measurement_failures, label):
+    try:
+        payload = json_response(connection, path, token=admin)
+        if not isinstance(payload, dict) or not payload:
+            raise ValueError("Invalid station measurement")
+        return payload
+    except (OSError, http.client.HTTPException, RuntimeError, ValueError):
+        connection.close()
+        measurement_failures.append(label + "_unavailable")
+        return {}
+
+
 def await_station(process, core, gateway, directory, start):
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
@@ -485,32 +497,36 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             for minute, rss in memory:
                 peak_by_minute[minute] = max(peak_by_minute.get(minute, 0), rss)
             ending_storage = tree_usage(directory)
-            stats = json_response(admin_connection, "/v1/diagnostics", token=admin)
-            detectors = json_response(admin_connection, "/v1/detectors", token=admin)
-            command_summary = json_response(admin_connection, "/v1/command/history", token=admin)
+            measurement_failures = []
+            stats = station_measurement(admin_connection, "/v1/diagnostics", admin,
+                                        measurement_failures, "diagnostics")
+            detectors = station_measurement(admin_connection, "/v1/detectors", admin,
+                                            measurement_failures, "detectors")
+            command_summary = station_measurement(admin_connection, "/v1/command/history", admin,
+                                                  measurement_failures, "command_history")
+            recorded = stats.get("recorded_frames")
             accepted = sum(item["accepted"] for item in results)
             planned = sum(item["planned"] for item in results)
             recovered = [receipt for item in results for receipt in item["upload_reconciliations"]
                          if receipt["outcome"] == "confirmed"]
             full_cadence_met = all(item["accepted"] == item["planned"] for item in results)
             if profile.mode == "continuous":
-                full_cadence_met = full_cadence_met and stats["recorded_frames"] == planned and all(
+                full_cadence_met = full_cadence_met and recorded == planned and all(
                     item["recording_acks"] == item["planned"] for item in results
                 )
-            ingest = command_summary["ingest"]
-            activity = command_summary["activity"]
-            indexed = sum(row["accepted_frames"] for row in ingest)
+            ingest = command_summary.get("ingest")
+            activity = command_summary.get("activity")
+            indexed = sum(row["accepted_frames"] for row in ingest) if ingest is not None else None
             cpu = end["cpu_seconds"] - first["cpu_seconds"]
-            measurement_failures = []
             if cpu < 0:
                 measurement_failures.append("invalid_cpu_sample")
             if cameras and accepted == 0:
                 measurement_failures.append("no_accepted_frames")
-            motion_events = sum(item["motion_events"] for item in activity)
+            motion_events = sum(item["motion_events"] for item in activity) if activity is not None else None
             if profile.motion and motion_events == 0:
                 measurement_failures.append("no_motion_events")
-            inference = next((item for item in detectors["metrics"] if item["model"] == "apple-vision"), None)
-            if profile.objects and (not inference or inference["successes"] == 0):
+            inference = next((item for item in detectors.get("metrics", []) if item["model"] == "apple-vision"), None)
+            if profile.objects and detectors and (not inference or inference["successes"] == 0):
                 measurement_failures.append("no_successful_vision_samples")
 
             result = {
@@ -536,21 +552,22 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                             for item in results],
                 "accepted_frames_per_second": round(accepted / elapsed, 3),
                 "station_accepted_frames": indexed,
-                "station_count_matches_acks": indexed == accepted,
+                "station_count_matches_acks": indexed == accepted if indexed is not None else None,
                 "recovered_upload_confirmations": len(recovered),
                 "recovered_recording_confirmations": sum(receipt["recorded"] for receipt in recovered),
-                "station_count_matches_confirmations": indexed == accepted + len(recovered),
+                "station_count_matches_confirmations": indexed == accepted + len(recovered) if indexed is not None else None,
                 "full_cadence_met": full_cadence_met,
                 "station_gateway": stats.get("gateway"),
-                "recorded_frames": stats["recorded_frames"], "retained_frames_per_second": round(stats["recorded_frames"] / elapsed, 3),
-                "media_index_bytes": stats["media_bytes"],
+                "recorded_frames": recorded, "retained_frames_per_second": round(recorded / elapsed, 3) if recorded is not None else None,
+                "media_index_bytes": stats.get("media_bytes"),
                 "station_growth_bytes": {key: ending_storage[key] - starting_storage[key] for key in starting_storage},
                 "filesystem_capacity_bytes": disk.total, "filesystem_free_before_bytes": disk.free,
                 "filesystem_free_after_bytes": shutil.disk_usage(directory).free,
-                "motion_events": motion_events, "object_detections": sum(row["object_detections"] for row in activity),
-                "station_input_bytes": sum(row["jpeg_payload_bytes"] for row in ingest),
-                "station_detectors": {"adapter": detectors["hardware"], "metrics": inference,
-                                      "samples_per_second": round(inference["successes"] / elapsed, 3) if inference else 0,
+                "motion_events": motion_events,
+                "object_detections": sum(row["object_detections"] for row in activity) if activity is not None else None,
+                "station_input_bytes": sum(row["jpeg_payload_bytes"] for row in ingest) if ingest is not None else None,
+                "station_detectors": {"adapter": detectors.get("hardware"), "metrics": inference,
+                                      "samples_per_second": round(inference["successes"] / elapsed, 3) if inference else (0 if detectors else None),
                                       "mean_attempt_ms": round(inference["total_ms"] / inference["attempts"], 3) if inference else None},
             }
             if profile.name == "soak":
