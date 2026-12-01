@@ -30,13 +30,13 @@ Run a separate confirmed operation for each address or profile you review. The D
 ./watchtower adapter-enroll rtsp "$RTSP_ENDPOINT" "Driveway" "$ADAPTER_CONFIG"
 ```
 
-The RTSP recording adapter accepts anonymous RTSP at a private IP and a URI without a query. FFmpeg can follow RTSP redirects, so the recording path depends on network-level egress restrictions to keep it on an authorized camera network. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval. [FFmpeg 8.0.1 RTSP implementation](https://github.com/FFmpeg/FFmpeg/blob/n8.0.1/libavformat/rtsp.c)
+The RTSP recording adapter reads the first video track over TCP from a private RTSP or RTSPS endpoint. It refuses redirects and confines control traffic to the selected host, port, and scheme. FFmpeg decodes video from a short-lived local relay. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
 
 ### Inspect an RTSP stream description
 
-Run `./watchtower rtsp-describe "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm` for a camera you are authorized to inspect. Omit the auth file for anonymous metadata. The command sends RTSP DESCRIBE to the selected private IP and returns declared track kinds and codec names. It refuses redirects and ignores track control addresses. Video decoding, audio capture, and authenticated RTSP recording remain separate capabilities.
+Run `./watchtower rtsp-describe "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm` for a camera you are authorized to inspect. Omit the auth file for anonymous metadata. The command sends RTSP DESCRIBE to the selected private IP and returns declared track kinds and codec names. It refuses redirects and ignores track control addresses. To test decoding on the same endpoint, use `./watchtower adapter-probe rtsp "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm`.
 
-For a camera with a trusted TLS certificate valid for its IP, use an `rtsps://` endpoint. Credential files use Digest by default. Set `"auth":"basic"` only for a TLS camera that requires Basic. On an isolated authorized camera network with plain RTSP, the file must explicitly include `"auth":"digest","allow_http":true`. Plain RTSP does not encrypt metadata or Digest exchange.
+For a camera with a trusted TLS certificate valid for its IP, use an `rtsps://` endpoint. Credential files use Digest by default. The recording path supports SHA-256 and legacy MD5 Digest. Set `"auth":"basic"` only for a TLS camera that requires Basic. On an isolated authorized camera network with plain RTSP, the file must explicitly include `"auth":"digest","allow_http":true`. Plain RTSP leaves metadata, the Digest exchange, and video unencrypted.
 
 For HTTPS Digest, add `"auth":"digest"` to the camera credential file. The adapter selects the strongest supported Digest algorithm across separate challenge headers (SHA-512/256, SHA-256, then legacy MD5). Digest applies to GET requests at the configured URL only, requires a trusted certificate valid for the camera IP, and refuses redirects. Set `"auth":"basic"` or omit `auth` for Basic. The `allow_http` setting applies to ONVIF metadata calls only. ONVIF uses WS-Security regardless of this HTTP adapter setting. [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616)
 
@@ -50,7 +50,7 @@ Media2 uses a separate authorized path through the same private credential file.
 ./watchtower onvif-media2-stream "$MEDIA2_ENDPOINT" "$AUTH_FILE" "$PROFILE_TOKEN" --confirm
 ```
 
-Media v1 and Media2 operations have read-only loopback fixture coverage for profile metadata and endpoint restrictions. Physical ONVIF compatibility requires testing the selected device. The station ingests video. Audio encoding is reported as profile metadata when available. Camera controls, audio capture, and upstream authentication for the RTSP stream remain outside the implemented subset.
+Media v1 and Media2 operations have read-only loopback fixture coverage for profile metadata and endpoint restrictions. Physical ONVIF compatibility requires testing the selected device. The station ingests video. Audio encoding is reported as profile metadata when available. Camera controls and audio capture remain outside the implemented subset.
 
 ## Test a JPEG snapshot
 

@@ -78,8 +78,8 @@ if action == "adapter-enroll" {
     if !starts_with(command[4], "/") || file_exists(command[4]) { invalid("config_path_must_be_new_and_absolute") }
     mut config := {"kind":command[1], "input":command[2]}
     if len(command) == 6 {
-        if !contains(["snapshot","mjpeg"],command[1]) || !starts_with(command[5],"/") {
-            invalid("camera_auth_file_requires_http_adapter_and_absolute_path")
+        if !contains(["snapshot","mjpeg","rtsp"],command[1]) || !starts_with(command[5],"/") {
+            invalid("camera_auth_file_requires_network_adapter_and_absolute_path")
         }
         config["auth_file"] = command[5]
     }

@@ -60,14 +60,7 @@ func describeRTSP(ctx context.Context, endpoint *url.URL, login cameraLogin, tls
 	if login.Username != "" && endpoint.Scheme == "rtsp" && (!login.AllowHTTP || login.Auth != "digest") {
 		return nil, errors.New("plain RTSP credentials require explicit Digest and allow_http for an isolated camera network")
 	}
-	port := endpoint.Port()
-	if port == "" {
-		port = "554"
-		if endpoint.Scheme == "rtsps" {
-			port = "322"
-		}
-	}
-	address := net.JoinHostPort(endpoint.Hostname(), port)
+	address := rtspAddress(endpoint)
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
 	var conn net.Conn
 	var err error

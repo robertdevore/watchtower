@@ -95,6 +95,12 @@ func cameraProbeCommand(args []string) error {
 		} else {
 			_, err = pullHTTPStream(ctx, client, config.Input, inspect)
 		}
+	} else if config.Kind == "rtsp" {
+		rtsp, prepareErr := newRTSPSource(config)
+		if prepareErr != nil {
+			return prepareErr
+		}
+		_, err = rtsp.pull(ctx, inspect)
 	} else {
 		args, prepareErr := config.ffmpegArgs()
 		if prepareErr != nil {
@@ -127,7 +133,7 @@ func cameraAdapters() error {
 	add("android", "Watchtower Camera", "approved station credential and TLS pin", true, false, true)
 	add("snapshot", "literal private HTTP(S) URL", "optional HTTPS Basic or Digest and station credential", true, true, false)
 	add("mjpeg", "literal private HTTP(S) URL", "optional HTTPS Basic or Digest and station credential", true, false, true)
-	add("rtsp", "literal private RTSP URL", "station credential, anonymous RTSP source", ffmpeg == nil, false, true)
+	add("rtsp", "literal private RTSP(S) URL", "station credential, optional Digest or RTSPS Basic", ffmpeg == nil, false, true)
 	add("file", "absolute local file", "explicit file selection and station credential", ffmpeg == nil, false, true)
 	add("avfoundation", "numbered local video device", "local camera permission and station credential", ffmpeg == nil && runtime.GOOS == "darwin", false, true)
 	add("v4l2", "/dev/videoN", "local device permissions and station credential", ffmpeg == nil && runtime.GOOS == "linux", false, true)

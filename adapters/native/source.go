@@ -46,7 +46,13 @@ func source(path, core string) error {
 	}
 	isHTTP := config.Kind == "snapshot" || config.Kind == "mjpeg"
 	var args []string
-	if !isHTTP {
+	var rtsp rtspSource
+	if config.Kind == "rtsp" {
+		rtsp, err = newRTSPSource(config)
+		if err != nil {
+			return err
+		}
+	} else if !isHTTP {
 		args, err = config.ffmpegArgs()
 		if err != nil {
 			return err
@@ -118,6 +124,8 @@ func source(path, core string) error {
 			err = pullSnapshot(ctx, cameraClient, config.Input, send)
 		case "mjpeg":
 			received, err = pullHTTPStream(ctx, cameraClient, config.Input, send)
+		case "rtsp":
+			received, err = rtsp.pull(ctx, send)
 		default:
 			received, err = pullMJPEG(ctx, args, send)
 		}
@@ -219,12 +227,6 @@ func (config sourceConfig) ffmpegArgs() ([]string, error) {
 			return nil, errors.New("file adapter requires an absolute path to a regular media file")
 		}
 		prelude = append(prelude, "-re", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,avi,mjpeg,mpegts")
-	case "rtsp":
-		uri, err := url.Parse(config.Input)
-		if err != nil || !authorizedLocalURL(uri, "rtsp") {
-			return nil, errors.New("use an authorized RTSP endpoint with a private IP and no embedded credentials")
-		}
-		prelude = append(prelude, "-rtsp_transport", "tcp", "-timeout", "5000000", "-protocol_whitelist", "rtsp,tcp")
 	case "avfoundation":
 		camera, err := strconv.Atoi(config.Input)
 		if err != nil || camera < 0 || camera > 99 {
@@ -242,9 +244,13 @@ func (config sourceConfig) ffmpegArgs() ([]string, error) {
 	default:
 		return nil, errors.New("source type must be file, snapshot, mjpeg, rtsp, avfoundation or v4l2")
 	}
-	return append(prelude, "-i", config.Input, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf",
+	return jpegOutputArgs(append(prelude, "-i", config.Input)), nil
+}
+
+func jpegOutputArgs(args []string) []string {
+	return append(args, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf",
 		"fps=2,scale=w=640:h=480:force_original_aspect_ratio=decrease:force_divisible_by=2",
-		"-threads", "1", "-c:v", "mjpeg", "-q:v", "5", "-flush_packets", "1", "-f", "mpjpeg", "pipe:1"), nil
+		"-threads", "1", "-c:v", "mjpeg", "-q:v", "5", "-flush_packets", "1", "-f", "mpjpeg", "pipe:1")
 }
 
 func pullSnapshot(ctx context.Context, client *http.Client, address string, send func([]byte) (bool, error)) error {
@@ -318,9 +324,14 @@ func forwardMultipart(reader *multipart.Reader, timer *time.Timer, send func([]b
 }
 
 func pullMJPEG(ctx context.Context, args []string, send func([]byte) (bool, error)) (int, error) {
+	return pullMJPEGInput(ctx, args, nil, send)
+}
+
+func pullMJPEGInput(ctx context.Context, args []string, input io.Reader, send func([]byte) (bool, error)) (int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	child := exec.CommandContext(ctx, "ffmpeg", args...)
+	child.Stdin = input
 	child.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
 	// FFmpeg diagnostics may include the source URL.
 	child.Stderr = io.Discard
