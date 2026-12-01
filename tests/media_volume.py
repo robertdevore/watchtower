@@ -122,6 +122,19 @@ def verify(root, mounted):
     def status():
         return request("/v1/diagnostics", 200)
 
+    def assert_filesystem(readonly):
+        summary = status()
+        disk = summary["media_filesystem"]
+        blocks = os.statvfs(media)
+        assert summary["media_available"] and disk["read_only"] is readonly
+        assert set(disk) == {"total_bytes", "used_bytes", "available_bytes", "read_only"}
+        assert disk["total_bytes"] == blocks.f_blocks * blocks.f_frsize
+        assert 0 <= disk["available_bytes"] <= disk["total_bytes"] - disk["used_bytes"]
+        process = summary["station_process"]
+        assert process["peak_rss_bytes"] > 0
+        if process["average_cpu_percent_one_core"] is not None:
+            assert process["average_cpu_percent_one_core"] >= 0
+
     def upload(sequence, expected):
         return request("/v1/device/frame", expected, jpg, phone["credential"], {
             "Content-Type": "image/jpeg", "X-Watchtower-Sequence": str(sequence),
@@ -147,9 +160,10 @@ def verify(root, mounted):
         with run_station():
             queued_file.write_bytes(jpg)
             queued_file.chmod(0o600)
-            assert status()["media_available"]
+            assert_filesystem(False)
             volume.detach()
-            assert not status()["media_available"]
+            offline_status = status()
+            assert not offline_status["media_available"] and offline_status["media_filesystem"] is None
             fake_marker.write_text("b" * 64)
             fake_marker.chmod(0o600)
             queued_file.write_bytes(b"wrong volume")
@@ -169,7 +183,8 @@ def verify(root, mounted):
             wrong = subprocess.run(["./watchtower", *args], cwd=ROOT, env=env, capture_output=True, text=True)
             assert wrong.returncode != 0 and "volume identity mismatch" in wrong.stderr, (args, wrong.stderr)
         with run_station():
-            assert not status()["media_available"]
+            offline_status = status()
+            assert not offline_status["media_available"] and offline_status["media_filesystem"] is None
             assert upload(2, 507)["error"] == "frame_write_failed"
         fake_marker.unlink()
         queued_file.unlink()
@@ -177,7 +192,7 @@ def verify(root, mounted):
         if mounted:
             volume.attach(readonly=True)
             with run_station():
-                assert status()["media_available"]
+                assert_filesystem(True)
                 assert hashlib.sha256(original.read_bytes()).hexdigest() == checksum
                 assert upload(2, 507)["error"] == "frame_write_failed"
                 stats = status()
@@ -187,7 +202,7 @@ def verify(root, mounted):
 
         volume.attach()
         with run_station():
-            assert status()["media_available"]
+            assert_filesystem(False)
             assert hashlib.sha256(request(f"/v1/recordings/frame?id={frame}", 200)).hexdigest() == checksum
             second = upload(2, 201)["id"]
             request("/v1/maintenance", 200, {})

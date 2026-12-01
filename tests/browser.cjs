@@ -164,6 +164,9 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await newWorkflow.getByRole('button', {name: 'Disable workflow'}).click();
     await newWorkflow.getByRole('button', {name: 'Approve and enable workflow'}).waitFor();
     await page.getByRole('button', {name: 'Storage & diagnostics', exact: true}).click();
+    await page.getByText(/^Recording filesystem ·/).waitFor();
+    await page.getByText(/^Station peak resident memory ·/).waitFor();
+    await page.getByText(/^Station CPU since start ·/).waitFor();
     const inference = page.getByLabel('Inference interval (ms)');
     await inference.fill('9000');
     const savedPolicy = page.waitForResponse(response =>
