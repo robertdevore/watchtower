@@ -250,20 +250,20 @@ async function dashboardView(id, mode) {
     const selected = previewCamera;
     const source = snapshot.cameras.find(camera => camera.id === selected);
     const caption = frame.parentElement.querySelector('small');
-    if (source?.state !== 'active' || Date.now() - source.last_at > 4000) {
+    const concealPreview = () => {
       clearImage(frame);
       caption.textContent = 'No fresh footage available for the selected camera.';
+    };
+    if (source?.state !== 'active' || snapshot.at - source.last_at >= 4000) {
+      concealPreview();
       return;
     }
-    request('live?camera=' + encodeURIComponent(selected), undefined, true).then(blob => {
+    requestLiveFrame(selected).then(reply => {
       if (!current(id) || !frame.isConnected || selected !== previewCamera) return;
-      paint(frame, blob);
+      if (!paintLiveFrame(frame, reply, concealPreview)) return;
       caption.textContent = (source?.source === 'fixture' ? 'Synthetic fixture · ' : 'Fresh frame · ') + (source?.name || 'Camera');
     }).catch(() => {
-      if (current(id) && frame.isConnected && selected === previewCamera) {
-        clearImage(frame);
-        caption.textContent = 'No fresh footage available for the selected camera.';
-      }
+      if (current(id) && frame.isConnected && selected === previewCamera) concealPreview();
     });
   };
   const redraw = () => {

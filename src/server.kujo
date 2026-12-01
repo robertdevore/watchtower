@@ -1025,21 +1025,27 @@ func gateway_commit(req) {
     },req,true)
 }
 
-func jpeg(id, digest) {
+func jpeg(id, digest, received_at) {
     if !media_online() { return problem(503, "media_volume_unavailable") }
     let path := root + "/media/" + id + ".jpg"
     if !file_exists(path) { return problem(404, "footage_unavailable") }
     let data := read_binary_file_beneath(root + "/media", id + ".jpg", max_frame)
     if sha256(data) != digest { return problem(409, "recording_integrity_failed") }
-    return headers(set_headers(http_response(200, data), {"Content-Type":"image/jpeg", "X-Watchtower-Frame":id}))
+    mut metadata := {"Content-Type":"image/jpeg", "X-Watchtower-Frame":id}
+    if received_at != null {
+        let remaining := 4000 - max(0,current_timestamp() - received_at)
+        if remaining <= 0 { return problem(404, "frame_stale") }
+        metadata["X-Watchtower-Live-Remaining-Ms"] = to_string(remaining)
+    }
+    return headers(set_headers(http_response(200, data), metadata))
 }
 
 func live(db, req, session) {
     let id := field(req["query"], "camera", "")
     if !valid_id(id) { return problem(400, "invalid_camera") }
-    let row := one(db, "SELECT f.id,f.digest FROM cameras c JOIN frames f ON f.id=c.last_frame WHERE c.id=? AND c.state='active' AND c.last_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.session_id=? AND v.camera_id=c.id))", [id, current_timestamp() - 4000, session["id"], session["id"]])
+    let row := one(db, "SELECT f.id,f.digest,f.received_at FROM cameras c JOIN frames f ON f.id=c.last_frame WHERE c.id=? AND c.state='active' AND c.last_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.session_id=? AND v.camera_id=c.id))", [id, current_timestamp() - 4000, session["id"], session["id"]])
     if row == null { return problem(404, "frame_stale") }
-    return jpeg(row["id"], row["digest"])
+    return jpeg(row["id"], row["digest"], row["received_at"])
 }
 
 func page(req) {
@@ -1066,7 +1072,7 @@ func historical(db, req, session) {
     if !valid_id(id) { return problem(404, "recording_unavailable") }
     let frame := viewer_frame(db, id, session["id"])
     if frame == null { return problem(404, "recording_unavailable") }
-    return jpeg(id, frame["digest"])
+    return jpeg(id, frame["digest"], null)
 }
 
 func event_list(db, req, session) {

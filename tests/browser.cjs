@@ -69,6 +69,41 @@ async function desktopAlertFixture(page) {
   assert.equal(await page.evaluate(() => window.testDesktopCloses), 3);
 }
 
+async function liveFreshnessFixture(page) {
+  const camera = {id: 'A'.repeat(22), name: 'Freshness fixture', state: 'active', source: 'fixture',
+    freshness: 'fresh', mode: 'continuous', width: 320, height: 240, last_at: 1, health: '{}'};
+  const pollPaused = Promise.withResolvers();
+  const releasePoll = Promise.withResolvers();
+  let polls = 0;
+  await page.route(/\/v1\/cameras\?brief=1$/, async route => {
+    if (++polls > 1) {
+      pollPaused.resolve();
+      await releasePoll.promise;
+      await route.fulfill({json: {cameras: [{...camera, freshness: 'unavailable'}]}});
+    } else {
+      await route.fulfill({json: {cameras: [camera]}});
+    }
+  });
+  await page.route(/\/v1\/live\?camera=/, route => route.fulfill({
+    contentType: 'image/png', headers: {'X-Watchtower-Live-Remaining-Ms': '1500'},
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'),
+  }));
+  try {
+    await page.goto(process.env.WATCHTOWER_BROWSER_URL);
+    const token = page.getByLabel('Access token');
+    await token.fill(process.env.WATCHTOWER_TEST_TOKEN);
+    await token.press('Enter');
+    const card = page.locator('article').filter({hasText: camera.name});
+    await card.getByText('Synthetic fixture', {exact: true}).waitFor();
+    await pollPaused.promise;
+    await card.getByText('No fresh footage', {exact: true}).waitFor({timeout: 2500});
+    assert.equal(await card.locator('img').isVisible(), false);
+    assert.equal(await card.getByRole('button', {name: 'Full screen'}).isEnabled(), false);
+  } finally {
+    releasePoll.resolve();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.WATCHTOWER_CHROME,
@@ -424,7 +459,9 @@ async function desktopAlertFixture(page) {
     await page.getByRole('button', {name: 'Events', exact: true}).click();
     await page.getByRole('heading', {name: 'Near wall'}).waitFor();
     assert.deepEqual(unexpected, []);
-    process.stdout.write('Browser workflow passed\n');
+    const freshnessPage = await browser.newPage();
+    try { await liveFreshnessFixture(freshnessPage); } finally { await freshnessPage.close(); }
+    process.stdout.write('Browser workflow and stalled-refresh live expiry passed\n');
   } finally {
     await browser.close();
   }

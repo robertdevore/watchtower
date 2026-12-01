@@ -627,6 +627,7 @@ def run(service, root, core, gateway, env, black, motion):
         assert "x-watchtower-frame" not in observed_headers
         assert request("/v1/live?camera=" + camera, 200, key=admin, response_headers=observed_headers).startswith(b"\xff\xd8")
         assert observed_headers["x-watchtower-frame"] == moving["id"]
+        assert 0 < int(observed_headers["x-watchtower-live-remaining-ms"]) <= 4000
         deliveries = [webhook.get(timeout=12) for _ in range(4)]
         assert deliveries[0][1] == deliveries[1][1]
         assert len({delivery[1] for delivery in deliveries[1:]}) == 3

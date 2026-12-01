@@ -34,7 +34,7 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
     relay = subprocess.Popen([*opts, "--confirm"], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     tls = ssl.create_default_context(cafile=str(cert))
 
-    def relayed(path, expected, token=None, data=None, headers=None):
+    def relayed(path, expected, token=None, data=None, headers=None, response_headers=None):
         fields = {"Content-Type": "application/json", **(headers or {})}
         if token:
             fields["Authorization"] = "Bearer " + token
@@ -48,6 +48,8 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
             value = response.read()
             assert response.status == expected, (path, expected, response.status, value[:200])
             assert response.headers["Cache-Control"] == "no-store"
+            if response_headers is not None:
+                response_headers.update((key.lower(), value) for key, value in response.headers.items())
             if response.headers.get_content_type() == "application/json":
                 return json.loads(value)
             return value
@@ -70,13 +72,17 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         relayed("/v1/session", 401, device)
         relayed("/v1/cameras", 403, review["token"], headers={"Host": "different.example"})
         relayed("/v1/recordings", 403, live["token"])
-        assert relayed("/v1/live?camera=" + camera, 200, live["token"]).startswith(b"\xff\xd8")
+        freshness = {}
+        assert relayed("/v1/live?camera=" + camera, 200, live["token"], response_headers=freshness).startswith(b"\xff\xd8")
+        assert 0 < int(freshness["x-watchtower-live-remaining-ms"]) <= 4000
         profile = relayed("/v1/session", 200, review["token"])
         assert profile["transport"] == "relay" and profile["recordings"] and not profile["exports"]
         live_camera, = relayed("/v1/cameras?brief=1", 200, review["token"])["cameras"]
         assert live_camera["id"] == camera
         assert not {"receipt_age_ms", "indexed_frames_5s", "recent_motion", "last_recorded"}.intersection(live_camera)
-        assert relayed("/v1/recordings/frame?id=" + frame, 200, review["token"]) == footage
+        historical = {}
+        assert relayed("/v1/recordings/frame?id=" + frame, 200, review["token"], response_headers=historical) == footage
+        assert "x-watchtower-live-remaining-ms" not in historical
         relayed("/v1/recordings/frame?id=" + other_frame, 404, review["token"])
         answer = relayed("/v1/analyst", 200, review["token"], {"question": "Show motion last 24 hours"})
         assert any(item["recording_id"] == frame for item in answer["evidence"])

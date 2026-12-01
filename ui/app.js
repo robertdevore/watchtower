@@ -17,6 +17,7 @@ let playbackRequest = 0;
 let liveGroup = '';
 let liveCards = new Map();
 const urls = new Set();
+const liveFrameTimers = new Map();
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -42,7 +43,7 @@ function focusView() {
   (heading || workspace).focus();
 }
 
-async function request(path, data, binary = false) {
+async function requestResponse(path, data) {
   const issued = credential;
   const headers = {'Authorization': 'Bearer ' + issued};
   if (data !== undefined) headers['Content-Type'] = data instanceof Blob ? data.type : 'application/json';
@@ -62,11 +63,26 @@ async function request(path, data, binary = false) {
     error.code = code;
     throw error;
   }
+  return response;
+}
+
+async function request(path, data, binary = false) {
+  const response = await requestResponse(path, data);
   return binary ? response.blob() : response.json();
+}
+
+async function requestLiveFrame(camera) {
+  const started = performance.now();
+  const response = await requestResponse('live?camera=' + encodeURIComponent(camera));
+  const remaining = Number(response.headers.get('X-Watchtower-Live-Remaining-Ms'));
+  if (!Number.isInteger(remaining) || remaining < 1 || remaining > 4000) throw new Error('Frame freshness unavailable');
+  return {blob: await response.blob(), deadline: started + remaining};
 }
 
 function current(id) { return credential && generation === id; }
 function clearImage(img) {
+  clearTimeout(liveFrameTimers.get(img));
+  liveFrameTimers.delete(img);
   if (img.src.startsWith('blob:')) {
     URL.revokeObjectURL(img.src);
     urls.delete(img.src);
@@ -81,11 +97,19 @@ function paint(img, blob) {
   img.src = url;
   img.hidden = false;
 }
+function paintLiveFrame(img, frame, expire) {
+  const remaining = frame.deadline - performance.now();
+  if (remaining <= 0) { expire(); return false; }
+  paint(img, frame.blob);
+  liveFrameTimers.set(img, setTimeout(expire, Math.floor(remaining)));
+  return true;
+}
 function retire() {
   generation++;
   playbackRequest++;
   clearTimeout(refreshTimer);
   clearTimeout(playbackTimer);
+  for (const img of liveFrameTimers.keys()) clearImage(img);
   for (const url of urls) URL.revokeObjectURL(url);
   urls.clear();
   workspace.replaceChildren();
@@ -271,9 +295,9 @@ async function live(id) {
         card.health.textContent = details.join(' · ');
         if (card.time === camera.last_at) return;
         try {
-          const blob = await request('live?camera=' + camera.id, undefined, true);
+          const frame = await requestLiveFrame(camera.id);
           if (!current(id)) return;
-          paint(card.img, blob);
+          if (!paintLiveFrame(card.img, frame, () => conceal(card, 'No fresh footage'))) return;
           card.time = camera.last_at;
           card.unavailable.hidden = true;
           card.full.disabled = false;
