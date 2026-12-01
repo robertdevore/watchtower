@@ -20,6 +20,7 @@ from command_center import verify_command_center
 from exchange import verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
 from perimeter import verify_perimeter
+from relay import verify_relay
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -567,6 +568,12 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/analyst", 404, {"question": "What about last 24 hours?", "context": {"intent": "activity", "period": "today", "camera_id": adapter_id}}, review["token"])
     adapter_frames = request("/v1/recordings?camera=" + adapter_id, 200, key=admin)["frames"]
     assert len(adapter_frames) >= 3, adapter_frames
+    def refresh_relay_frame():
+        sequence = request("/v1/device/status", 200, {}, key, lan=True)["sequence"]
+        submit(sequence + 1, black)
+
+    verify_relay(ROOT, root, env, request, viewer, admin=admin, device=key, camera=camera, frame=frame,
+                 footage=stored, other_frame=adapter_frames[0]["id"], refresh=refresh_relay_frame)
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
             WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1"))

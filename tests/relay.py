@@ -1,0 +1,108 @@
+"""Exercise Relay with a trusted, loopback-only TLS fixture."""
+import base64
+import hashlib
+import json
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+
+def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, camera, frame, footage, other_frame, refresh):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    authority = f"127.0.0.1:{port}"
+    url = "https://" + authority
+    cert = Path(directory) / "relay-fixture.crt"
+    key = Path(directory) / "relay-fixture.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-days", "1", "-subj", "/CN=Watchtower Relay fixture",
+                    "-addext", "subjectAltName=IP:127.0.0.1", "-out", str(cert), "-keyout", str(key)],
+                   cwd=cwd, check=True, capture_output=True)
+    key.chmod(0o600)
+    opts = ["./watchtower", "relay", authority, "127.0.0.1/32", authority, str(cert), str(key)]
+    assert subprocess.run(opts, cwd=cwd, env=env, capture_output=True, timeout=5).returncode != 0
+    wrong_host = [*opts[:4], f"localhost:{port}", *opts[5:], "--confirm"]
+    rejected = subprocess.run(wrong_host, cwd=cwd, env=env, capture_output=True, timeout=5)
+    assert rejected.returncode != 0 and b"cover the configured HTTPS host" in rejected.stderr
+    with socket.socket() as probe:
+        assert probe.connect_ex(("127.0.0.1", port)) != 0, "Relay enabled without confirmation"
+    relay = subprocess.Popen([*opts, "--confirm"], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    tls = ssl.create_default_context(cafile=str(cert))
+
+    def relayed(path, expected, token=None, data=None, headers=None):
+        fields = {"Content-Type": "application/json", **(headers or {})}
+        if token:
+            fields["Authorization"] = "Bearer " + token
+        body = json.dumps(data).encode() if data is not None else None
+        req = urllib.request.Request(url + path, data=body, headers=fields)
+        try:
+            response = urllib.request.urlopen(req, context=tls, timeout=4)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            value = response.read()
+            assert response.status == expected, (path, expected, response.status, value[:200])
+            assert response.headers["Cache-Control"] == "no-store"
+            if response.headers.get_content_type() == "application/json":
+                return json.loads(value)
+            return value
+
+    try:
+        for _ in range(120):
+            assert relay.poll() is None, "Relay exited at startup"
+            try:
+                assert b"Unlock Command" in relayed("/", 200)
+                break
+            except urllib.error.URLError:
+                time.sleep(.05)
+        else:
+            raise RuntimeError("Relay never became ready")
+        live = viewer("Relay live fixture", "live", [camera])
+        review = viewer("Relay review fixture", "export", [camera])
+        refresh()
+        relayed("/v1/session", 401)
+        relayed("/v1/session", 401, admin)
+        relayed("/v1/session", 401, device)
+        relayed("/v1/cameras", 403, review["token"], headers={"Host": "different.example"})
+        relayed("/v1/recordings", 403, live["token"])
+        assert relayed("/v1/live?camera=" + camera, 200, live["token"]).startswith(b"\xff\xd8")
+        profile = relayed("/v1/session", 200, review["token"])
+        assert profile["transport"] == "relay" and profile["recordings"] and not profile["exports"]
+        assert [row["id"] for row in relayed("/v1/cameras?brief=1", 200, review["token"])["cameras"]] == [camera]
+        assert relayed("/v1/recordings/frame?id=" + frame, 200, review["token"]) == footage
+        relayed("/v1/recordings/frame?id=" + other_frame, 404, review["token"])
+        answer = relayed("/v1/analyst", 200, review["token"], {"question": "Show motion last 24 hours"})
+        assert any(item["recording_id"] == frame for item in answer["evidence"])
+        relayed("/v1/analyst", 403, review["token"], {"question": "Show motion"}, {"Origin": "https://other.example"})
+        relayed("/v1/evidence?id=" + frame, 404, review["token"])
+        relayed("/v1/export/frame?id=" + frame, 404, review["token"])
+        relayed("/v1/viewer-sessions", 404, admin)
+        relayed("/v1/cameras", 404, admin, {})
+        relayed("/v1/device/status", 404, device, {})
+        relayed("/_relay/v1/session", 404, review["token"])
+        assert local_request("/v1/session", 200, key=admin)["role"] == "administrator"
+
+        if env.get("WATCHTOWER_PLAYWRIGHT"):
+            pem = subprocess.check_output(["openssl", "x509", "-in", str(cert), "-pubkey", "-noout"])
+            der = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pem)
+            spki = base64.b64encode(hashlib.sha256(der).digest()).decode()
+            subprocess.run(["node", "tests/browser.cjs"], cwd=cwd, check=True,
+                           env=dict(env, WATCHTOWER_BROWSER_URL=url, WATCHTOWER_TEST_TOKEN=review["token"],
+                                    WATCHTOWER_RELAY_BROWSER=spki))
+        rotated = local_request("/v1/viewer-sessions", 200, {"action": "rotate", "id": review["id"]}, admin)
+        relayed("/v1/session", 401, review["token"])
+        assert relayed("/v1/session", 200, rotated["token"])["recordings"]
+        local_request("/v1/viewer-sessions", 200, {"action": "revoke", "id": review["id"]}, admin)
+        relayed("/v1/session", 401, rotated["token"])
+    finally:
+        if relay.poll() is None:
+            relay.terminate()
+        output, _ = relay.communicate(timeout=10)
+        if output:
+            print(output.decode())
+    print("Relay TLS, scoped viewing, private gateway and viewer revocation passed")

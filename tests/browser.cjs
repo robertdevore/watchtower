@@ -6,6 +6,9 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
   const browser = await chromium.launch({
     executablePath: process.env.WATCHTOWER_CHROME,
     headless: true,
+    args: process.env.WATCHTOWER_RELAY_BROWSER
+      ? ['--ignore-certificate-errors-spki-list=' + process.env.WATCHTOWER_RELAY_BROWSER]
+      : [],
   });
   try {
     const page = await browser.newPage({viewport: {width: 1260, height: 860}});
@@ -15,6 +18,23 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await page.getByLabel('Access token').fill(process.env.WATCHTOWER_TEST_TOKEN);
     await page.getByRole('button', {name: 'Unlock'}).click();
     await page.getByRole('heading', {name: 'Live view'}).waitFor();
+    if (process.env.WATCHTOWER_RELAY_BROWSER) {
+      await page.getByText('Relay review fixture · Relay', {exact: true}).waitFor();
+      assert.equal(await page.getByRole('button', {name: 'Cameras', exact: true}).count(), 0);
+      assert.equal(await page.getByRole('button', {name: 'Command Center', exact: true}).count(), 0);
+      await page.getByRole('button', {name: 'Timeline', exact: true}).click();
+      await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
+      assert.equal(await page.getByRole('button', {name: 'Verify evidence'}).count(), 0);
+      await page.getByRole('button', {name: 'Analyst', exact: true}).click();
+      await page.getByLabel('Ask about activity').fill('Show motion last 24 hours');
+      await page.getByRole('button', {name: 'Ask Analyst'}).click();
+      await page.getByText(/Cited observations/).click();
+      await page.getByRole('button', {name: 'View cited frame'}).first().click();
+      await page.getByRole('img', {name: 'Recorded frame from Synthetic evaluation'}).first().waitFor();
+      assert.deepEqual(unexpected, []);
+      process.stdout.write('Browser Relay review passed\n');
+      return;
+    }
     if (process.env.WATCHTOWER_SYNC_BROWSER) {
       await page.getByLabel('Workspace layout').selectOption('playback');
       await page.getByRole('heading', {name: 'Synchronized playback'}).waitFor();
@@ -155,7 +175,9 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await drawing.click({position: {x: 330, y: 180}});
     await drawing.click({position: {x: 420, y: 245}});
     await page.getByRole('button', {name: 'Apply map item'}).click();
+    const originalMap = await drawing.elementHandle();
     await page.getByRole('button', {name: 'Save property'}).click();
+    await originalMap.waitForElementState('hidden');
     await page.getByRole('img', {name: 'Synthetic layout'}).locator('text').filter({hasText: 'Browser utility room'}).waitFor();
     await page.getByText('Create property', {exact: true}).click();
     await page.getByLabel('New property name').fill('Second browser layout');

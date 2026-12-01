@@ -9,7 +9,7 @@ The operator owns the workstation, camera endpoints, and LAN address selection. 
 - Replays of old frame sequences are rejected. Server receive time controls freshness and retention. Camera capture time is reported separately.
 - Private data files and a private data directory depend on the host account, OS permissions, and disk protection. A malicious process running as the same account is outside this isolation boundary. Protect backups under the same policy.
 - Evidence verification compares exact stored bytes to the digest committed at ingest. The digest alone cannot demonstrate completeness or scene accuracy. Frame references can outlive retained bytes.
-- Use private LAN or operator-configured VPN transport, with a deliberately chosen listener address. No router or external provider is configured by this application.
+- The optional Relay terminates TLS on a specified private address, checks the real socket peer and configured host, and forwards a fixed set of viewer routes. The core uses distinct routes that accept camera-scoped viewer sessions and enforce revocation. Keep Relay on operator-approved private networks. Watchtower configures no router or provider.
 - Parser resource limits reduce impact. Full process sandboxing, deployment rate budgets, device time attestation, independent forensic verification, and secure deletion remain separate requirements.
 
 A transient raw JPEG is staged in Kujo's mode-0600 spool before normalization. A terminated upload can leave bytes behind. The private spool is excluded from backup handling and the local maintenance task removes recognized interrupted-upload artifacts after one minute. File-system snapshots and recoverable disk remnants depend on the host's protection policy.

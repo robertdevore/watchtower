@@ -39,6 +39,7 @@ The APK targets Android 35 and requires API 26 or later. The development signing
 - [Cartographer property layouts](docs/cartographer.md)
 - [Command workspaces and charts](docs/command.md)
 - [Analyst questions and evidence](docs/analyst.md)
+- [Relay private remote viewing](docs/relay.md)
 - [Perimeter camera regions](docs/perimeter.md)
 - [Local object detectors](docs/detectors.md)
 - [Kujo and existing system audit](docs/audit.md)

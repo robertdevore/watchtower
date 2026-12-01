@@ -38,6 +38,10 @@ Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET
 
 `GET /v1/viewer-sessions` lists active grants for administrators without returning token material. The same POST accepts `{"action":"rotate","id":"<session-id>"}` or `{"action":"revoke","id":"<session-id>"}`. Creation and rotation disclose the replacement token only in that response. Exports through the administrator CLI retain their existing local evidence verification behavior.
 
+## Private Relay API
+
+The optional HTTPS listener admits the configured socket peer and host. It serves the same Command assets and exposes viewer session, camera list, live, recording, event, and Analyst routes with camera-scoped review permissions. The session response includes `transport: "relay"` and `exports: false`. [Relay setup and access boundaries](relay.md)
+
 ## Analyst API
 
 Analyst uses recording review permission and current camera grants. It returns scoped observation and recording references from local storage. [Questions, follow-ups, and response details](analyst.md)

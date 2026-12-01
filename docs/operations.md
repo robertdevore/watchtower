@@ -104,10 +104,10 @@ Use a local volume that preserves POSIX ownership and permissions, locks, and di
 | USB or built-in camera | AVFoundation on macOS and V4L2 on Linux adapters supplied. Actual webcam verification pending. |
 | Linux | Intended for Kujo core and native adapters. Full platform run pending. |
 | Windows and iOS | No supported station or camera app in this build. |
-| ONVIF, WebRTC, managed Relay | Integration work remains open. |
+| ONVIF, WebRTC, remote viewing | ONVIF Media v1 and private Relay passed local fixtures. See the device and transport guides for physical verification limits. WebRTC remains open. |
 
 ## Troubleshooting and remote access
 
-Use `./watchtower doctor` to check the local service. With Android, compare the saved server address and pin with the workstation, check the camera's pending/disabled state, choose a smaller JPEG size if needed, and verify that the selected Wi-Fi allows clients to talk to one another. After a TLS identity change use a fresh ticket. Keep the management port bound to loopback. Use a deliberately configured private network or an authenticated operator-managed tunnel for remote use. There is no bundled viewer relay or automatic router configuration.
+Use `./watchtower doctor` to check the local service. With Android, compare the saved server address and pin with the workstation, check the camera's pending/disabled state, choose a smaller JPEG size if needed, and verify that the selected Wi-Fi allows clients to talk to one another. After a TLS identity change use a fresh ticket. Keep the management port bound to loopback. Use the optional [Relay](relay.md) on an approved private network or operator-managed tunnel for remote viewing.
 
 To uninstall, stop Watchtower and remove its checkout from your software installation. Preserve or remove its confidential state directory separately under your own retention requirements. On Android, uninstall Watchtower Camera to remove its local encrypted pairing data. Revoke its device credential in Command when retiring the phone.
