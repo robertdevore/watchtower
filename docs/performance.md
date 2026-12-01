@@ -121,3 +121,13 @@ Ordinary uploads show where the reported latency grew. Figures are medians in mi
 | Client time outside the gateway | 1.0 | 0.9 | 0.7 |
 
 The station's plan and store round trips account for most of the observed increase. JPEG normalization and time outside the gateway changed little. The one-minute host load rose from 3.52 at launch to 4.86 in the ninth minute and 6.79 in the final minute. The shared-host run cannot isolate Kujo scheduling, SQLite contention, or host load as the cause. [Per-minute stage timing receipt](benchmarks/intel-mac-2026-11-30-timed-lan-soak.json)
+
+## Bounded SQLite connection reuse
+
+At `f46d0af`, station requests leased SQLite connections from a pool capped at 32 with a 4-second acquisition deadline. The station still applies the foreign-key and write-wait policy to each request. The integration fixture rejected the last statement of a camera configuration transaction and confirmed that earlier updates rolled back and subsequent requests succeeded.
+
+An isolated Kujo 1.10.0 probe ran 600 read-only transactions with an immediate write lock per trial against one local WAL database. The two fresh-connection trials took 1,020 and 216 ms. The corresponding pooled trials took 71 and 67 ms. Both paths applied the same connection settings. The probe measures a minimal transaction and omits capture, writing media, and concurrent activity.
+
+The ten-minute two-worker run retained 2,208 of 2,400 scheduled frames (3.675 FPS). It skipped 190 slots and received two `507 frame_write_failed` responses, one per camera. The receipt does not identify the underlying write failures. The gateway logged no busy or upstream errors, all 282 Vision attempts succeeded, and reconnection restored matching live footage in 1.52 seconds. The capture gate failed on the 507 responses and the run remained below 4 FPS.
+
+Ordinary upload acknowledgment medians in the pooled run were 91.0 ms in the first minute and 588.9 ms in the final minute. Plan medians rose from 17.2 to 137.0 ms and store medians rose from 69.6 to 443.7 ms. Connection reuse reduced the isolated open-and-transaction cost. The sustained station slowdown persisted in the shared-host run. [Pooled station receipt](benchmarks/intel-mac-2026-11-30-pooled-soak.json)
