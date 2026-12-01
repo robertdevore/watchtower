@@ -28,6 +28,16 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
         time.sleep(.16)
         return submit(sequence, jpeg)["recorded"]
 
+    def wait_for_backup(job):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            runs = request("/v1/workflow-runs", 200, key=admin)["runs"]
+            run = next((row for row in runs if row["workflow_id"] == job), None)
+            if run and run["status"] != "running":
+                return run
+            time.sleep(.1)
+        raise AssertionError("scheduled backup did not finish")
+
     request("/v1/workflows", 401, key=viewer)
     request("/v1/workflow-runs", 401, key=viewer)
     request("/v1/workflow-maintenance", 401, {}, viewer)
@@ -81,6 +91,7 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
         pending = [pool.submit(request, "/v1/backup-workflow-maintenance", 200, {}, admin) for _ in range(2)]
         for task in pending:
             assert task.result()["attempted"] <= 1
+    wait_for_backup(jobs["backup"])
 
     runs = [row for row in request("/v1/workflow-runs", 200, key=admin)["runs"] if row["workflow_id"] in expected]
     assert len(runs) == len(expected), runs
@@ -119,6 +130,7 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
     finally:
         changed_frame.write_bytes(original)
     request("/v1/backup-workflow-maintenance", 200, {}, admin)
+    wait_for_backup(full_backup)
     failed = {row["workflow_id"]: row for row in request("/v1/workflow-runs", 200, key=admin)["runs"]}
     assert failed[bad_evidence]["status"] == "degraded"
     assert failed[full_backup]["status"] == "failed" and failed[full_backup]["error"] == "backup_snapshot_failed"
