@@ -108,34 +108,37 @@ def exercise(checkout, root, service, core, lan, entered, pause):
             "X-Watchtower-Captured-At":str(round(time.time()*1000)),
         })
 
-    def change_during_sample(change, expected):
+    def change_during_sample(change, expected, seq=1):
         entered.unlink(missing_ok=True)
         pause.touch()
         with ThreadPoolExecutor(max_workers=1) as thread:
-            pending = thread.submit(upload, 1, expected)
+            pending = thread.submit(upload, seq, expected)
             try:
                 deadline = time.monotonic() + 4
                 while not entered.exists():
                     if pending.done() or time.monotonic() >= deadline:
                         raise RuntimeError("detector did not reach its gate")
                     time.sleep(.01)
+                reached_detector = round(time.time()*1000)
                 change()
             finally:
                 pause.unlink(missing_ok=True)
-            return pending.result()
+            return pending.result(), reached_detector
 
     def change_masks():
         busy = upload(2, 429)
         assert busy["error"] == "frame_workers_busy"
         request("/v1/cameras", 200, {"id":camera, "masks":[[0,0,1000,1000]]}, admin)
 
-    rejected = change_during_sample(change_masks, 429)
+    rejected, _ = change_during_sample(change_masks, 429)
     assert rejected["error"] == "frame_policy_changed"
     request("/v1/live?camera=" + camera, 404, token=admin)
     assert not list((root / "media").glob("*.jpg")) and not list((root / "spool").iterdir())
 
-    posted = change_during_sample(lambda: request("/v1/storage", 200, {"object_enabled":0}, admin), 201)
-    assert posted["recorded"]
+    posted, reached_detector = change_during_sample(
+        lambda: request("/v1/storage", 200, {"object_enabled":0}, admin), 201
+    )
+    assert posted["recorded"] and posted["received_at"] <= reached_detector
     expected = subprocess.run(["./build/watchtower-native", "jpeg", "[[0,0,1000,1000]]", "0"], cwd=checkout,
                               input=jpg, capture_output=True, check=True)
     masked = base64.b64decode(json.loads(expected.stdout)["jpeg"])
@@ -143,7 +146,14 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     assert not request("/v1/detectors", 200, token=admin)["metrics"]
     assert not any(row["kind"] == "object" for row in request("/v1/events", 200, token=admin)["events"])
     assert upload(1, 409)["error"] == "frame_sequence_reused"
-    print("Gateway worker admission, policy rechecks and masked commit passed")
+    request("/v1/storage", 200, {"object_enabled":1}, admin)
+    time.sleep(.15)
+    revoked, _ = change_during_sample(
+        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=2
+    )
+    assert revoked["error"] == "device_unavailable"
+    assert len(list((root / "media").glob("*.jpg"))) == 1
+    print("Gateway worker admission, receipt time, policy rechecks and masked commit passed")
 
 
 if __name__ == "__main__":
