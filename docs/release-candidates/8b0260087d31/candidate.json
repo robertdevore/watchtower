@@ -1,0 +1,121 @@
+{
+  "android": {
+    "apk": "watchtower-camera.apk",
+    "apk_sha256": "c9ce2554bb448c579444ede79122985cf9d8805f92b09350bfb4b1e50ee1ed3a",
+    "min_sdk": 26,
+    "package": "org.kujolang.watchtower",
+    "permissions": [
+      "android.permission.CAMERA",
+      "android.permission.INTERNET"
+    ],
+    "schema": "watchtower.android-apk/v1",
+    "sideload": "watchtower-camera-sideload.zip",
+    "signature_schemes": [
+      2,
+      3
+    ],
+    "signer_sha256": "88932d21b65d493de057431662244ae5f4b1edbe1ecede0363165c0e647e3861",
+    "signing": "development",
+    "target_sdk": 35,
+    "version_code": 1,
+    "version_name": "0.1.0"
+  },
+  "schema": "watchtower.release-candidate/v1",
+  "source_commit": "8b0260087d311013428a3ec0a21fc839a959e6c1",
+  "stations": [
+    {
+      "arch": "amd64",
+      "archive": "watchtower-station-darwin-amd64-8b0260087d31.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/bluenviron/gortsplib/v4": "v4.16.2",
+        "github.com/bluenviron/mediacommon/v2": "v2.4.1",
+        "github.com/google/uuid": "v1.6.0",
+        "github.com/icholy/digest": "v1.2.0",
+        "github.com/pion/logging": "v0.2.3",
+        "github.com/pion/randutil": "v0.1.0",
+        "github.com/pion/rtcp": "v1.2.15",
+        "github.com/pion/rtp": "v1.8.21",
+        "github.com/pion/sdp/v3": "v3.0.15",
+        "github.com/pion/srtp/v3": "v3.0.6",
+        "github.com/pion/transport/v3": "v3.0.7",
+        "golang.org/x/net": "v0.43.0",
+        "golang.org/x/sys": "v0.35.0"
+      },
+      "native_sha256": "0f7245f5ca568f2831ba3237ab4855cff0ebbe7dc06bbf12b54fe8504a814475",
+      "os": "darwin",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "8b0260087d311013428a3ec0a21fc839a959e6c1"
+    },
+    {
+      "arch": "arm64",
+      "archive": "watchtower-station-darwin-arm64-8b0260087d31.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/bluenviron/gortsplib/v4": "v4.16.2",
+        "github.com/bluenviron/mediacommon/v2": "v2.4.1",
+        "github.com/google/uuid": "v1.6.0",
+        "github.com/icholy/digest": "v1.2.0",
+        "github.com/pion/logging": "v0.2.3",
+        "github.com/pion/randutil": "v0.1.0",
+        "github.com/pion/rtcp": "v1.2.15",
+        "github.com/pion/rtp": "v1.8.21",
+        "github.com/pion/sdp/v3": "v3.0.15",
+        "github.com/pion/srtp/v3": "v3.0.6",
+        "github.com/pion/transport/v3": "v3.0.7",
+        "golang.org/x/net": "v0.43.0",
+        "golang.org/x/sys": "v0.35.0"
+      },
+      "native_sha256": "a9036a6686c87d3be516997b7f927a004b57e583fee86f7386625f840ea8aa67",
+      "os": "darwin",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "8b0260087d311013428a3ec0a21fc839a959e6c1"
+    },
+    {
+      "arch": "amd64",
+      "archive": "watchtower-station-linux-amd64-8b0260087d31.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/bluenviron/gortsplib/v4": "v4.16.2",
+        "github.com/bluenviron/mediacommon/v2": "v2.4.1",
+        "github.com/google/uuid": "v1.6.0",
+        "github.com/icholy/digest": "v1.2.0",
+        "github.com/pion/logging": "v0.2.3",
+        "github.com/pion/randutil": "v0.1.0",
+        "github.com/pion/rtcp": "v1.2.15",
+        "github.com/pion/rtp": "v1.8.21",
+        "github.com/pion/sdp/v3": "v3.0.15",
+        "github.com/pion/srtp/v3": "v3.0.6",
+        "github.com/pion/transport/v3": "v3.0.7",
+        "golang.org/x/sys": "v0.35.0"
+      },
+      "native_sha256": "3302a759906079c070efc94c6c861cbbab21294360daedd6c9dac37a9875ecb9",
+      "os": "linux",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "8b0260087d311013428a3ec0a21fc839a959e6c1"
+    },
+    {
+      "arch": "arm64",
+      "archive": "watchtower-station-linux-arm64-8b0260087d31.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/bluenviron/gortsplib/v4": "v4.16.2",
+        "github.com/bluenviron/mediacommon/v2": "v2.4.1",
+        "github.com/google/uuid": "v1.6.0",
+        "github.com/icholy/digest": "v1.2.0",
+        "github.com/pion/logging": "v0.2.3",
+        "github.com/pion/randutil": "v0.1.0",
+        "github.com/pion/rtcp": "v1.2.15",
+        "github.com/pion/rtp": "v1.8.21",
+        "github.com/pion/sdp/v3": "v3.0.15",
+        "github.com/pion/srtp/v3": "v3.0.6",
+        "github.com/pion/transport/v3": "v3.0.7",
+        "golang.org/x/sys": "v0.35.0"
+      },
+      "native_sha256": "d8be36a5dda7475108c8f905619b3ddfaa78d04e9d752674750988ce473c4f97",
+      "os": "linux",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "8b0260087d311013428a3ec0a21fc839a959e6c1"
+    }
+  ]
+}

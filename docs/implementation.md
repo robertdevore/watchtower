@@ -23,22 +23,23 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 - Inline JPEG normalization uses a bounded child process. With native LAN workers enabled, the gateway normalizes JPEGs within its HTTP admission limit and runs scheduled Vision samples in separate bounded slots. Kujo issues the preparation policy and rechecks it in the recording transaction. See the [performance report](performance.md).
 - Station handlers lease a SQLite connection from a bounded Kujo pool. Each lease applies the station's foreign-key and write-wait policy. A failed handler closes the connection before returning its lease, so an unfinished transaction cannot reach a later request.
 - Motion analysis caches the cell ranges for each configured zone after privacy exclusions. Capture still checks the active schedule and applies the zone's thresholds. Configuration changes refresh the ranges, and the station rebuilds them after restart.
+- Kujo labels elevated motion as an inference and links same-camera observed events and retained recordings. Command uses the existing evidence integrity route for the selected recording.
 
 ## Measured source composition
 
-Counts are from tracked runtime and test files at `a39e9b1`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher and station distribution tools. Bash includes the extensionless shell scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from tracked runtime and test files at `8b02600`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher and station distribution tools. Bash includes the extensionless shell scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
-| Kujo | 31 | 4,660 |
+| Kujo | 31 | 4,705 |
 | Go | 40 | 5,914 |
-| JavaScript | 6 | 2,929 |
-| Python | 15 | 3,191 |
+| JavaScript | 6 | 2,943 |
+| Python | 15 | 3,232 |
 | Java | 4 | 875 |
-| Bash | 8 | 611 |
+| Bash | 8 | 627 |
 | Swift | 1 | 158 |
 | CSS | 1 | 124 |
 | SQL | 1 | 44 |
 | HTML | 1 | 37 |
 | XML | 1 | 16 |
-| **Total** | **109** | **18,559** |
+| **Total** | **109** | **18,675** |
