@@ -32,6 +32,8 @@ Run a separate confirmed operation for each address or profile you review. The D
 
 The RTSP recording adapter reads the first video track over TCP from a private RTSP or RTSPS endpoint. It refuses redirects and confines control traffic to the selected host, port, and scheme. FFmpeg decodes video from a short-lived local relay. Snapshot and MJPEG adapters support anonymous HTTP(S), HTTPS Basic, and HTTPS Digest. Pass the absolute credential-file path after the input for `adapter-probe` and after the new adapter config path for `adapter-enroll`. Camera credentials stay in the local file, separate from the station ingestion credential. The single-frame probe reports decoded JPEG dimensions and timing and leaves the station registry and media untouched. Enrollment creates a pending adapter that still needs administrator approval.
 
+Synthetic fixtures verify AVC (H.264) and HEVC (H.265) decoding and historical JPEG playback from RTSPS sources. Decoding depends on the installed FFmpeg build. Use the confirmed probe with each camera profile before enrolling it. The HEVC fixture supplies video parameter sets in its RTSP description. [HEVC RTP payload specification](https://www.rfc-editor.org/rfc/rfc7798)
+
 ### Inspect an RTSP stream description
 
 Run `./watchtower rtsp-describe "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm` for a camera you are authorized to inspect. Omit the auth file for anonymous metadata. The command sends RTSP DESCRIBE to the selected private IP and returns declared track kinds and codec names. It refuses redirects and ignores track control addresses. To test decoding on the same endpoint, use `./watchtower adapter-probe rtsp "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm`.

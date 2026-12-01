@@ -27,38 +27,69 @@ import (
 	"github.com/bluenviron/gortsplib/v4/pkg/format"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/icholy/digest"
+	"github.com/pion/rtp"
 )
 
 func TestRTSPRecordingRelayDecodesVideo(t *testing.T) {
 	for _, mode := range []string{"anonymous", "digest", "basic_tls"} {
-		t.Run(mode, func(t *testing.T) { checkRTSPRecording(t, mode, false) })
+		t.Run(mode, func(t *testing.T) { checkRTSPRecording(t, mode, "h264", false) })
 	}
+	t.Run("hevc_digest", func(t *testing.T) { checkRTSPRecording(t, "digest", "hevc", false) })
 }
 
 func TestRTSPSStationRecording(t *testing.T) {
 	if os.Getenv("WATCHTOWER_RTSPS_STATION_TEST") != "1" {
 		t.Skip("enable with WATCHTOWER_RTSPS_STATION_TEST=1 after building the station")
 	}
-	checkRTSPRecording(t, "basic_tls", true)
+	for _, codec := range []string{"h264", "hevc"} {
+		t.Run(codec, func(t *testing.T) { checkRTSPRecording(t, "basic_tls", codec, true) })
+	}
 }
 
-func checkRTSPRecording(t *testing.T, mode string, station bool) {
+func rtspTestVideo(t *testing.T, ctx context.Context, ffmpeg, name string) (format.Format, func() ([]*rtp.Packet, error)) {
 	t.Helper()
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("FFmpeg is unavailable")
+	options := []string{"-c:v", "libx264", "-tune", "zerolatency"}
+	if name == "hevc" {
+		encoders, err := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-encoders").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(encoders), " libx265 ") {
+			t.Skip("FFmpeg libx265 is unavailable for the generated fixture")
+		}
+		options = []string{"-c:v", "libx265", "-preset", "ultrafast", "-tune", "zerolatency",
+			"-x265-params", "pools=1:frame-threads=1:log-level=error"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	raw, err := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-f", "lavfi",
-		"-i", "color=blue:s=160x120", "-frames:v", "1", "-c:v", "libx264",
-		"-tune", "zerolatency", "-f", "h264", "pipe:1").Output()
+	args := []string{"-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x120", "-frames:v", "1"}
+	args = append(args, options...)
+	raw, err := exec.CommandContext(ctx, ffmpeg, append(args, "-f", name, "pipe:1")...).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var frame h264.AnnexB
 	if err := frame.Unmarshal(raw); err != nil {
 		t.Fatal(err)
+	}
+	if name == "hevc" {
+		codec := &format.H265{PayloadTyp: 96}
+		for _, nalu := range frame {
+			switch (nalu[0] >> 1) & 0x3f {
+			case 32:
+				codec.VPS = nalu
+			case 33:
+				codec.SPS = nalu
+			case 34:
+				codec.PPS = nalu
+			}
+		}
+		if len(codec.VPS) == 0 || len(codec.SPS) == 0 || len(codec.PPS) == 0 {
+			t.Fatal("the HEVC fixture is missing decoder parameters")
+		}
+		encoder, err := codec.CreateEncoder()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return codec, func() ([]*rtp.Packet, error) { return encoder.Encode(frame) }
 	}
 	codec := &format.H264{PayloadTyp: 96, PacketizationMode: 1}
 	for _, nalu := range frame {
@@ -69,6 +100,22 @@ func checkRTSPRecording(t *testing.T, mode string, station bool) {
 			codec.PPS = nalu
 		}
 	}
+	encoder, err := codec.CreateEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codec, func() ([]*rtp.Packet, error) { return encoder.Encode(frame) }
+}
+
+func checkRTSPRecording(t *testing.T, mode, name string, station bool) {
+	t.Helper()
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("FFmpeg is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	codec, encode := rtspTestVideo(t, ctx, ffmpeg, name)
 	cameraVideo := &description.Media{Type: description.MediaTypeVideo, Formats: []format.Format{codec}}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -113,10 +160,6 @@ func checkRTSPRecording(t *testing.T, mode string, station bool) {
 			t.Fatal(err)
 		}
 	}
-	encoder, err := codec.CreateEncoder()
-	if err != nil {
-		t.Fatal(err)
-	}
 	errs := make(chan error, 1)
 	defer func() {
 		cancel()
@@ -134,7 +177,7 @@ func checkRTSPRecording(t *testing.T, mode string, station bool) {
 				errs <- nil
 				return
 			case <-ticker.C:
-				packets, err := encoder.Encode(frame)
+				packets, err := encode()
 				if err != nil {
 					errs <- err
 					return
