@@ -24,19 +24,26 @@ version_at_least() {
     printf '%s %s.%s\n' "$label" "$major" "$minor"
 }
 
-usage='Use scripts/preflight station|media|android|vision.'
+usage='Use scripts/preflight station|runtime|media|android|vision.'
 if (( $# > 1 )); then fail "$usage"; fi
 os=$(uname -s)
 arch=$(uname -m)
-case "${1:-station}" in
-    station)
+profile=${1:-station}
+case "$profile" in
+    station|runtime)
         case "$os" in Darwin|Linux) ;; *) fail 'The station launcher requires macOS or Linux.' ;; esac
         runtime=${WATCHTOWER_KUJO:-kujo}
-        require "$runtime" go openssl
+        require "$runtime" openssl
         kujo_version=$("$runtime" --version) || fail 'Could not run Kujo.'
-        go_version=$(go version) || fail 'Could not run Go.'
         version_at_least Kujo "$kujo_version" '([0-9]+)\.([0-9]+)' 1 10
-        version_at_least Go "$go_version" 'go([0-9]+)\.([0-9]+)' 1 23
+        if [[ $profile == station ]]; then
+            require go
+            go_version=$(go version) || fail 'Could not run Go.'
+            version_at_least Go "$go_version" 'go([0-9]+)\.([0-9]+)' 1 23
+        else
+            [[ -x build/watchtower-native ]] || fail 'The installed native adapter is missing. Unpack the station bundle again.'
+            build/watchtower-native camera-adapters >/dev/null || fail 'The installed native adapter could not run on this host.'
+        fi
         data=${WATCHTOWER_DATA:-"$PWD/.watchtower"}
         [[ $data == /* ]] || fail 'WATCHTOWER_DATA must be an absolute path.'
         volume=$data

@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Build a headless station archive from the exact committed source."""
+import argparse
+import gzip
+from hashlib import sha256
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ("LICENSE", "watchtower", "scripts/preflight", "src", "ui")
+BUILD = ("adapters/native", "docs/station-bundle.md")
+
+
+def output(*args, cwd=ROOT, env=None):
+    return subprocess.check_output(args, cwd=cwd, env=env, text=True).strip()
+
+
+def copy_notices(source, destination):
+    files = [path for path in source.iterdir()
+             if path.is_file() and path.name.startswith(("LICENSE", "NOTICE", "COPYING", "PATENTS"))]
+    if not any(path.name.startswith(("LICENSE", "COPYING")) for path in files):
+        raise RuntimeError(f"Missing license notice at {source}")
+    destination.mkdir(parents=True, exist_ok=True)
+    for path in files:
+        (destination / path.name).write_bytes(path.read_bytes())
+
+
+def add_dependencies(native, bundle, env):
+    goroot = Path(output("go", "env", "GOROOT", cwd=native, env=env))
+    notices = bundle / "licenses"
+    copy_notices(goroot, notices / "go")
+    vendor = goroot / "src" / "vendor"
+    fields = '{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}'
+    dependencies = output("go", "list", "-deps", "-f", fields, ".", cwd=native, env=env)
+    modules = {}
+    vendor_roots = set()
+    for line in dependencies.splitlines():
+        package, directory, module = (line + "\t").split("\t", 2)
+        if module.strip():
+            name, version, location = module.strip().split(" ", 2)
+            if name not in modules:
+                modules[name] = version
+                copy_notices(Path(location), notices / "modules" / name)
+        if package.startswith("vendor/"):
+            for folder in (Path(directory), *Path(directory).parents):
+                if folder == vendor:
+                    raise RuntimeError(f"Missing vendored license for {package}")
+                if (folder / "LICENSE").is_file():
+                    vendor_roots.add(folder)
+                    break
+    for folder in sorted(vendor_roots):
+        copy_notices(folder, notices / "go-vendor" / folder.relative_to(vendor))
+    return modules
+
+
+def archive_bundle(bundle, destination, epoch):
+    with destination.open("wb") as compressed:
+        with gzip.GzipFile(filename="", fileobj=compressed, mode="wb", mtime=0) as stream:
+            with tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+                for path in sorted([bundle, *bundle.rglob("*")]):
+                    item = archive.gettarinfo(str(path), arcname=str(path.relative_to(bundle.parent)))
+                    item.uid = item.gid = 0
+                    item.uname = item.gname = ""
+                    item.mtime = epoch
+                    item.mode = 0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644
+                    if item.isfile():
+                        with path.open("rb") as data:
+                            archive.addfile(item, data)
+                    elif item.isdir():
+                        archive.addfile(item)
+                    else:
+                        raise RuntimeError(f"Unsupported archive entry: {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("os", choices=("darwin", "linux"))
+    parser.add_argument("arch", choices=("amd64", "arm64"))
+    args = parser.parse_args()
+    env = dict(os.environ, CGO_ENABLED="0", GOOS=args.os, GOARCH=args.arch)
+    commit = output("git", "rev-parse", "HEAD")
+    epoch = int(output("git", "show", "-s", "--format=%ct", commit))
+    build = ROOT / "build"
+    build.mkdir(exist_ok=True)
+    name = f"watchtower-station-{args.os}-{args.arch}-{commit[:12]}"
+    with tempfile.TemporaryDirectory(prefix=".station-package-", dir=build) as work:
+        scratch = Path(work)
+        bundle = scratch / name
+        bundle.mkdir()
+        source = subprocess.check_output(["git", "archive", commit, *RUNTIME, *BUILD], cwd=ROOT)
+        with tarfile.open(fileobj=io.BytesIO(source)) as archive:
+            for item in archive:
+                relative = Path(item.name)
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise RuntimeError(f"Invalid source archive path: {item.name}")
+                tree = bundle if relative.parts[0] not in {"adapters", "docs"} else scratch
+                target = tree / relative
+                if item.isfile():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.extractfile(item) as data:
+                        target.write_bytes(data.read())
+                    target.chmod(item.mode & 0o777)
+                elif not item.isdir():
+                    raise RuntimeError(f"Unsupported source archive entry: {item.name}")
+        (bundle / "INSTALL.md").write_bytes((scratch / "docs/station-bundle.md").read_bytes())
+        native = scratch / "adapters/native"
+        binary = bundle / "build/watchtower-native"
+        binary.parent.mkdir()
+        subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", binary, "."],
+                       cwd=native, env=env, check=True)
+        receipt = {
+            "schema": "watchtower.station-bundle/v1",
+            "source_commit": commit,
+            "os": args.os,
+            "arch": args.arch,
+            "go": output("go", "env", "GOVERSION", cwd=native, env=env),
+            "native_sha256": sha256(binary.read_bytes()).hexdigest(),
+            "modules": add_dependencies(native, bundle, env),
+        }
+        (bundle / "bundle.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        temporary = scratch / f"{name}.tar.gz"
+        archive_bundle(bundle, temporary, epoch)
+        digest = sha256(temporary.read_bytes()).hexdigest()
+        archive_path = build / temporary.name
+        temporary.replace(archive_path)
+        (build / f"{archive_path.name}.sha256").write_text(f"{digest}  {archive_path.name}\n")
+        print(archive_path)
+
+
+if __name__ == "__main__":
+    main()

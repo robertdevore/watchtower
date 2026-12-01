@@ -20,7 +20,7 @@ case "$command" in
     help|--help|-h)
         cat <<'HELP'
 Watchtower commands
-  preflight [station|media|android|vision]  Check tools and host capabilities
+  preflight [station|runtime|media|android|vision]  Check tools and host capabilities
   init                     Initialize private state and an administrator token
   start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
   token                    Print the local administrator token

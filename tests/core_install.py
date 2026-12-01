@@ -1,4 +1,5 @@
 """Exercise a freshly built station using a supplied synthetic JPEG."""
+import argparse
 from contextlib import contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -101,7 +102,7 @@ def station(env, base):
                 service.wait(timeout=10)
 
 
-def exercise(directory, jpeg):
+def exercise(directory, jpeg, profile):
     data = directory / "station"
     core = port()
     gateway = port()
@@ -111,7 +112,7 @@ def exercise(directory, jpeg):
     lan = f"https://127.0.0.1:{gateway}"
     env = dict(os.environ, WATCHTOWER_DATA=str(data), WATCHTOWER_PORT=str(core),
                WATCHTOWER_LAN=f"127.0.0.1:{gateway}", WATCHTOWER_FRAME_WORKERS="2")
-    invoke(env, "preflight", "station")
+    invoke(env, "preflight", profile)
     probe_cameras(env, jpeg)
     invoke(env, "init")
     token = (data / "admin.token").read_text().strip()
@@ -152,9 +153,13 @@ def exercise(directory, jpeg):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 tests/core_install.py SYNTHETIC_JPEG")
-    fixture = Path(sys.argv[1]).read_bytes()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("--bundle", type=Path, help="exercise an unpacked runtime bundle")
+    args = parser.parse_args()
+    if args.bundle:
+        ROOT = args.bundle.resolve()
+    fixture = args.fixture.read_bytes()
     with tempfile.TemporaryDirectory(prefix="watchtower-core-acceptance-") as folder:
-        evidence_digest = exercise(Path(folder), fixture)
+        evidence_digest = exercise(Path(folder), fixture, "runtime" if args.bundle else "station")
     print(json.dumps({"core_install": "passed", "fixture_playback_sha256": evidence_digest}))
