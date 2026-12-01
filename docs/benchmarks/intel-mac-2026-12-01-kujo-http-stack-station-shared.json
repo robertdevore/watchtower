@@ -1,0 +1,333 @@
+{
+  "host": {
+    "architecture": "x86_64",
+    "logical_cpus": 12,
+    "macos": "26.6.2",
+    "model": "MacBookPro16,1",
+    "ram_bytes": 17179869184
+  },
+  "input": {
+    "height": 240,
+    "jpeg_bytes": [
+      671,
+      950
+    ],
+    "kind": "generated fixture over loopback TLS",
+    "width": 320
+  },
+  "lan_frame_workers": 2,
+  "measured_at": "2026-12-01T10:52:38+00:00",
+  "profiles": [
+    {
+      "accepted_frames_per_second": 2.575,
+      "cameras": 2,
+      "capture": [
+        {
+          "accepted": 39,
+          "accepted_per_minute": {
+            "0": 39
+          },
+          "live_samples": {
+            "busy": 0,
+            "matched": 4,
+            "stale": 0,
+            "superseded": 0
+          },
+          "live_transport_errors": {},
+          "planned": 60,
+          "recording_acks": 39,
+          "rejection_reasons": {},
+          "replies": {
+            "201": 39
+          },
+          "skipped": 21,
+          "submitted": 39,
+          "upload_reconciliations": [],
+          "upload_transport_errors": {},
+          "write_failure_categories": {}
+        },
+        {
+          "accepted": 39,
+          "accepted_per_minute": {
+            "0": 39
+          },
+          "live_samples": {
+            "busy": 0,
+            "matched": 4,
+            "stale": 0,
+            "superseded": 0
+          },
+          "live_transport_errors": {},
+          "planned": 60,
+          "recording_acks": 39,
+          "rejection_reasons": {},
+          "replies": {
+            "201": 39
+          },
+          "skipped": 21,
+          "submitted": 39,
+          "upload_reconciliations": [],
+          "upload_transport_errors": {},
+          "write_failure_categories": {}
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 2175.511,
+        "p50": 229.586,
+        "p95": 2175.511,
+        "samples": 8
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 2134.759,
+        "p50": 175.158,
+        "p95": 2088.684,
+        "samples": 78
+      },
+      "configured_seconds": 30,
+      "cpu_seconds": 13.47,
+      "filesystem_available_by_minute_bytes": {
+        "0": {
+          "maximum": 1397108736,
+          "minimum": 1393582080,
+          "samples": 15
+        }
+      },
+      "filesystem_capacity_bytes": 3758096384,
+      "filesystem_free_after_bytes": 1393389568,
+      "filesystem_free_before_bytes": 1397108736,
+      "full_cadence_met": false,
+      "host_load_by_minute": {
+        "0": [
+          207.938,
+          201.407,
+          121.681
+        ]
+      },
+      "init_ms": 223.944,
+      "live_sampling": "independent_exact_frame",
+      "mean_cpu_percent_of_one_core": 44.47,
+      "measurement_failures": [
+        "no_successful_vision_samples"
+      ],
+      "media_index_bytes": 159804,
+      "motion": true,
+      "motion_events": 14,
+      "object_detections": 0,
+      "objects": true,
+      "observed_seconds": 30.289,
+      "profile": "combined",
+      "recorded_frames": 78,
+      "recording_mode": "continuous",
+      "recovered_recording_confirmations": 0,
+      "recovered_upload_confirmations": 0,
+      "resident_bytes": {
+        "end": 58703872,
+        "minute_peaks": {
+          "0": 128311296
+        },
+        "peak_sample": 128311296,
+        "samples": 16,
+        "start": 50995200
+      },
+      "retained_frames_per_second": 2.575,
+      "start_to_core_and_tls_ready_ms": 2945.499,
+      "station_accepted_frames": 78,
+      "station_count_matches_acks": true,
+      "station_count_matches_confirmations": true,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "builtin_warmup": true,
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": 1809.571,
+        "metrics": {
+          "attempts": 14,
+          "latest_at": 1796122389697,
+          "latest_state": "unavailable",
+          "model": "apple-vision",
+          "successes": 0,
+          "total_ms": 25334
+        },
+        "samples_per_second": 0.0
+      },
+      "station_gateway": {
+        "ingress": {
+          "busy_responses": 0,
+          "capacity": 8,
+          "in_flight": 0
+        },
+        "state": "online",
+        "upstream_errors": 0,
+        "vision_workers": {
+          "busy_responses": 0,
+          "capacity": 2,
+          "failed": 14,
+          "in_flight": 0,
+          "sampled": 0
+        }
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 3719168,
+        "logical_bytes": 3558804
+      },
+      "station_input_bytes": 62940,
+      "target_fps_per_camera": 2,
+      "upload_timing_by_minute_ms": {
+        "0": {
+          "ordinary": {
+            "ack": {
+              "maximum": 257.333,
+              "p50": 158.298,
+              "p95": 238.477,
+              "samples": 64
+            },
+            "body": {
+              "maximum": 2.174,
+              "p50": 0.051,
+              "p95": 0.185,
+              "samples": 64
+            },
+            "gateway": {
+              "maximum": 256.313,
+              "p50": 155.903,
+              "p95": 237.476,
+              "samples": 64
+            },
+            "jpeg": {
+              "maximum": 11.643,
+              "p50": 6.242,
+              "p95": 9.867,
+              "samples": 64
+            },
+            "offer_delay": {
+              "maximum": 136.083,
+              "p50": 1.357,
+              "p95": 90.91,
+              "samples": 64
+            },
+            "outside_gateway": {
+              "maximum": 3.601,
+              "p50": 1.196,
+              "p95": 2.443,
+              "samples": 64
+            },
+            "plan": {
+              "maximum": 80.667,
+              "p50": 0.0,
+              "p95": 55.289,
+              "samples": 64
+            },
+            "store": {
+              "maximum": 244.847,
+              "p50": 145.13,
+              "p95": 186.766,
+              "samples": 64
+            },
+            "store_prepare": {
+              "maximum": 31.0,
+              "p50": 12.0,
+              "p95": 26.0,
+              "samples": 64
+            },
+            "store_wait": {
+              "maximum": 88.0,
+              "p50": 4.0,
+              "p95": 14.0,
+              "samples": 64
+            },
+            "store_work": {
+              "maximum": 179.0,
+              "p50": 105.0,
+              "p95": 130.0,
+              "samples": 64
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 2134.759,
+              "p50": 2028.666,
+              "p95": 2134.759,
+              "samples": 14
+            },
+            "body": {
+              "maximum": 0.111,
+              "p50": 0.037,
+              "p95": 0.111,
+              "samples": 14
+            },
+            "gateway": {
+              "maximum": 2133.486,
+              "p50": 2026.841,
+              "p95": 2133.486,
+              "samples": 14
+            },
+            "jpeg": {
+              "maximum": 10.224,
+              "p50": 6.477,
+              "p95": 10.224,
+              "samples": 14
+            },
+            "offer_delay": {
+              "maximum": 5.043,
+              "p50": 1.254,
+              "p95": 5.043,
+              "samples": 14
+            },
+            "outside_gateway": {
+              "maximum": 12.171,
+              "p50": 1.73,
+              "p95": 12.171,
+              "samples": 14
+            },
+            "plan": {
+              "maximum": 74.03,
+              "p50": 50.044,
+              "p95": 74.03,
+              "samples": 14
+            },
+            "store": {
+              "maximum": 268.248,
+              "p50": 150.497,
+              "p95": 268.248,
+              "samples": 14
+            },
+            "store_prepare": {
+              "maximum": 30.0,
+              "p50": 12.5,
+              "p95": 30.0,
+              "samples": 14
+            },
+            "store_wait": {
+              "maximum": 90.0,
+              "p50": 4.0,
+              "p95": 90.0,
+              "samples": 14
+            },
+            "store_work": {
+              "maximum": 135.0,
+              "p50": 107.0,
+              "p95": 135.0,
+              "samples": 14
+            },
+            "vision": {
+              "maximum": 1815.111,
+              "p50": 1809.408,
+              "p95": 1815.111,
+              "samples": 14
+            }
+          }
+        }
+      }
+    }
+  ],
+  "schema": "watchtower.station-benchmark/v1",
+  "source_commit": "64e25b2f2d235d07e5032251be10ce2a5d674e26"
+}

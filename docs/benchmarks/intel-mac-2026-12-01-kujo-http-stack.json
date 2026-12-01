@@ -1,0 +1,119 @@
+{
+  "measured_at": "2026-12-01T10:51:46+00:00",
+  "profiles": [
+    {
+      "blocks": [
+        {
+          "block": 1,
+          "handler_p50_ms": 0.47,
+          "roundtrip_p50_ms": 2.258,
+          "rss_kib": 13016
+        },
+        {
+          "block": 2,
+          "handler_p50_ms": 0.469,
+          "roundtrip_p50_ms": 2.255,
+          "rss_kib": 13032
+        },
+        {
+          "block": 3,
+          "handler_p50_ms": 0.472,
+          "roundtrip_p50_ms": 2.272,
+          "rss_kib": 13044
+        },
+        {
+          "block": 4,
+          "handler_p50_ms": 0.469,
+          "roundtrip_p50_ms": 2.238,
+          "rss_kib": 13056
+        },
+        {
+          "block": 5,
+          "handler_p50_ms": 0.469,
+          "roundtrip_p50_ms": 2.266,
+          "rss_kib": 13060
+        },
+        {
+          "block": 6,
+          "handler_p50_ms": 0.482,
+          "roundtrip_p50_ms": 2.386,
+          "rss_kib": 13060
+        },
+        {
+          "block": 7,
+          "handler_p50_ms": 0.478,
+          "roundtrip_p50_ms": 2.345,
+          "rss_kib": 13076
+        },
+        {
+          "block": 8,
+          "handler_p50_ms": 0.47,
+          "roundtrip_p50_ms": 2.245,
+          "rss_kib": 13088
+        }
+      ],
+      "initial_rss_kib": 10104,
+      "mode": "vm",
+      "requests": 8000
+    },
+    {
+      "blocks": [
+        {
+          "block": 1,
+          "handler_p50_ms": 0.587,
+          "roundtrip_p50_ms": 3.96,
+          "rss_kib": 14096
+        },
+        {
+          "block": 2,
+          "handler_p50_ms": 0.589,
+          "roundtrip_p50_ms": 4.001,
+          "rss_kib": 14108
+        },
+        {
+          "block": 3,
+          "handler_p50_ms": 0.587,
+          "roundtrip_p50_ms": 4.004,
+          "rss_kib": 14160
+        },
+        {
+          "block": 4,
+          "handler_p50_ms": 0.586,
+          "roundtrip_p50_ms": 3.958,
+          "rss_kib": 14172
+        },
+        {
+          "block": 5,
+          "handler_p50_ms": 0.578,
+          "roundtrip_p50_ms": 3.864,
+          "rss_kib": 14176
+        },
+        {
+          "block": 6,
+          "handler_p50_ms": 0.585,
+          "roundtrip_p50_ms": 3.938,
+          "rss_kib": 14188
+        },
+        {
+          "block": 7,
+          "handler_p50_ms": 0.57,
+          "roundtrip_p50_ms": 3.841,
+          "rss_kib": 14204
+        },
+        {
+          "block": 8,
+          "handler_p50_ms": 0.571,
+          "roundtrip_p50_ms": 3.833,
+          "rss_kib": 14224
+        }
+      ],
+      "initial_rss_kib": 11248,
+      "mode": "interpreter",
+      "requests": 8000
+    }
+  ],
+  "requests_per_block": 1000,
+  "runtime": "kujo 1.10.0",
+  "runtime_sha256": "c7e88d5cf34d1a9257309aa174acb307e767467d6d6dbc06e9e8be108d1e5de3",
+  "schema": "watchtower.runtime-http-benchmark/v1"
+}

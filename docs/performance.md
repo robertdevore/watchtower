@@ -212,3 +212,11 @@ Run `scripts/benchmark-runtime-http` to isolate dispatch and JSON processing. It
 The VM creates a globally unique handler name per dispatch. Cleanup assigns `Null` to that name, leaving the binding in the environment. Dispatch copies the environment into a fresh VM, and some native calls refresh it again. The benchmark confirms request-count-dependent overhead independently of SQLite. The share of Watchtower's sustained slowdown attributable to dispatch remains open. [Benchmark receipt](benchmarks/intel-mac-2026-12-01-kujo-http-dispatch.json) · [Kujo v1.10.0 VM dispatch source](https://github.com/kujolang/kujo/blob/5d1eeca402f0dfbd1450452f796417fad0c5aa00/src/vm.rs#L7176-L7213) · [Environment copy](https://github.com/kujolang/kujo/blob/5d1eeca402f0dfbd1450452f796417fad0c5aa00/src/interpreter/mod.rs#L600-L606)
 
 The interpreter serves as a control for the small fixture. In Watchtower's capture-worker test, interpreter mode returned HTTP 500 for an unauthorized internal capture-plan request whose contract requires HTTP 404. Watchtower uses the VM.
+
+### Stack-based callback validation
+
+Local Kujo commit `9353e61b`, based on `5a033968`, passes the request and handler to the VM on its stack. Its regression test dispatched 64 requests and verified that the global binding count stayed fixed. The routed HTTP closure, concurrency, and upload suites passed 16 checks. Watchtower also passed its capture-worker authorization, privacy and receipt checks.
+
+The patched unoptimized executable ran the same 8,000-request control with median VM handler time of 0.470 ms in both the first and final blocks. Round-trip medians were 2.258 and 2.245 ms, and observed RSS was 13,016 and 13,088 KiB. These runs compare latency and memory growth within each executable. The patched development build and the released runtime use different source baselines and compiler profiles. [Patched runtime receipt](benchmarks/intel-mac-2026-12-01-kujo-http-stack.json)
+
+A separate 30-second combined station run started under a one-minute host load of 207.9. The station recorded all 78 submitted frames out of 120 scheduled and returned no upload transport errors. All 14 Vision attempts failed. This run missed the strict gate. [Shared-load station receipt](benchmarks/intel-mac-2026-12-01-kujo-http-stack-station-shared.json)
