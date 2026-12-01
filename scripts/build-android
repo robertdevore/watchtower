@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+export TZ=UTC
 cd "$(dirname "$0")/.."
 output=build
 expected_signer=
@@ -43,12 +44,13 @@ mkdir "$work/classes" "$work/dex" "$work/tests" "$work/assets"
 javac --release 17 -Xlint:all -classpath "$jar" -d "$work/classes" "$app"/src/org/kujolang/watchtower/*.java
 javac --release 17 -Xlint:all -classpath "$jar:$work/classes" -d "$work/tests" tests/android/CameraTuningTest.java
 java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.CameraTuningTest
-jar cf "$work/classes.jar" -C "$work/classes" .
+jar --create --file "$work/classes.jar" --date=1980-01-01T00:00:02Z -C "$work/classes" .
 "$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
 cp LICENSE "$work/assets/LICENSE"
 cp "$app/LICENSE-R8" "$work/assets/LICENSE-R8"
 "$tools/aapt2" link -I "$jar" --manifest "$app/AndroidManifest.xml" -A "$work/assets" -o "$work/unsigned.apk"
-(cd "$work/dex" && zip -q "$work/unsigned.apk" classes.dex)
+touch -t 198001010000.02 "$work/dex/classes.dex"
+(cd "$work/dex" && zip -q -X "$work/unsigned.apk" classes.dex)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 if [[ -z "$expected_signer" && ! -f "$keystore" ]]; then
     keytool -genkeypair -noprompt -keystore "$keystore" -storepass android -keypass android -alias androiddebugkey -dname 'CN=Watchtower Development' -keyalg RSA -keysize 2048 -validity 3650 >&2
@@ -60,7 +62,12 @@ scripts/verify-android-apk "$work/sideload/watchtower-camera.apk" "" "$expected_
 cp "$app/SIDELOAD.md" "$work/sideload/INSTALL.md"
 cp LICENSE "$work/sideload/LICENSE"
 cp "$app/LICENSE-R8" "$work/sideload/LICENSE-R8"
-(cd "$work/sideload" && zip -q -X "$work/watchtower-camera-sideload.zip" watchtower-camera.apk verification.json INSTALL.md LICENSE LICENSE-R8)
+(
+    cd "$work/sideload"
+    files=(watchtower-camera.apk verification.json INSTALL.md LICENSE LICENSE-R8)
+    touch -t 198001010000.02 "${files[@]}"
+    zip -q -X "$work/watchtower-camera-sideload.zip" "${files[@]}"
+)
 mkdir -p "$output"
 mv "$work/sideload/watchtower-camera.apk" "$output/watchtower-camera.apk"
 mv "$work/watchtower-camera-sideload.zip" "$output/watchtower-camera-sideload.zip"
