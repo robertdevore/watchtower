@@ -568,6 +568,17 @@ async function storage(id) {
   } else if (data.media_available) {
     workspace.append(element('p', 'Recording filesystem capacity unavailable.', 'metrics'));
   }
+  if (data.recording_write_incidents_last_24h?.length) {
+    const categories = {
+      volume_unavailable: 'volume unavailable', space_exhausted: 'filesystem space exhausted',
+      read_only: 'read-only volume', permission_denied: 'write permission denied',
+      destination_exists: 'destination exists', io_error: 'I/O error', publisher_timeout: 'publisher timeout',
+      media_quota_full: 'station media quota reached',
+    };
+    const breakdown = data.recording_write_incidents_last_24h.map(row =>
+      row.incidents.toLocaleString() + ' ' + (categories[row.category] || 'unclassified'));
+    workspace.append(element('p', 'Recording write incidents in the last 24 hours · ' + breakdown.join(' · '), 'metrics'));
+  }
   const usage = data.station_process;
   if (usage?.average_cpu_percent_one_core != null) workspace.append(element('p',
     'Station CPU since start · ' + usage.average_cpu_percent_one_core.toLocaleString() + '% of one core', 'metrics'));

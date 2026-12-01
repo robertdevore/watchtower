@@ -537,23 +537,44 @@ func recording_transition(db, camera, at, frame_id, kind, detail) {
     return recording_event(db, camera, at, frame_id, kind, detail)
 }
 
-func record_frame_write_failure(db, camera, at, reason) {
-    let detail := {"reason":reason}
+func record_frame_write_failure(db, camera, at, detail) {
     let event := recording_transition(db, camera, at, "", "recording_write_failure", detail)
     signal_alert(db, "recording_failure", camera, "write", at, event, detail)
 }
 
+let write_categories := ["volume_unavailable","space_exhausted","read_only","permission_denied",
+    "destination_exists","io_error","publisher_timeout","unclassified"]
+
+func portable_write_category(message) {
+    if ends_with(message, " (os error 28)") || ends_with(message, " (os error 122)") ||
+        ends_with(lower(message), "quota exceeded (os error 69)") { return "space_exhausted" }
+    if ends_with(message, " (os error 30)") { return "read_only" }
+    if ends_with(message, " (os error 13)") || ends_with(message, " (os error 1)") { return "permission_denied" }
+    if ends_with(message, " (os error 17)") || starts_with(message, "Refusing to overwrite private file ") { return "destination_exists" }
+    if ends_with(message, " (os error 2)") || ends_with(message, " (os error 20)") { return "volume_unavailable" }
+    if ends_with(message, " (os error 5)") { return "io_error" }
+    return "unclassified"
+}
+
 func publish_frame(id, jpg) {
-    if media_identity != "" {
-        let result := spawn_process(["build/watchtower-native", "publish-media", root, id],
-            {"stdin":jpg,"timeout_ms":2000,"max_output_bytes":512,"inherit_env":false})
-        return result.success
-    }
-    if !media_online() { return false }
     try {
+        if media_identity != "" {
+            let result := spawn_process(["build/watchtower-native", "publish-media", root, id],
+                {"stdin":jpg,"timeout_ms":2000,"max_output_bytes":512,"inherit_env":false})
+            if result.success { return null }
+            if result.timed_out { return "publisher_timeout" }
+            let category := trim(result.stdout)
+            if !result.stdout_truncated && contains(write_categories,category) { return category }
+            return "unclassified"
+        }
+        if !media_online() { return "volume_unavailable" }
         let saved := io_write_private_file(media_root + "/" + id + ".jpg", jpg, 384)
-        return media_online()
-    } except error { return false }
+        if !media_online() { return "volume_unavailable" }
+        return null
+    } except error {
+        if media_identity != "" { return "unclassified" }
+        return portable_write_category(error.message)
+    }
 }
 
 func report_quota(db, at, within, limits) {
@@ -809,15 +830,18 @@ func frame(db, req, prepared) {
         db_execute(db, "ROLLBACK TO frame_retention", [])
         db_execute(db, "RELEASE frame_retention", [])
         report_quota(db, now, false, limits)
-        if recorded == 1 { record_frame_write_failure(db, row["id"], commit_at, "media_quota_full") }
+        if recorded == 1 { record_frame_write_failure(db, row["id"], commit_at, {"reason":"media_quota_full"}) }
         return problem(507, "media_quota_full")
     }
-    if !online || !publish_frame(id, jpg) {
+    mut write_category := "volume_unavailable"
+    if online { write_category = publish_frame(id, jpg) }
+    if write_category != null {
         db_execute(db, "ROLLBACK TO frame_retention", [])
         db_execute(db, "RELEASE frame_retention", [])
-        signal_alert(db, "storage", null, "write", now, null, {"reason": "frame_write_failed"})
-        if recorded == 1 { record_frame_write_failure(db, row["id"], commit_at, "frame_write_failed") }
-        return problem(507, "frame_write_failed")
+        let detail := {"reason":"frame_write_failed","write_category":write_category}
+        signal_alert(db, "storage", null, "write", now, null, detail)
+        if recorded == 1 { record_frame_write_failure(db, row["id"], commit_at, detail) }
+        return json(507,{"error":"frame_write_failed","write_category":write_category})
     }
     db_execute(db, "RELEASE frame_retention", [])
     let digest := sha256(jpg)
@@ -1252,6 +1276,8 @@ func diagnostics(db, req) {
     let available := media_online()
     mut volume := null
     if available { volume = diagnostics_filesystem() }
+    let write_failures := db_query(db, "SELECT coalesce(json_extract(detail,'$.write_category'),json_extract(detail,'$.reason'),'unclassified') AS category,count(*) AS incidents FROM events WHERE kind='recording_write_failure' AND time>=? GROUP BY category ORDER BY category LIMIT 16",
+        [current_timestamp()-86400000])
     return json(200, {
         "schema": "watchtower.diagnostics/v1",
         "settings": settings(db),
@@ -1262,6 +1288,7 @@ func diagnostics(db, req) {
         "gateway": diagnostics_gateway(),
         "pending_media_removals": one(db, "SELECT count(*) AS count FROM media_purge", [])["count"],
         "recorded_frames": one(db, "SELECT count(*) AS count FROM frames WHERE recorded=1", [])["count"],
+        "recording_write_incidents_last_24h": write_failures,
         "unread_alerts": unread_alerts(db),
         "unacknowledged_events": one(db, "SELECT count(*) AS count FROM events WHERE acknowledged=0", [])["count"],
         "vision_available": vision_available,

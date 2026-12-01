@@ -44,6 +44,8 @@ See [Local object detectors](detectors.md) for the built-in macOS adapter, offli
 
 The station processes frames inline by default. Set `WATCHTOWER_FRAME_WORKERS` to an integer from 1 to 4 before starting the station to normalize LAN frames in the gateway and run scheduled Vision samples in dedicated slots. Regular JPEG normalization uses the existing gateway admission bound. A frame due for Vision receives HTTP 429 when all Vision slots are in use. The camera can retry with a fresh frame. Use 0 to select inline processing.
 
+**Storage & diagnostics** shows the first recorded cause of each write interruption grouped by category over the last 24 hours. An unavailable volume, exhausted filesystem space, and the station media quota have separate categories.
+
 The activity briefing reports observed motion and object event counts. Candidate elevated-motion findings use the median of seven or more sufficiently sampled same-hour UTC buckets in the previous 28 days. Review cited events and competing explanations before interpreting a finding. Samples with reduced coverage can change the comparison.
 
 ## Alerts and notifications

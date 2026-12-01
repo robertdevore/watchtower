@@ -50,6 +50,8 @@ Analyst uses recording review permission and current camera grants. It returns s
 
 When a frame intended for retention fails with `frame_write_failed` or `media_quota_full`, the station records a `recording_write_failure` event even without a notification rule. Retries share the first failure event until a retained write succeeds and records `recording_write_recovered` with the retained frame and failure event ID. Camera Health shows when an observed write failure is awaiting recovery. Camera input staleness has its own event history.
 
+A `frame_write_failed` response can include `write_category` with a bounded value such as `volume_unavailable`, `space_exhausted`, `read_only`, or `unclassified`. The station records this category with recording and storage incident details. Administrator diagnostics count recorded incidents by category for the last 24 hours. Consecutive retries remain part of one recording incident. Paths and raw error text stay out of these fields.
+
 ## Alert API
 
 Administrator access is required. `GET /v1/alerts?state=active|resolved|all` returns up to 100 incidents, newest first. `GET /v1/alerts/count` returns unread count and latest notice metadata. To change an active incident, POST `{"id":"...","action":"acknowledge"}`, `resolve`, or `false_positive` to `/v1/alerts`.

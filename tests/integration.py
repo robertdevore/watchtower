@@ -698,17 +698,19 @@ def run(service, root, core, gateway, env, black, motion):
     time.sleep(.2)
     media.rename(disconnected_media)
     try:
-        assert submit(14, motion, 507)["error"] == "frame_write_failed"
+        assert submit(14, motion, 507) == {"error": "frame_write_failed", "write_category": "volume_unavailable"}
         assert not write_events("recording_write_failure"), "live-only failure isn't a recording incident"
         request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
-        assert submit(14, motion, 507)["error"] == "frame_write_failed"
+        assert submit(14, motion, 507) == {"error": "frame_write_failed", "write_category": "volume_unavailable"}
         failure, = write_events("recording_write_failure")
         assert failure["frame_id"] == "" and not failure["footage_available"]
         assert command_camera()["recording_failure_at"] == failure["time"]
-        assert json.loads(failure["detail"])["reason"] == "frame_write_failed"
+        assert json.loads(failure["detail"]) == {"reason": "frame_write_failed", "write_category": "volume_unavailable"}
+        assert request("/v1/diagnostics", 200, key=admin)["recording_write_incidents_last_24h"] == [
+            {"category": "volume_unavailable", "incidents": 1}]
         assert not alerts("recording_failure"), "evidence is recorded without a rule"
         rule("recording_failure", "Recording writes", camera_id=camera)
-        assert submit(14, motion, 507)["error"] == "frame_write_failed"
+        assert submit(14, motion, 507)["write_category"] == "volume_unavailable"
         assert write_events("recording_write_failure") == [failure]
         incident_alert, = alerts("recording_failure")
         assert incident_alert["event_id"] == failure["id"]
@@ -731,6 +733,7 @@ def run(service, root, core, gateway, env, black, motion):
     writes = next(section["rows"] for section in report["sections"]
                   if section["name"] == "Observed recording write failures and recoveries")
     assert {row["event_id"] for row in writes} == {failure["id"], recovered["id"]}
+    assert next(row for row in writes if row["event_id"] == failure["id"])["write_category"] == "volume_unavailable"
     with sqlite3.connect(root / "state.sqlite") as database:
         quota = database.execute("SELECT quota_bytes FROM settings WHERE id=1").fetchone()[0]
         database.execute("UPDATE settings SET quota_bytes=0 WHERE id=1")

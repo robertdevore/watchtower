@@ -235,7 +235,10 @@ func main() {
 	case len(os.Args) == 3 && os.Args[1] == "gateway-health":
 		err = readGatewayHealth(os.Args[2], os.Stdout)
 	case len(os.Args) == 4 && os.Args[1] == "publish-media":
-		err = publishVolumeFrame(os.Args[2], os.Args[3], os.Stdin)
+		if failure := publishVolumeFrame(os.Args[2], os.Args[3], os.Stdin); failure != nil {
+			fmt.Fprintln(os.Stdout, publicationCategory(failure))
+			err = errors.New("recording write failed")
+		}
 	case len(os.Args) >= 5 && os.Args[1] == "lock-station":
 		err = runStation(os.Args[2], os.Args[3:])
 	case len(os.Args) == 4 && os.Args[1] == "jpeg":

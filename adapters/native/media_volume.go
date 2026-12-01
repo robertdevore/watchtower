@@ -16,6 +16,27 @@ import (
 const mediaBindingName = ".media-volume"
 const mediaMarkerName = ".watchtower-volume"
 
+var errPublicationVolumeUnavailable = errors.New("recording volume unavailable for publication")
+
+func publicationCategory(err error) string {
+	switch {
+	case errors.Is(err, errPublicationVolumeUnavailable), errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		return "volume_unavailable"
+	case errors.Is(err, unix.ENOSPC), errors.Is(err, unix.EDQUOT):
+		return "space_exhausted"
+	case errors.Is(err, unix.EROFS):
+		return "read_only"
+	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):
+		return "permission_denied"
+	case errors.Is(err, unix.EEXIST):
+		return "destination_exists"
+	case errors.Is(err, unix.EIO):
+		return "io_error"
+	default:
+		return "unclassified"
+	}
+}
+
 func readMediaMarker(file *os.File) (string, error) {
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
@@ -179,15 +200,12 @@ func publishVolumeFrame(root, id string, input io.Reader) error {
 		return errors.New("invalid recording id")
 	}
 	expected, err := mediaBinding(root)
-	if err != nil {
-		return err
-	}
-	if expected == "" {
-		return errors.New("recording volume binding is unavailable")
+	if err != nil || expected == "" {
+		return errPublicationVolumeUnavailable
 	}
 	directory, err := openMedia(root, expected)
 	if err != nil {
-		return err
+		return errPublicationVolumeUnavailable
 	}
 	defer directory.Close()
 	data, err := io.ReadAll(io.LimitReader(input, maxFrame+1))

@@ -145,14 +145,26 @@ def verify(root, mounted):
         with sqlite3.connect(database) as db:
             db.execute("UPDATE frames SET received_at=1 WHERE id=?", (frame,))
 
+    def enroll(mode):
+        ticket = request("/v1/pairing", 201, {})["ticket"]
+        camera = request("/v1/device/claim", 201, {"ticket": ticket, "name": "Storage fixture", "source": "fixture"}, "")
+        request("/v1/cameras", 200, {"id": camera["camera_id"], "action": "approve"})
+        request("/v1/cameras", 200, {"id": camera["camera_id"], "mode": mode})
+        return camera
+
     try:
         if mounted:
+            volume.detach()
+            volume.attach(readonly=True)
+            with run_station():
+                phone = enroll("off")
+                assert upload(1, 507) == {"error": "frame_write_failed", "write_category": "read_only"}
+                request("/v1/cameras", 200, {"id": phone["camera_id"], "action": "revoke"})
+            volume.detach()
+            volume.attach()
             command("./watchtower", "storage-bind", "--confirm", env=env)
         with run_station():
-            ticket = request("/v1/pairing", 201, {})["ticket"]
-            phone = request("/v1/device/claim", 201, {"ticket": ticket, "name": "Storage fixture", "source": "fixture"}, "")
-            request("/v1/cameras", 200, {"id": phone["camera_id"], "action": "approve"})
-            request("/v1/cameras", 200, {"id": phone["camera_id"], "mode": "continuous"})
+            phone = enroll("continuous")
             frame = upload(1, 201)["id"]
             original = media / (frame + ".jpg")
             checksum = hashlib.sha256(original.read_bytes()).hexdigest()
@@ -175,7 +187,7 @@ def verify(root, mounted):
                 db.execute("INSERT INTO media_purge VALUES(?,1)", (queued_id,))
             age_recording(frame)
             time.sleep(.15)
-            assert upload(2, 507)["error"] == "frame_write_failed"
+            assert upload(2, 507) == {"error": "frame_write_failed", "write_category": "volume_unavailable"}
             assert request(f"/v1/recordings/frame?id={frame}", 503)["error"] == "media_volume_unavailable"
             request("/v1/maintenance", 200, {})
             stats = status()
@@ -189,7 +201,7 @@ def verify(root, mounted):
         with run_station():
             offline_status = status()
             assert not offline_status["media_available"] and offline_status["media_filesystem"] is None
-            assert upload(2, 507)["error"] == "frame_write_failed"
+            assert upload(2, 507) == {"error": "frame_write_failed", "write_category": "volume_unavailable"}
         fake_marker.unlink()
         queued_file.unlink()
 
@@ -201,7 +213,7 @@ def verify(root, mounted):
                 assert receipt["recording_volume"]["state"] == "read_only_mount"
                 assert "check_recording_volume_mount_permissions" in receipt["recommended_checks"]
                 assert hashlib.sha256(original.read_bytes()).hexdigest() == checksum
-                assert upload(2, 507)["error"] == "frame_write_failed"
+                assert upload(2, 507) == {"error": "frame_write_failed", "write_category": "read_only"}
                 stats = status()
                 assert stats["recorded_frames"] == stats["pending_media_removals"] == 1
                 assert original.is_file() and queued_file.is_file()

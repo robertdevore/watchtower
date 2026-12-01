@@ -240,17 +240,24 @@ def capture_rejection(response):
         "frame_sequence_reused", "frame_workers_busy", "frame_write_failed", "invalid_capture_plan",
         "invalid_prepared_frame", "media_quota_full", "station_unavailable", "unsupported_jpeg",
     }
+    write_categories = {
+        "volume_unavailable", "space_exhausted", "read_only", "permission_denied",
+        "destination_exists", "io_error", "publisher_timeout", "unclassified",
+    }
     if response == b"Camera service busy\n":
-        return "gateway_ingress_busy"
+        return "gateway_ingress_busy", None
     if len(response) <= 2048:
         try:
             data = json.loads(response)
             reason = data.get("error") if isinstance(data, dict) else None
             if isinstance(reason, str) and reason in allowed:
-                return reason
+                category = data.get("write_category") if reason == "frame_write_failed" else None
+                if not isinstance(category, str) or category not in write_categories:
+                    category = None
+                return reason, category
         except (UnicodeError, ValueError, RecursionError):
             pass
-    return "unclassified"
+    return "unclassified", None
 
 
 CAPTURE_TIMING_NAMES = frozenset({"body", "plan", "jpeg", "vision", "store", "store_wait", "store_work", "gateway"})
@@ -289,6 +296,7 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
     total = round(duration * fps)
     result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
               "replies": {}, "rejection_reasons": {}, "upload_transport_errors": {}, "live_transport_errors": {},
+              "write_failure_categories": {},
               "live_samples": {"matched": 0, "superseded": 0, "stale": 0, "busy": 0},
               "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}, "_upload_minutes": {}}
     index = 0
@@ -342,9 +350,12 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
                             collect_live_sample(sample, result)
                         sample = viewers.submit(live_sample, core, admin, directory, camera, frame, before)
             else:
-                reason = capture_rejection(response)
+                reason, category = capture_rejection(response)
                 errors = result["rejection_reasons"]
                 errors[reason] = errors.get(reason, 0) + 1
+                if category is not None:
+                    counts = result["write_failure_categories"]
+                    counts[category] = counts.get(category, 0) + 1
             index += 1
     finally:
         upstream.close()

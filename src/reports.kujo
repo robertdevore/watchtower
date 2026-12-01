@@ -105,7 +105,7 @@ export func build_report(db, root, kind, camera, start, end, at) {
         if len(breaks) > 0 { recommendations = push(recommendations, "Compare the longest gaps with the camera recording mode and outage observations.") }
     }
     if contains(["coverage", "weekly-health", "infrastructure", "performance"], kind) {
-        let writes := interval_rows(db, "SELECT id AS event_id,camera_id,time,kind,nullif(frame_id,'') AS frame_id,json_extract(detail,'$.reason') AS reason,json_extract(detail,'$.failure_event_id') AS failure_event_id FROM events WHERE kind IN ('recording_write_failure','recording_write_recovered') AND time>=? AND time<? AND (? IS NULL OR camera_id=?) ORDER BY time DESC,rowid DESC LIMIT 100", camera, start, end)
+        let writes := interval_rows(db, "SELECT id AS event_id,camera_id,time,kind,nullif(frame_id,'') AS frame_id,json_extract(detail,'$.reason') AS reason,json_extract(detail,'$.write_category') AS write_category,json_extract(detail,'$.failure_event_id') AS failure_event_id FROM events WHERE kind IN ('recording_write_failure','recording_write_recovered') AND time>=? AND time<? AND (? IS NULL OR camera_id=?) ORDER BY time DESC,rowid DESC LIMIT 100", camera, start, end)
         sections = push(sections, section("Observed recording write failures and recoveries", "events", writes))
         limitations = push(limitations, "A failed write marks the first rejected frame intended for retention. A recovery marks the next successful retained write. They do not measure how many frames were lost between the two observations.")
     }
@@ -266,7 +266,7 @@ let redacted_fields := ["kind", "observations", "first_at", "last_at", "retained
         "starts_at", "ends_at", "gap_ms", "state", "mode", "last_at", "outage", "sequence", "width", "height", "battery_percent", "thermal_level",
         "charging", "time", "severity", "opened_at", "resolved_at", "resolution", "occurrences", "observation", "detections", "mean_confidence",
         "quota_bytes", "retention_hours", "station_indexed_bytes", "pending_removals", "observed_hours", "accepted_frames", "motion_events",
-        "busiest_hour_frames", "received_at", "bytes", "protected", "result", "reason"]
+        "busiest_hour_frames", "received_at", "bytes", "protected", "result", "reason", "write_category"]
 
 export func redacted_report_field(key) { return contains(redacted_fields, key) || key == "camera_id" || key == "class" }
 
