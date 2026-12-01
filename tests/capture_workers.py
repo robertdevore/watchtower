@@ -153,6 +153,15 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     )
     assert revoked["error"] == "device_unavailable"
     assert len(list((root / "media").glob("*.jpg"))) == 1
+
+    ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
+    narrow = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Rotated fixture", "source":"fixture"}, gateway=True)
+    request("/v1/cameras", 200, {"id":narrow["camera_id"], "action":"approve"}, admin)
+    entered.unlink()
+    request("/v1/device/frame", 201, fixture("color=white:s=16x18"), narrow["credential"], gateway=True, extra={
+        "Content-Type":"image/jpeg", "X-Watchtower-Sequence":"1", "X-Watchtower-Rotation":"90",
+    })
+    assert entered.exists()
     print("Gateway worker admission, receipt time, policy rechecks and masked commit passed")
 
 
