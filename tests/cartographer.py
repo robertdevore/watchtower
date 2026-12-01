@@ -94,3 +94,45 @@ def verify_cartographer(request, root, admin, viewer, camera, property_id):
     request("/v1/properties", 200, {**removed, "action": "delete", "approved": True}, admin)
     request("/v1/properties?id=" + disposable["id"], 404, key=admin)
     print("Property layout, placements, scoped observations and private floor-plan checks passed")
+
+
+def verify_property_correlations(request, root, admin, viewer, first, second, first_frame, second_frame):
+    payload = {
+        "name": "Association fixture",
+        "geometry": [],
+        "cameras": [
+            {"camera_id": camera, "position": [100 + index * 200, 100], "direction": 90,
+             "field_degrees": 60, "reach": 150}
+            for index, camera in enumerate([first, second])
+        ],
+        "correlation_groups": [{
+            "name": "Shared UPS", "kind": "shared_infrastructure", "window_seconds": 10,
+            "members": [{"camera_id": first}, {"camera_id": second}],
+        }],
+    }
+    request("/v1/properties", 400, payload, admin)
+    # Exercise approved-source behavior with synthetic footage only in the disposable station.
+    with sqlite3.connect(root / "state.sqlite") as db:
+        db.execute("UPDATE cameras SET source='jpeg-adapter' WHERE id=?", (first,))
+    saved = request("/v1/properties", 200, payload, admin)
+    property_id = saved["id"]
+    endpoint = "/v1/event-correlations?property=" + property_id
+    request(endpoint, 401)
+    request(endpoint, 401, key=viewer)
+    request(endpoint, 404, key=admin, lan=True)
+    assert request(endpoint, 200, key=admin)["groups"][0]["pairs"] == []
+    time.sleep(.02)
+    observed_at = time.time_ns() // 1_000_000
+    with sqlite3.connect(root / "state.sqlite") as db:
+        db.executemany("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,'camera_stale','{}')",
+                       [("H" * 22, first, observed_at - 1, first_frame),
+                        ("I" * 22, second, observed_at, second_frame)])
+    result = request(endpoint, 200, key=admin)
+    group, = result["groups"]
+    pair = next(row for row in group["pairs"] if [event["id"] for event in row["support"]] == ["H" * 22, "I" * 22])
+    assert result["schema"] == "watchtower.event-correlations/v1" and pair["classification"] == "inferred"
+    assert [event["recording_id"] for event in pair["support"]] == [first_frame, second_frame]
+    assert all(request("/v1/evidence?id=" + event["recording_id"], 200, key=admin)["verified"] for event in pair["support"])
+    request("/v1/properties", 409, {**payload, "id": property_id, "revision": saved["revision"] - 1}, admin)
+    print("Property association authorization, revision and indexed recording citations passed")
+    return property_id

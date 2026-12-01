@@ -201,6 +201,7 @@ let routes := {
     "maintain": ["POST", "/v1/maintenance"],
     "modules": ["GET", "/v1/modules"],
     "properties": ["GET", "/v1/properties"],
+    "event-correlations": ["GET", "/v1/event-correlations"],
     "property": ["POST", "/v1/properties"]
 }
 if has_key(routes, action) == 0 {
@@ -211,14 +212,15 @@ let route := routes[action]
 mut target := route[1]
 mut body := "{}"
 if len(command) > 1 {
-    if contains(["evidence", "workflow-runs", "workflow-receipt", "properties", "zones", "motion-baselines"], action) {
+    if contains(["evidence", "workflow-runs", "workflow-receipt", "properties", "zones", "motion-baselines", "event-correlations"], action) {
         if len(command[1]) != 22 || !regex_match(command[1], "^[A-Za-z0-9_-]+$") {
             if action == "evidence" { invalid("invalid_evidence_id") }
-            if action == "properties" { invalid("invalid_property_id") }
+            if contains(["properties","event-correlations"],action) { invalid("invalid_property_id") }
             if contains(["zones","motion-baselines"],action) { invalid("invalid_camera") }
             invalid("invalid_workflow_run_id")
         }
         if contains(["zones","motion-baselines"],action) { target += "?camera=" + command[1] }
+        else if action == "event-correlations" { target += "?property=" + command[1] }
         else { target += "?id=" + command[1] }
         if action == "workflow-receipt" { target += "&receipt=1" }
     } else {
@@ -228,6 +230,7 @@ if len(command) > 1 {
 if action == "workflow-receipt" && len(command) != 2 { invalid("expected_workflow_run_id") }
 if action == "diagnostic-receipt" && len(command) != 1 { invalid("unexpected_diagnostic_receipt_arguments") }
 if contains(["zones","motion-baselines"],action) && len(command) != 2 { invalid("expected_camera_id") }
+if action == "event-correlations" && len(command) != 2 { invalid("expected_property_id") }
 if action == "motion-baseline" && len(command) != 2 { invalid("expected_motion_baseline_policy") }
 let cli_result := call(route[0], target, body, token)
 print(cli_result["_body"])

@@ -363,7 +363,8 @@ function renderCommandPanel(config, snapshot, history) {
   } else if (config.id === 'correlation') {
     section.append(commandList(snapshot.links, row => [row.label, row.camera_name, row.kind.replaceAll('_', ' '),
       localTime(row.time), row.frame_id ? 'Recorded evidence available' : 'No retained linked frame'].join(' · '), 'No alerts with an explicit linked event.'));
-    section.append(element('small', 'Source: stored alert references and recording index.'));
+    section.append(element('small', 'Source: stored alert references and recording index.'),
+      action('Review property event associations', () => openPanel('properties')));
     const linked = snapshot.links.filter(row => row.frame_id).slice(0, 3);
     linked.forEach(row => section.append(action('Inspect linked evidence · ' + row.label, () => {
       openEvidenceId = row.frame_id;

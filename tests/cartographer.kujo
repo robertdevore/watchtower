@@ -1,5 +1,6 @@
 from src.regions import valid_polygon
 from src.cartographer import property_geometry, property_cameras, property_sensors
+from src.correlation import property_correlation_groups, valid_correlation_group, stamp_correlation_groups, correlate_property_events
 
 func require(condition, message) {
     if !condition { throw(message) }
@@ -25,3 +26,86 @@ mut future := valid
 future["calibration"] = {"checked_at": 1001, "points": triangle}
 require(property_cameras([future], 1000) == null, "reject future-dated calibration")
 print("Cartographer geometry checks passed")
+
+let other := "ABCDEFGHIJKLMNOPQRSTUV"
+let fixture := "FFFFFFFFFFFFFFFFFFFFFF"
+let workshop := [{"name":"Workshop","equipment_classes":["bicycle"]}]
+let west := {"camera_id":known,"zone":"Workshop"}
+let east := {"camera_id":other,"zone":"Workshop"}
+let place := [known,other]
+let mapped := [{"camera_id":known,"camera_zone":"Workshop"},{"camera_id":other,"camera_zone":"Workshop"}]
+let configs := [
+    {"name":"Workshop zone","kind":"shared_zone","window_seconds":2,"members":[west,east]},
+    {"name":"UPS","kind":"shared_infrastructure","window_seconds":2,"members":[{"camera_id":known},{"camera_id":other}]},
+    {"name":"Upstream PoE","kind":"dependency","window_seconds":2,"members":[{"camera_id":known},{"camera_id":other}]},
+    {"name":"Registered bicycle","kind":"equipment","equipment_class":"bicycle","window_seconds":2,"members":[west,east]},
+    {"name":"Shared skylight","kind":"shared_environment","window_seconds":2,"members":[west,east]}
+]
+let groups := property_correlation_groups(configs)
+require(len(groups)==5,"five supported correlation policies")
+require(property_correlation_groups([{"name":"Invalid","kind":"equipment","equipment_class":"person","members":[west,east]}])==null,
+    "person observations cannot enter equipment correlation")
+require(property_correlation_groups([{"name":"Invalid","kind":"shared_zone","members":[west,west]}])==null,
+    "a group needs distinct cameras")
+let db := db_connect("sqlite",":memory:")
+for statement in split(read_file("src/schema.sql"),";") {
+    if len(trim(statement))>0 { db_execute(db,statement,[]) }
+}
+db_execute(db,"ALTER TABLE cameras ADD COLUMN capture_policy_at INTEGER NOT NULL DEFAULT 0",[])
+for camera in place {
+    db_execute(db,"INSERT INTO cameras(id,name,source,credential,state,zones) VALUES(?,?,'jpeg-adapter',?,'active',?)",
+        [camera,camera,camera,to_json(workshop)])
+}
+db_execute(db,"INSERT INTO cameras(id,name,source,credential,state,zones) VALUES(?,?,'fixture',?,'active',?)",
+    [fixture,"Synthetic",fixture,to_json(workshop)])
+require(!valid_correlation_group(db,groups[0],place,[]),"spatial group requires property mapping")
+require(!valid_correlation_group(db,groups[1],[known],mapped),"group cannot include unmapped cameras")
+require(!valid_correlation_group(db,{"kind":"shared_infrastructure","members":[{"camera_id":fixture,"zone":""}]},[fixture],[]),
+    "fixture camera cannot participate")
+for group in groups { require(valid_correlation_group(db,group,place,mapped),"approved mapping") }
+
+func add_event(db, id, camera, at, kind, detail, frame) {
+    db_execute(db,"INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)",
+        [id,camera,at,frame,kind,to_json(detail)])
+}
+db_execute(db,"INSERT INTO frames VALUES('own',?,1900,1900,'digest',1,1,0,'[]')",[known])
+db_execute(db,"INSERT INTO frames VALUES('other',?,2100,2100,'digest',1,1,0,'[]')",[other])
+add_event(db,"old",known,100,"motion",{"zone":"Workshop"},"")
+add_event(db,"a-motion",known,1900,"motion",{"zone":"Workshop"},"own")
+add_event(db,"b-motion",other,2100,"motion",{"zone":"Workshop"},"own")
+add_event(db,"wrong-zone",other,2200,"motion",{"zone":"Yard"},"")
+add_event(db,"too-far",other,5000,"motion",{"zone":"Workshop"},"")
+add_event(db,"past-policy",known,5100,"object_enter",{"zone":"Workshop","class":"person"},"own")
+add_event(db,"down-first",other,10000,"camera_stale",{},"")
+add_event(db,"up-after",known,10100,"camera_stale",{},"")
+add_event(db,"up-first",known,15000,"camera_stale",{},"")
+add_event(db,"down-after",other,15100,"camera_stale",{},"")
+add_event(db,"a-equipment",known,20000,"equipment_presence_changed",{"zone":"Workshop","class":"bicycle","transition":"enter"},"")
+add_event(db,"b-equipment",other,20100,"equipment_presence_changed",{"zone":"Workshop","class":"bicycle","transition":"enter"},"other")
+add_event(db,"b-exit",other,20200,"equipment_presence_changed",{"zone":"Workshop","class":"bicycle","transition":"exit"},"")
+add_event(db,"b-person",other,20200,"equipment_presence_changed",{"zone":"Workshop","class":"person","transition":"enter"},"")
+
+add_event(db,"a-brighter",known,25000,"exposure_change",{"zone":"Workshop","direction":"brighter"},"own")
+add_event(db,"b-darker",other,25050,"exposure_change",{"zone":"Workshop","direction":"darker"},"")
+add_event(db,"b-brighter",other,25100,"exposure_change",{"zone":"Workshop","direction":"brighter"},"other")
+
+let stamped := stamp_correlation_groups(groups,[],1000)
+require(stamp_correlation_groups(groups,stamped,30000)[0]["starts_at"]==1000,"unchanged policy keeps start time")
+mut changed := groups[0]
+changed["window_seconds"] = 3
+require(stamp_correlation_groups([changed],stamped,30000)[0]["starts_at"]==30000,"changed policy creates a new start time")
+let related := correlate_property_events(db,"property",stamped,place,mapped,30000)
+require(len(related[0]["pairs"])==1 && related[0]["pairs"][0]["gap_ms"]==200,"matched-zone motion within the window")
+let evidence := related[0]["pairs"][0]["support"]
+require(evidence[0]["recording_id"]=="own" && evidence[1]["recording_id"]==null,"evidence is verified against camera ownership")
+require(len(related[1]["pairs"])==2,"infrastructure events group in either time order")
+require(len(related[2]["pairs"])==1 && related[2]["pairs"][0]["support"][0]["id"]=="up-first","dependency direction is explicit")
+require(len(related[3]["pairs"])==1 && related[3]["pairs"][0]["transition"]=="enter","registered equipment class and direction")
+require(len(related[4]["pairs"])==1 && related[4]["pairs"][0]["transition"]=="brighter","exposure uses matching direction")
+db_execute(db,"UPDATE cameras SET capture_policy_at=2110 WHERE id=?",[other])
+require(correlate_property_events(db,"property",stamped,place,mapped,30000)[0]["pairs"]==[],"outdated camera region observation excluded")
+db_execute(db,"UPDATE cameras SET state='revoked' WHERE id=?",[other])
+let revoked := correlate_property_events(db,"property",stamped,place,mapped,30000)
+require(revoked[2]["state"]=="mapping_unavailable" && revoked[2]["pairs"]==[],"revocation ends correlation immediately")
+db_close(db)
+print("Property correlation scope, evidence, temporal ordering and revocation passed")

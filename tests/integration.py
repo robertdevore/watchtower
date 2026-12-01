@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from cartographer import floor_plan_png, verify_cartographer
+from cartographer import floor_plan_png, verify_cartographer, verify_property_correlations
 from command_center import verify_command_center, verify_motion_finding
 from exchange import verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
@@ -121,6 +121,7 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM frames WHERE recorded<>1").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
+        assert database.execute("SELECT json_extract(correlation_groups,'$[0].name') FROM properties WHERE name='Association fixture'").fetchone() == ("Shared UPS",)
         assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
         assert database.execute("SELECT count(*) FROM cameras WHERE zone_state<>'{}'").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM cameras WHERE last_upload<>'null'").fetchone() == (0,)
@@ -810,10 +811,14 @@ def run(service, root, core, gateway, env, black, motion):
                  footage=stored, other_frame=adapter_frames[0]["id"], refresh=refresh_relay_frame)
     verify_motion_finding(request, root, admin, review["token"], adapter_id, adapter_frames[0]["id"],
                           lambda: command("./watchtower", "adapter", str(config), env=env, timeout=12))
+    correlation_property = verify_property_correlations(request, root, admin, review["token"], camera, adapter_id,
+                                                       frame, adapter_frames[0]["id"])
+    correlated_cli = command("./watchtower", "event-correlations", correlation_property, env=env, capture_output=True)
+    assert json.loads(correlated_cli.stdout)["property_id"] == correlation_property
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
             WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1",
-            WATCHTOWER_FINDING_FRAME=adapter_frames[0]["id"]))
+            WATCHTOWER_FINDING_FRAME=adapter_frames[0]["id"], WATCHTOWER_CORRELATION_PROPERTY=correlation_property))
     # Send one real upload without reading the response, then verify its commit independently.
     status_path = "/v1/device/status"
     last = request(status_path, 200, {}, key, True)
@@ -843,8 +848,23 @@ def run(service, root, core, gateway, env, black, motion):
     assert request(status_path, 200, {}, json.loads(config.read_text())["credential"], True)["last_upload"]["id"] != receipt["id"]
     submit(sequence, black, 409)
     print("Lost upload response reconciled by device receipt without duplicate recording")
+    zone = {"name": "Exposure fixture", "points": [[0, 0], [1000, 0], [1000, 1000], [0, 1000]], "threshold": 25, "minimum": .08}
+    request("/v1/cameras", 200, {"id": camera, "zones": [zone], "masks": [], "exclusions": []}, admin)
+    white = fixture("color=white:s=320x240")
+    submit(sequence + 1, black)
+    time.sleep(.2)
+    bright = submit(sequence + 2, white)["id"]
+    time.sleep(.2)
+    submit(sequence + 3, black)
+    with sqlite3.connect(root / "state.sqlite") as db:
+        exposures = db.execute("SELECT frame_id,json_extract(detail,'$.direction') FROM events WHERE camera_id=? AND kind='exposure_change' AND json_extract(detail,'$.zone')=?", (camera, zone["name"])).fetchall()
+    assert exposures == [(bright, "brighter")], exposures
+    print("Uniform exposure change observed independently with bounded event frequency")
+
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
+    unavailable = request("/v1/event-correlations?property=" + correlation_property, 200, key=admin)
+    assert all(group["state"] == "mapping_unavailable" and group["pairs"] == [] for group in unavailable["groups"])
     submit(31, black, 403)
     request("/v1/recordings/frame?id=" + frame, 200, key=admin)
     assert request("/v1/cameras", 200, key=review["token"])["cameras"] == []

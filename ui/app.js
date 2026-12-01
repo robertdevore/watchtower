@@ -526,6 +526,7 @@ async function events(id) {
       element('small', localTime(observation.time)));
     if (transition) row.append(element('span', [detail.zone, detail.class, detail.transition === 'enter' ? 'Presence confirmed' : 'Absence confirmed'].join(' · ')));
     if (observation.kind === 'motion') row.append(element('span', Math.round(detail.changed_fraction * 100) + '% of samples changed'));
+    if (observation.kind === 'exposure_change') row.append(element('span', [detail.zone, detail.direction].filter(Boolean).join(' · ')));
     if (observation.kind === 'object') for (const observed of detail.objects) {
       row.append(element('span', observed.label + ' ' + Math.round(observed.confidence * 100) + '%' +
         (observed.zones.length ? ' · ' + observed.zones.join(', ') : '')));

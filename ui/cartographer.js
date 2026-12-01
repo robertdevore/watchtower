@@ -154,7 +154,7 @@ async function properties(id) {
     }
   }
   const aspect = layout.floor_plan ? layout.floor_plan.height / layout.floor_plan.width : 1;
-  const draft = {geometry: layout.geometry, cameras: layout.cameras, sensors: layout.sensors};
+  const draft = {geometry: layout.geometry, cameras: layout.cameras, sensors: layout.sensors, correlation_groups: layout.correlation_groups ?? []};
   const layers = Object.fromEntries(cartographerLayers.map(([key]) => [key, !['blind', 'activity'].includes(key)]));
   let observed = layout.observations;
   const surface = element('article', undefined, 'property map-surface');
@@ -197,10 +197,12 @@ async function properties(id) {
     change: changed,
     pick(callback) { mapClick = callback; draw(); },
   });
-  hasUnsavedLayout = () => dirty || assets.awaitingApply();
+  const associations = correlationEditor(draft, equipment, changed);
+  const awaitingApply = () => assets.awaitingApply() || associations.awaitingApply();
+  hasUnsavedLayout = () => dirty || awaitingApply();
   title.addEventListener('input', changed);
   edit.append(status, action('Save property', async () => {
-    if (assets.awaitingApply()) throw new Error('Apply the item or cancel editing before saving.');
+    if (awaitingApply()) throw new Error('Apply the item or cancel editing before saving.');
     await request('properties', {id: layout.id, revision: layout.revision, name: title.value, ...draft});
     if (current(id)) { activeProperty = layout.id; await openPanel('properties'); }
   }));
@@ -211,13 +213,13 @@ async function properties(id) {
   file.type = 'file';
   file.accept = 'image/jpeg,image/png';
   floorTools.append(action('Upload floor plan', async () => {
-    if (dirty || assets.awaitingApply()) throw new Error('Save the layout before uploading a floor plan.');
+    if (dirty || awaitingApply()) throw new Error('Save the layout before uploading a floor plan.');
     if (!file.files[0]) throw new Error('Choose a JPEG or PNG floor plan.');
     await request('properties/floor-plan?id=' + layout.id + '&revision=' + layout.revision, file.files[0]);
     if (current(id)) { activeProperty = layout.id; await openPanel('properties'); }
   }));
   if (layout.floor_plan) floorTools.append(action('Remove floor plan', async () => {
-    if (dirty || assets.awaitingApply()) throw new Error('Save the layout before removing its floor plan.');
+    if (dirty || awaitingApply()) throw new Error('Save the layout before removing its floor plan.');
     if (!confirm('Remove the floor plan image from this layout?')) return;
     await request('properties', {action: 'remove-floor-plan', approved: true, id: layout.id, revision: layout.revision});
     if (current(id)) { activeProperty = layout.id; await openPanel('properties'); }
@@ -229,7 +231,7 @@ async function properties(id) {
     await request('properties', {action: 'delete', approved: true, id: layout.id, revision: layout.revision});
     if (current(id)) { activeProperty = ''; await openPanel('properties'); }
   }));
-  edit.append(floorTools, remove);
+  edit.append(associations.panel, floorTools, remove);
   const observations = element('div');
   const refreshObservations = () => observations.replaceChildren(cartographerObservations(layout, observed, equipment));
   surface.append(element('h2', layout.name), toggles, mapHost,
@@ -241,12 +243,152 @@ async function properties(id) {
       observed = fresh.observations;
       refreshObservations();
       draw();
-    }), observations);
+    }), observations, propertyCorrelations(layout.id, id));
   refreshObservations();
   const arrangement = element('div', undefined, 'cartographer');
   arrangement.append(surface, edit);
   workspace.append(arrangement);
   draw();
+}
+
+const correlationMethodLabels = {
+  shared_zone: 'Shared property zone', shared_infrastructure: 'Shared infrastructure',
+  dependency: 'Camera dependency', equipment: 'Registered equipment', shared_environment: 'Shared exposure change',
+};
+
+function correlationEditor(draft, registry, changed) {
+  const panel = element('details', undefined, 'setting');
+  const entries = element('div', undefined, 'stack');
+  const editor = element('div');
+  panel.append(element('summary', 'Event correlation groups'), entries,
+    action('Add correlation group', () => edit(-1)), editor);
+  function list() {
+    entries.replaceChildren();
+    for (const [index, group] of draft.correlation_groups.entries()) {
+      entries.append(action('Edit ' + group.name, () => edit(index)));
+    }
+    if (!draft.correlation_groups.length) entries.append(element('p', 'No correlation groups configured.'));
+  }
+  function edit(index) {
+    const original = draft.correlation_groups[index];
+    const form = element('fieldset');
+    const name = input(form, 'Group name', original?.name || '');
+    const kind = selectControl(form, 'Association type', Object.entries(correlationMethodLabels));
+    kind.value = original?.kind || 'shared_zone';
+    const seconds = input(form, 'Maximum separation in seconds', original?.window_seconds || 10);
+    seconds.type = 'number';
+    seconds.min = '1';
+    seconds.max = '60';
+    const participants = element('div');
+    form.append(participants);
+    let selectedMembers;
+    let category;
+    function members() {
+      participants.replaceChildren();
+      const spatial = ['shared_zone', 'equipment', 'shared_environment'].includes(kind.value);
+      const cameraOptions = draft.cameras.map(row => [row.camera_id, registry.get(row.camera_id)?.name || 'Unavailable camera']);
+      const names = new Map(cameraOptions);
+      const previous = original?.members || [];
+      category = null;
+      if (kind.value === 'dependency') {
+        const choices = [['', 'Choose a mapped camera'], ...cameraOptions];
+        const upstream = selectControl(participants, 'Upstream camera', choices);
+        const downstream = selectControl(participants, 'Dependent camera', choices);
+        upstream.value = previous[0]?.camera_id || '';
+        downstream.value = previous[1]?.camera_id || '';
+        selectedMembers = () => [upstream.value, downstream.value].filter(Boolean).map(camera_id => ({camera_id}));
+        return;
+      }
+      if (kind.value === 'equipment') category = input(participants, 'Configured equipment class', original?.equipment_class || '');
+      const options = new Map();
+      for (const [camera, label] of cameraOptions) {
+        if (!spatial) options.set(JSON.stringify([camera, '']), label);
+      }
+      if (spatial) {
+        for (const region of draft.geometry) {
+          if (names.has(region.camera_id) && region.camera_zone) {
+            options.set(JSON.stringify([region.camera_id, region.camera_zone]), names.get(region.camera_id) + ' · ' + region.camera_zone);
+          }
+        }
+      }
+      const checks = [];
+      for (const [key, label] of options) {
+        const [camera_id, zone] = JSON.parse(key);
+        const check = element('input');
+        check.type = 'checkbox';
+        check.checked = previous.some(row => row.camera_id === camera_id && (row.zone || '') === zone);
+        labeled(participants, label, check);
+        checks.push({check, camera_id, zone});
+      }
+      if (!checks.length) participants.append(element('p', spatial ? 'Link camera zones to the property first.' : 'Map approved cameras first.'));
+      selectedMembers = () => checks.filter(row => row.check.checked).map(({camera_id, zone}) => ({camera_id, zone}));
+    }
+    kind.addEventListener('change', members);
+    members();
+    form.append(action('Apply correlation group', () => {
+      const group = {name: name.value.trim(), kind: kind.value, window_seconds: Number(seconds.value), members: selectedMembers()};
+      if (category) group.equipment_class = category.value.trim();
+      const cameras = new Set(group.members.map(row => row.camera_id));
+      if (!group.name || !Number.isInteger(group.window_seconds) || group.window_seconds < 1 || group.window_seconds > 60 ||
+          cameras.size !== group.members.length || cameras.size < 2 || cameras.size > 8) {
+        throw new Error('Enter a group name, a window of 1–60 seconds, and distinct cameras.');
+      }
+      if (index < 0) draft.correlation_groups.push(group);
+      else draft.correlation_groups[index] = group;
+      editor.replaceChildren();
+      list();
+      changed();
+    }), action('Cancel group edit', () => editor.replaceChildren()));
+    if (original) form.append(action('Remove group', () => {
+      draft.correlation_groups.splice(index, 1);
+      editor.replaceChildren();
+      list();
+      changed();
+    }));
+    editor.replaceChildren(form);
+  }
+  list();
+  return {panel, awaitingApply: () => editor.childElementCount > 0};
+}
+
+function propertyCorrelations(property, generation) {
+  const details = element('details');
+  details.append(element('summary', 'Inferred event associations'));
+  const results = element('div', undefined, 'stack');
+  let serial = 0;
+  const load = async () => {
+    const requestId = ++serial;
+    const reply = await request('event-correlations?property=' + encodeURIComponent(property));
+    if (!current(generation) || requestId !== serial) return;
+    results.replaceChildren();
+    for (const group of reply.groups) {
+      const block = element('article', undefined, 'setting');
+      block.append(element('h3', group.name), element('p', correlationMethodLabels[group.method]));
+      if (group.state === 'mapping_unavailable') block.append(element('p', 'One or more saved camera or zone mappings are unavailable.'));
+      else if (!group.pairs.length) block.append(element('p', 'No matching events in the review window.'));
+      for (const pair of group.pairs) {
+        const row = element('div', undefined, 'setting');
+        row.append(element('p', [pair.kind.replaceAll('_', ' '), pair.gap_ms + ' ms apart', pair.transition].filter(Boolean).join(' · ')));
+        for (const event of pair.support) {
+          row.append(element('p', [event.camera_name, event.zone, localTime(event.time)].filter(Boolean).join(' · ')));
+          if (event.recording_id) {
+            row.append(action('Inspect recording · ' + event.camera_name, () => {
+              openEvidenceId = event.recording_id;
+              return openPanel('evidenceIndex');
+            }));
+          }
+        }
+        block.append(row);
+      }
+      results.append(block);
+    }
+    if (!reply.groups.length) results.append(element('p', 'Configure a correlation group for this property.'));
+  };
+  details.append(element('p', 'Compare linked observations and review independent explanations.'), action('Refresh event associations', load), results);
+  details.addEventListener('toggle', () => {
+    if (details.open) void load().catch(error => { if (current(generation)) message(error.message); });
+  });
+  return details;
 }
 
 function cartographerEditor(edit, draft, equipment, hooks) {

@@ -122,7 +122,7 @@ See [Perimeter](perimeter.md#local-api) for region policies, private diagnostics
 
 ## Property layouts
 
-See [Cartographer](cartographer.md#local-api) for private map, floor plan, and observation endpoints.
+See [Cartographer](cartographer.md#local-api) for private map, floor plan, observation, and event association endpoints.
 
 ## Workflows
 

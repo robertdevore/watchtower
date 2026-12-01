@@ -1,0 +1,157 @@
+from zone_rules import zone_field
+
+let correlation_kinds := ["shared_zone","shared_infrastructure","dependency","equipment","shared_environment"]
+let equipment_categories := ["bicycle","car","truck","bus","motorcycle","boat","tractor","forklift",
+    "trailer","generator","toolbox","lawn mower","ladder","wheelbarrow","equipment"]
+
+func label(value) {
+    return type_of(value) == "string" && len(trim(value)) >= 1 && len(value) <= 80
+}
+
+export func property_correlation_groups(input) {
+    if type_of(input) != "array" || len(input) > 12 { return null }
+    mut names := []
+    mut groups := []
+    for entry in input {
+        if type_of(entry) != "dict" { return null }
+        let name := zone_field(entry,"name","")
+        let kind := zone_field(entry,"kind","")
+        let seconds := zone_field(entry,"window_seconds",10)
+        let members := zone_field(entry,"members",[])
+        if !label(name) || contains(names,lower(trim(name))) || !contains(correlation_kinds,kind) ||
+            type_of(seconds) != "int" || seconds < 1 || seconds > 60 ||
+            type_of(members) != "array" || len(members) < 2 || len(members) > 8 ||
+            (kind == "dependency" && len(members) != 2) { return null }
+        let category := zone_field(entry,"equipment_class","")
+        if kind == "equipment" && !contains(equipment_categories,category) { return null }
+        mut cameras := []
+        mut cleaned := []
+        for member in members {
+            if type_of(member) != "dict" { return null }
+            let camera := zone_field(member,"camera_id","")
+            let zone := zone_field(member,"zone","")
+            if type_of(camera) != "string" || !regex_match(camera,"^[A-Za-z0-9_-]{22}$") ||
+                contains(cameras,camera) { return null }
+            let spatial := contains(["shared_zone","equipment","shared_environment"],kind)
+            if spatial && !label(zone) { return null }
+            if !spatial && zone != "" { return null }
+            cameras = push(cameras,camera)
+            cleaned = push(cleaned,{"camera_id":camera,"zone":zone})
+        }
+        mut group := {"name":trim(name),"kind":kind,"window_seconds":seconds,"members":cleaned}
+        if kind == "equipment" { group["equipment_class"] = category }
+        groups = push(groups,group)
+        names = push(names,lower(trim(name)))
+    }
+    return groups
+}
+
+export func valid_correlation_group(db, group, placements, geometry) {
+    for member in group["members"] {
+        let id := member["camera_id"]
+        let zone := member["zone"]
+        if !contains(placements,id) { return false }
+        let camera := db_query(db,"SELECT zones FROM cameras WHERE id=? AND state IN ('active','disabled') AND source<>'fixture'",[id])
+        if len(camera) != 1 { return false }
+        if zone == "" { continue }
+        mut mapped := false
+        for area in geometry {
+            if zone_field(area,"camera_id",null) == id && zone_field(area,"camera_zone",null) == zone {
+                mapped = true
+                break
+            }
+        }
+        if !mapped { return false }
+        mut registered := false
+        for region in parse_json(camera[0]["zones"]) {
+            if region["name"] != zone { continue }
+            registered = group["kind"] != "equipment" ||
+                contains(zone_field(region,"equipment_classes",[]),group["equipment_class"])
+            break
+        }
+        if !registered { return false }
+    }
+    return true
+}
+
+export func stamp_correlation_groups(groups, prior, at) {
+    mut policies := []
+    for group in groups {
+        mut start := at
+        let category := zone_field(group,"equipment_class","")
+        for earlier in prior {
+            if earlier["name"] == group["name"] && earlier["kind"] == group["kind"] &&
+                earlier["window_seconds"] == group["window_seconds"] &&
+                zone_field(earlier,"equipment_class","") == category &&
+                to_json(earlier["members"]) == to_json(group["members"]) {
+                start = earlier["starts_at"]
+                break
+            }
+        }
+        mut saved := {"name":group["name"],"kind":group["kind"],"window_seconds":group["window_seconds"],
+            "members":group["members"],"starts_at":start}
+        if group["kind"] == "equipment" { saved["equipment_class"] = category }
+        policies = push(policies,saved)
+    }
+    return policies
+}
+
+let pair_query := join([
+    "WITH candidates AS MATERIALIZED (",
+    "SELECT e.id,e.camera_id,c.name AS camera_name,e.time,e.kind,CAST(m.key AS INTEGER) AS ordinal,",
+    "json_extract(e.detail,'$.zone') AS zone,coalesce(json_extract(e.detail,'$.transition'),json_extract(e.detail,'$.direction')) AS transition,",
+    "f.id AS recording_id",
+    "FROM json_each(?) m",
+    "JOIN cameras c ON c.id=json_extract(m.value,'$.camera_id')",
+    "JOIN events e ON e.camera_id=c.id",
+    "LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=e.camera_id AND f.recorded=1",
+    "WHERE e.time>=? AND e.time<=? AND c.state IN ('active','disabled') AND c.source<>'fixture' AND",
+    "((?='shared_zone' AND e.kind='motion' AND e.time>=c.capture_policy_at AND json_extract(e.detail,'$.zone')=json_extract(m.value,'$.zone'))",
+    "OR (?='equipment' AND e.kind='equipment_presence_changed' AND e.time>=c.capture_policy_at",
+    "AND json_extract(e.detail,'$.zone')=json_extract(m.value,'$.zone')",
+    "AND json_extract(e.detail,'$.class')=? AND json_extract(e.detail,'$.transition') IN ('enter','exit'))",
+    "OR (?='shared_environment' AND e.kind='exposure_change' AND e.time>=c.capture_policy_at",
+    "AND json_extract(e.detail,'$.zone')=json_extract(m.value,'$.zone')",
+    "AND json_extract(e.detail,'$.direction') IN ('brighter','darker'))",
+    "OR (?='shared_infrastructure' AND e.kind IN ('camera_stale','camera_restored','recording_write_failure','recording_write_recovered'))",
+    "OR (?='dependency' AND e.kind='camera_stale'))",
+    "ORDER BY e.time DESC,e.id LIMIT 128",
+    ") SELECT a.id AS first_id,b.id AS second_id,a.camera_id AS first_camera,b.camera_id AS second_camera,",
+    "a.camera_name AS first_name,b.camera_name AS second_name,a.time AS first_at,b.time AS second_at,",
+    "a.zone AS first_zone,b.zone AS second_zone,a.kind AS kind,a.transition AS transition,",
+    "a.recording_id AS first_recording,b.recording_id AS second_recording",
+    "FROM candidates a JOIN candidates b ON a.camera_id<>b.camera_id AND a.kind=b.kind",
+    "AND (a.time<b.time OR (a.time=b.time AND a.id<b.id)) AND b.time-a.time<=?",
+    "AND (?<>'dependency' OR (a.ordinal=0 AND b.ordinal=1 AND a.time<b.time))",
+    "AND (? NOT IN ('equipment','shared_environment') OR a.transition=b.transition)",
+    "ORDER BY b.time DESC,b.id,b.time-a.time,a.id LIMIT 12"
+], " ")
+
+export func correlate_property_events(db, property, groups, placements, geometry, at) {
+    mut results := []
+    for group in groups {
+        let name := group["name"]
+        let method := group["kind"]
+        if !valid_correlation_group(db,group,placements,geometry) {
+            results = push(results,{"name":name,"method":method,"state":"mapping_unavailable","pairs":[]})
+            continue
+        }
+        let lower_bound := max(at - 86400000,group["starts_at"])
+        let category := zone_field(group,"equipment_class","")
+        let rows := db_query(db,pair_query,[to_json(group["members"]),lower_bound,at,method,method,category,
+            method,method,method,group["window_seconds"] * 1000,method,method])
+        mut pairs := []
+        for row in rows {
+            let first := {"id":row["first_id"],"camera_id":row["first_camera"],"camera_name":row["first_name"],
+                "time":row["first_at"],"zone":row["first_zone"],"recording_id":row["first_recording"]}
+            let second := {"id":row["second_id"],"camera_id":row["second_camera"],"camera_name":row["second_name"],
+                "time":row["second_at"],"zone":row["second_zone"],"recording_id":row["second_recording"]}
+            pairs = push(pairs,{"id":sha256(to_json([property,name,method,row["first_id"],row["second_id"]])),
+                "classification":"inferred","kind":row["kind"],"transition":row["transition"],
+                "gap_ms":row["second_at"] - row["first_at"],"support":[first,second]})
+        }
+        results = push(results,{"name":name,"method":method,"state":"configured","from":lower_bound,
+            "window_seconds":group["window_seconds"],"pairs":pairs})
+    }
+    return results
+}

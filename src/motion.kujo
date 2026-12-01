@@ -53,8 +53,11 @@ export func measure_motion_cells(previous, current, zones, compiled) {
             fraction = changed * 1.0 / total
             exposure = changed >= total * 0.9 && abs(sum * 1.0 / total) >= threshold
         }
+        mut direction := ""
+        if exposure && sum > 0 { direction = "brighter" }
+        if exposure && sum < 0 { direction = "darker" }
         measurements = push(measurements, {"zone": name, "changed_fraction": fraction, "samples": total,
-            "threshold": threshold, "minimum_fraction": zone["minimum"], "exposure_like": exposure,
+            "threshold": threshold, "minimum_fraction": zone["minimum"], "exposure_like": exposure, "exposure_direction": direction,
             "qualifies": (total > 0 && fraction >= zone["minimum"] && !exposure)})
     }
     return measurements

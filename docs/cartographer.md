@@ -14,14 +14,31 @@ Floor plans are optional. **Manage floor plan** accepts JPEG or PNG images up to
 
 Draw only authorized property and views. Map boundaries organize observed activity. Configure camera image exclusions, zones, and privacy masks through the camera's own controls.
 
+## Event associations
+
+Open **Event correlation groups**, add a group, choose its members, and save the property. Use a 1–60 second window. Each group joins recent observations from distinct approved cameras placed on the same property.
+
+| Association type | Required mapping and observations |
+| --- | --- |
+| Shared property zone | Link a named camera zone from each camera to the layout. The group compares motion events in the selected zones. |
+| Shared infrastructure | Choose cameras that share an operator-declared resource. The group compares matching camera outage, recovery, recording failure, or recording recovery events. |
+| Camera dependency | Choose an upstream camera and its dependent. The group compares outages in that time order. |
+| Registered equipment | Select mapped zones and a shared equipment class already configured in both. The group compares matching aggregate entry or exit transitions. Supported classes include bicycles, vehicles, generators, toolboxes, ladders, and equipment. |
+| Shared exposure change | Select mapped zones. The group compares matching increases or decreases in apparent brightness. Each camera records a candidate when a uniform luminance change spans most of its included measurement cells. |
+
+Review **Inferred event associations** and inspect any cited recordings. The station considers up to 128 matching events and shows up to 12 pairs per group in the last 24 hours, starting when the policy was saved or last changed. Timing and operator mappings support an association. Check for independent explanations before assigning a cause. Exposure changes can reflect automatic gain, lighting, or camera motion. Sensor markers carry no live telemetry.
+
 ## Local API
 
 The LAN device gateway excludes every map endpoint. The local API requires administrator authorization for list, detail, image, and write requests.
 
 - `GET /v1/properties?summary=1` lists layout IDs, revisions and display names.
 - `GET /v1/properties?id=ID` returns `watchtower.property/v2`, including the map, floor plan metadata, and a scoped observation snapshot. `./watchtower properties ID` returns the same document.
-- `POST /v1/properties` saves `name`, `geometry`, `cameras`, and `sensors`. Send `id` and the current integer `revision` when changing a layout. A stale revision returns HTTP 409. Legacy rectangle-only clients can continue using the original list and save shape for legacy layouts.
+- `POST /v1/properties` saves `name`, `geometry`, `cameras`, `sensors`, and optional `correlation_groups`. Send `id` and the current integer `revision` when changing a layout. A stale revision returns HTTP 409. Legacy rectangle-only clients can continue using the original list and save shape for legacy layouts.
+- `GET /v1/event-correlations?property=ID` and `./watchtower event-correlations ID` return `watchtower.event-correlations/v1`. Pairs carry event and camera IDs, time separation, and same-camera recording IDs when indexed. The station suppresses pairs when a saved mapping becomes unavailable.
 - `POST /v1/properties/floor-plan?id=ID&revision=REVISION` accepts the raw JPEG or PNG and returns the new revision, dimensions, and SHA-256 receipt. `GET /v1/properties/floor-plan?id=ID` returns the verified normalized image with no-store caching.
 - To remove a floor plan or property, send `action: "remove-floor-plan"` or `action: "delete"` to `POST /v1/properties` with the current revision and `approved: true`.
 
 Property geometry supports `area`, `room`, `entrance`, and `zone` features with `label` and `rect` fields. Rooms and zones can use `points` instead of rectangles. A linked zone additionally includes `camera_id` and the exact camera-side `camera_zone` name. Camera placements use `camera_id`, `position`, `direction`, `field_degrees`, `reach`, and optional `calibration` with `points` and `checked_at` in epoch milliseconds. Manual sensor markers use `kind`, `label`, `position`, and `authorized: true`.
+
+A correlation group includes `name`, `kind` (`shared_zone`, `shared_infrastructure`, `dependency`, `equipment`, or `shared_environment`), `window_seconds`, and two to eight `members`. Each member names a `camera_id`. Spatial groups also name that camera’s `zone`. For a dependency, send the upstream camera first and the dependent second. An equipment group also sets `equipment_class`. A property can store up to 12 groups. The server assigns `starts_at`.
