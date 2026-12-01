@@ -265,6 +265,7 @@ HELP
         fi
         children=()
         gateway_health_dir=""
+        gateway_health_suffix=/health.sock
         shutdown() {
             local child attempt
             for child in "${children[@]}"; do kill -TERM "$child" 2>/dev/null || true; done
@@ -281,14 +282,29 @@ HELP
                 wait "$child" 2>/dev/null || true
             done
             if [[ -n "$gateway_health_dir" ]]; then
-                unlink "$gateway_health_dir/health.sock" 2>/dev/null || true
+                unlink "$gateway_health_dir$gateway_health_suffix" 2>/dev/null || true
                 rmdir "$gateway_health_dir" 2>/dev/null || true
             fi
         }
         trap shutdown EXIT
         trap 'exit 0' INT TERM
-        if [[ -n "${WATCHTOWER_LAN:-}" ]] && gateway_health_dir=$(mktemp -d /tmp/watchtower-gateway.XXXXXXXX); then
-            export WATCHTOWER_GATEWAY_SOCKET="$gateway_health_dir/health.sock"
+        make_gateway_health_dir() {
+            local temp_root template LC_ALL=C
+            for temp_root in "${TMPDIR:-}" /tmp; do
+                [[ "$temp_root" == /* ]] || continue
+                template="${temp_root%/}/watchtower-gateway.XXXXXXXX"
+                # macOS allows at most 103 path bytes before the socket address terminator.
+                (( ${#template} + ${#gateway_health_suffix} <= 103 )) || continue
+                if mktemp -d "$template" 2>/dev/null; then return 0; fi
+            done
+            return 1
+        }
+        if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
+            if gateway_health_dir=$(make_gateway_health_dir); then
+                export WATCHTOWER_GATEWAY_SOCKET="$gateway_health_dir$gateway_health_suffix"
+            else
+                echo 'Watchtower gateway health socket directory is unavailable.' >&2
+            fi
         fi
         "$runtime" "${options[@]}" src/server.kujo &
         children+=("$!")

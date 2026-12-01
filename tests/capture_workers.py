@@ -18,7 +18,7 @@ import urllib.request
 from integration import ROOT, fixture, port
 
 
-def verify(root):
+def verify(root, socket_root):
     checkout = root / "checkout"
     checkout.mkdir()
     shutil.copytree(ROOT / "src", checkout / "src")
@@ -48,12 +48,14 @@ print(json.dumps({{"model":"fixture","detections":[{{"label":"person","confidenc
     core, lan = port(), port()
     while core == lan:
         lan = port()
-    env = dict(os.environ, WATCHTOWER_DATA=str(station), WATCHTOWER_PORT=str(core),
+    env = dict(os.environ, TMPDIR=str(socket_root), WATCHTOWER_DATA=str(station), WATCHTOWER_PORT=str(core),
                WATCHTOWER_LAN=f"127.0.0.1:{lan}", WATCHTOWER_FRAME_WORKERS="1")
     subprocess.run(["./watchtower", "init"], cwd=checkout, env=env, check=True, stdout=subprocess.DEVNULL)
     service = subprocess.Popen(["./watchtower", "start"], cwd=checkout, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         exercise(checkout, station, service, core, lan, entered, pause)
+        health_socket, = socket_root.glob("watchtower-gateway.*/health.sock")
+        assert health_socket.is_socket() and health_socket.parent.stat().st_mode & 0o777 == 0o700
     except BaseException:
         service.terminate()
         print(service.communicate(timeout=10)[0].decode())
@@ -62,6 +64,7 @@ print(json.dumps({{"model":"fixture","detections":[{{"label":"person","confidenc
         if service.poll() is None:
             service.terminate()
             service.communicate(timeout=10)
+    assert not list(socket_root.iterdir()), "the station must remove its health socket directory"
 
 
 def exercise(checkout, root, service, core, lan, entered, pause):
@@ -233,5 +236,9 @@ def exercise(checkout, root, service, core, lan, entered, pause):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="watchtower-capture-worker-") as folder:
-        verify(Path(folder))
+    temp_parent = tempfile.gettempdir()
+    if len(os.fsencode(temp_parent)) > 50:
+        temp_parent = "/tmp"
+    with tempfile.TemporaryDirectory(prefix="watchtower-capture-worker-") as folder, \
+            tempfile.TemporaryDirectory(prefix="wt.", dir=temp_parent) as socket_root:
+        verify(Path(folder), Path(socket_root))

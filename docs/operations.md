@@ -109,6 +109,8 @@ Storage & diagnostics also shows active LAN requests, capacity, busy responses a
 
 Use **Download diagnostic receipt** in Storage & diagnostics or run `./watchtower diagnostic-receipt` to save an administrative support snapshot. It contains aggregate process and gateway counters, volume availability, whole-percent free space, pending removals and suggested checks for detected conditions. It excludes camera identities, media, credentials, host paths, network addresses and configuration.
 
+The optional LAN gateway exposes its health counters to the station through a private local socket. The launcher first tries an absolute `TMPDIR` that fits the Unix socket path limit and falls back to `/tmp`. If neither location can hold the socket, camera ingress remains available and gateway counters are unavailable.
+
 ### Dedicated media volume
 
 Keep the station data directory on permanent local storage. To dedicate a second volume to recordings, stop Watchtower and mount the intended volume directly at `$WATCHTOWER_DATA/media`. Use an owner-accessible local filesystem that supports mode 0700 directories, mode 0600 files, hard links, and file and directory synchronization. Preserve any existing indexed files when moving to the volume.
