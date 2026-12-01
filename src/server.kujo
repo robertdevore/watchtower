@@ -642,16 +642,21 @@ func vision_policy(row, limits, zones) {
     return sha256(to_json([row["last_inference"],row["zones"],names,limits["object_model"],limits["object_interval_ms"],limits["object_confidence_percent"]]))
 }
 
-func capture_plan(row, limits, masks, zones, detector, rotation) {
+func capture_plan(row, limits, masks, zones, detector, rotation, at) {
     mut plan := {"pixels":masks["pixels"],"rotation":rotation,"media_policy":media_policy(row),
-        "model":detector["id"],"vision_policy":vision_policy(row,limits,zones)}
+        "model":detector["id"],"vision_policy":vision_policy(row,limits,zones),"received_at":at}
     if len(masks["analytics"])>len(masks["pixels"]) { plan["analysis"] = masks["analytics"] }
     return json(202,plan)
 }
 
 func frame(db, req, prepared) {
     let row := device(db, req)
-    let now := current_timestamp()
+    let commit_at := current_timestamp()
+    mut now := commit_at
+    if prepared != null {
+        now = field(prepared,"received_at",0)
+        if !bounded_int(now,commit_at - 7500,commit_at) { return problem(429,"capture_plan_expired") }
+    }
     let rejected := frame_rejection(row, req, now)
     if rejected != null { return rejected }
     let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
@@ -659,11 +664,11 @@ func frame(db, req, prepared) {
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
     let limits := settings(db)
     let configured := parse_json(row["zones"])
-    let zones := active_zones(configured, now)
+    let zones := active_zones(configured, commit_at)
     let selected_detector := detector_named(detectors,limits["object_model"])
     let due := vision_due(row,limits,zones,selected_detector,now)
     if prepared == null && due && capture_authorized(req) {
-        return capture_plan(row,limits,masks,zones,selected_detector,rotation)
+        return capture_plan(row,limits,masks,zones,selected_detector,rotation,now)
     }
     mut bytes := null
     mut normalized := null
@@ -735,7 +740,7 @@ func frame(db, req, prepared) {
         else { inference = infer(analysis, zones, masks["analytics"], selected_detector, limits["object_confidence_percent"]) }
         inference_elapsed = max(0,current_timestamp()-inference_started)
     }
-    if !expire(db, now, limits, jpg_size) {
+    if !expire(db, commit_at, limits, jpg_size) {
         report_quota(db, now, false, limits)
         return problem(507, "media_quota_full")
     }
@@ -743,8 +748,8 @@ func frame(db, req, prepared) {
     let path := root + "/media/" + id + ".jpg"
     mut recorded := 0
     let mode := row["mode"]
-    let calendar := recording_calendar(db, row["id"], now, mode == "scheduled")
-    let scheduled := calendar["open"] || (!calendar["custom"] && alert_schedule(now, row["schedule_start"], row["schedule_end"]))
+    let calendar := recording_calendar(db, row["id"], commit_at, mode == "scheduled")
+    let scheduled := calendar["open"] || (!calendar["custom"] && alert_schedule(commit_at, row["schedule_start"], row["schedule_end"]))
     let reactive := retention_window(zones, mode, motion["confirmed"], inference["objects"], zone_field(prior, "retention", {}),
         now, limits["motion_enabled"] == 1, selected_detector != null && limits["object_enabled"] == 1, calendar["paused"])
     if !calendar["paused"] && (mode == "continuous" || (mode == "scheduled" && scheduled) || reactive["retain"]) { recorded = 1 }
@@ -786,7 +791,7 @@ func frame(db, req, prepared) {
         "sampled_at":tracking["sampled_at"], "object_signature":tracking["object_signature"], "object_emitted_at":tracking["object_emitted_at"]}
     db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=? WHERE id=?",
         [seq, now, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells, row["id"]])
-    observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-now), health)
+    observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-commit_at), health)
     return json(201, {"id": id, "received_at": now, "recorded": recorded == 1})
 }
 

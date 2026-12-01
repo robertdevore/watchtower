@@ -23,6 +23,7 @@ type capturePlan struct {
 	MediaPolicy  string          `json:"media_policy"`
 	VisionPolicy string          `json:"vision_policy"`
 	Model        string          `json:"model"`
+	ReceivedAt   int64           `json:"received_at"`
 }
 
 type preparedCapture struct {
@@ -31,6 +32,7 @@ type preparedCapture struct {
 	VisionPolicy string          `json:"vision_policy"`
 	InputBytes   int             `json:"input_bytes"`
 	PrepareMS    int64           `json:"prepare_ms"`
+	ReceivedAt   int64           `json:"received_at"`
 	Elapsed      int64           `json:"inference_elapsed"`
 	State        string          `json:"inference_state"`
 	Detection    json.RawMessage `json:"detection,omitempty"`
@@ -154,7 +156,7 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	prepared := preparedCapture{
 		Frame: frame, MediaPolicy: plan.MediaPolicy, VisionPolicy: plan.VisionPolicy,
-		InputBytes: len(raw), State: "disabled",
+		InputBytes: len(raw), ReceivedAt: plan.ReceivedAt, State: "disabled",
 	}
 	c.detect(r.Context(), raw, plan, &prepared)
 	prepared.PrepareMS = time.Since(started).Milliseconds()

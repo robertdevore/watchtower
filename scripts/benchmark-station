@@ -377,8 +377,7 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             if profile.name == "soak":
                 result["reconnection"] = reconnect(directory, core, gateway, tls, admin,
                                                    cameras[0], jpeg_pair[0], results[0]["_last_accept_at"])
-                if sum(item["submitted"] for item in results) != accepted:
-                    raise RuntimeError("soak contained rejected fixture frames")
+                result["all_submissions_accepted"] = sum(item["submitted"] for item in results) == accepted
             return result
         finally:
             upstream.close()
@@ -416,6 +415,8 @@ def main():
             length = arguments.soak_seconds if profile.name == "soak" else arguments.seconds
             report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair, length, arguments.fps))
     print(json.dumps(report, indent=2, sort_keys=True))
+    if any(profile.get("all_submissions_accepted") is False for profile in report["profiles"]):
+        raise SystemExit("soak contained rejected fixture frames; see JSON receipt")
 
 
 if __name__ == "__main__":
