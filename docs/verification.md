@@ -59,6 +59,12 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Scoped RTSP regression suite | Go modules, native tests, and vet passed. Strict Kujo Spec and Eval `eval-0c548aaf-00e1-4f50-a876-fe0450fe009c` passed from a fresh source archive, with all sixteen checks and eight artifact checksums verified. The macOS bundle included the new dependency notices and passed its archive checksum. |
 | Camera TLS regression suite | A fresh source archive passed native tests, vet, strict Spec, and Eval `eval-e3f62d23-9928-4666-b912-01511fcb9357` with sixteen checks and eight verified artifact checksums. The separate RTSPS station fixture passed again after updating its process cleanup. |
 
+## Dependency assessment
+
+At `75860fab5cdfa66df4817873cbb65a2c6c043fa8`, Dependabot alert 1 flagged the native module's `golang.org/x/net` v0.43.0, introduced by gortsplib v4.16.2. GO-2026-5028 affects the upstream HTML parser package. Read-only production package graphs for macOS and Linux on x86-64 and ARM64 contained no `golang.org/x/net/html` package. macOS x86-64 linked symbols agreed. This establishes that the affected package is absent from the checked production targets. [Watchtower Dependabot alert](https://github.com/robertdevore/watchtower/security/dependabot/1) · [Go vulnerability record](https://pkg.go.dev/vuln/GO-2026-5028)
+
+The alert remains open in module inventory. The first patched module, v0.55.0, requires Go 1.25, while Watchtower's source-install baseline is Go 1.23. The checked `adapters/native/go.mod` SHA-256 was `87e6ec0828314f219fa26fe8d416e74b202009db9589eac447fb653d44a74fc1` and `go.sum` was `f1c257794ef015d233eb5d8e4f1f07d6f74a90d474f57ffecd6e07b138f1a4fb`. [Patched module build requirement](https://github.com/golang/net/blob/v0.55.0/go.mod)
+
 The verified development artifacts were built on December 1, 2026, from the source packaged at `50f00f9`. The APK SHA-256 is `08e9a071a2af96860f776b59944209b8414be63969bb023484ca36bd58cbbd40`. The ZIP SHA-256 is `aacda7e5405f90b3467ab22e0e5f6146d92847d9ff2896d22169cb71225f86bf`. The public development signer certificate SHA-256 is `88932d21b65d493de057431662244ae5f4b1edbe1ecede0363165c0e647e3861`. A rebuild may use a different development signing key or archive timestamps.
 
 The local x86-64 station bundles were built from `a5910999ad43` with Go 1.27.4. The macOS archive SHA-256 is `2d59f83c923bc3df3d1e50f61ce5482f19f7af582f0d2609b3912a5c95febf4f`. The Linux archive SHA-256 is `08900cf4bd72ab49ca2d78b820e95877361cd3e8d33c10e2e18d46227912a5aa`.
