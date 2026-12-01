@@ -15,6 +15,7 @@ Management requests carry the installation's administrator bearer credential and
 | Recording metadata | GET `/v1/recordings?camera=ID&since=MS&before=MS` |
 | Exact normalized JPEG | GET `/v1/recordings/frame?id=ID` |
 | Confirmed removal of a retained frame | POST `/v1/recordings/delete` |
+| Private Timeline bookmarks | GET and POST `/v1/recordings/bookmarks` |
 | Observations and alert acknowledgement | GET `/v1/events?since=MS&before=MS`, POST `/v1/events/ack` |
 | Frame verification and protection | GET `/v1/evidence?id=ID`, POST `/v1/evidence` |
 | Properties | GET and POST `/v1/properties` |
@@ -30,6 +31,8 @@ For camera configuration, `retention_hours` accepts an integer from 1 to 8,760, 
 An administrator can POST `{"id":"EVENT_ID","retention_hours":48}` to `/v1/events/retention` to set the age limit of that event's retained, same-camera frame. Send `null` to clear that event's override. The administrator event list reports the individual override. For a shared frame, the longest explicit override controls age expiry. The fallback follows the camera or station policy.
 
 An administrator can POST `{"id":"FRAME_ID","confirm":true}` to `/v1/recordings/delete` on the station. Protected recordings return HTTP 409. A successful response includes `id`, `deleted` and `media_removal_pending`. The station removes the recording from the index and records an audit entry in one transaction. Maintenance retries queued file removal, including when the recording volume reconnects. Repeating a confirmed request returns its current removal status while the 90-day audit entry is retained.
+
+Administrators save or rename a bookmark with `{"id":"FRAME_ID","action":"save","label":"Review entry"}` and remove it with `{"id":"FRAME_ID","action":"remove"}`. Saving requires an indexed recording and a label of 1 to 80 characters. GET accepts `camera`, `since` and `before` and returns up to 100 bookmarks, newest recording first. Results include `frame_id`, `camera_id`, `received_at`, `label` and `footage_available`. A bookmark with `footage_available:0` preserves the camera and receipt time after removal of the recording. Both API methods require local administrator credentials.
 
 ### Activity findings
 

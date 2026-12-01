@@ -164,7 +164,8 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (16,)
+        assert database.execute("PRAGMA user_version").fetchone() == (17,)
+        assert database.execute("SELECT label FROM recording_bookmarks WHERE frame_id=?", (evidence["id"],)).fetchone() == ("Enrollment review",)
         assert database.execute("SELECT hours FROM event_recording_retention").fetchall() == [(48,)]
         assert database.execute("SELECT retention_hours FROM cameras WHERE name='Synthetic evaluation'").fetchone() == (72,)
         assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
@@ -258,7 +259,7 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (16,)
+            assert database.execute("PRAGMA user_version").fetchone() == (17,)
             assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         for rejected_token in (evidence["admin"], rotated, recovered):
@@ -401,6 +402,8 @@ def verify_camera_retention(base, restored, token, jpeg, env):
     protected = frames[1][0]
     removable, camera, timestamp, _ = frames[2]
     endpoint = "/v1/recordings/delete"
+    bookmarks_path = "/v1/recordings/bookmarks"
+    assert post(bookmarks_path, {"id": removable, "action": "save", "label": "Detached frame"})["id"] == removable
     assert post(endpoint, {"id": removable, "confirm": 1}, 400)["error"] == "recording_delete_confirmation_required"
     assert post(endpoint, {"id": protected, "confirm": True}, 409)["error"] == "recording_protected"
     refused = subprocess.run(["./watchtower", "delete-recording", removable], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -428,6 +431,13 @@ def verify_camera_retention(base, restored, token, jpeg, env):
     }
     assert not (media / (removable + ".jpg")).exists()
     assert (media / (protected + ".jpg")).read_bytes() == jpeg
+    bookmarks_request = urllib.request.Request(base + bookmarks_path + f"?camera={camera}&since={timestamp}&before={timestamp + 1}",
+                                               headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(bookmarks_request, timeout=4) as response:
+        bookmark, = json.load(response)["bookmarks"]
+        assert bookmark == {"frame_id": removable, "camera_id": camera, "received_at": timestamp,
+                            "label": "Detached frame", "footage_available": 0}
+    assert post(bookmarks_path, {"id": removable, "action": "remove"})["removed"]
     with sqlite3.connect(restored / "state.sqlite") as database:
         assert database.execute("SELECT 1 FROM frames WHERE id=?", (removable,)).fetchone() is None
         assert database.execute("SELECT 1 FROM event_recording_retention WHERE event_id=?", (event,)).fetchone() is None
@@ -816,6 +826,14 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/session", 401, key=key)
     review = viewer("Review operator", "review", [camera])
     export = viewer("Evidence operator", "export", [camera])
+    bookmarks_path = "/v1/recordings/bookmarks"
+    request(bookmarks_path, 401, key=review["token"])
+    request(bookmarks_path, 401, {"id": frame, "action": "save", "label": "Private"}, review["token"])
+    request(bookmarks_path, 400, {"id": frame, "action": "save", "label": " "}, admin)
+    request(bookmarks_path, 200, {"id": frame, "action": "save", "label": "Enrollment"}, admin)
+    request(bookmarks_path, 200, {"id": frame, "action": "save", "label": " Enrollment review "}, admin)
+    bookmark, = request(bookmarks_path + "?camera=" + camera, 200, key=admin)["bookmarks"]
+    assert bookmark["label"] == "Enrollment review" and bookmark["frame_id"] == frame and bookmark["footage_available"] == 1
     listed = request("/v1/viewer-sessions", 200, key=admin)["sessions"]
     assert all("token" not in session and "digest" not in session for session in listed)
     assert {session["role"] for session in listed} == {"live", "review", "export"}

@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS tickets (digest TEXT PRIMARY KEY, expires_at INTEGER 
 CREATE TABLE IF NOT EXISTS frames (id TEXT PRIMARY KEY, camera_id TEXT NOT NULL REFERENCES cameras(id), received_at INTEGER NOT NULL, captured_at INTEGER NOT NULL, digest TEXT NOT NULL, bytes INTEGER NOT NULL, recorded INTEGER NOT NULL, protected INTEGER NOT NULL DEFAULT 0, masks TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS frames_camera_time ON frames(camera_id,received_at DESC);
 CREATE INDEX IF NOT EXISTS frames_retention ON frames(protected,recorded,received_at);
+CREATE TABLE IF NOT EXISTS recording_bookmarks (frame_id TEXT PRIMARY KEY NOT NULL, camera_id TEXT NOT NULL REFERENCES cameras(id), received_at INTEGER NOT NULL, label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 80));
+CREATE INDEX IF NOT EXISTS recording_bookmarks_time ON recording_bookmarks(received_at DESC,frame_id);
 CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, camera_id TEXT NOT NULL REFERENCES cameras(id), time INTEGER NOT NULL, frame_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS events_time ON events(time DESC);
 CREATE TABLE IF NOT EXISTS event_recording_retention (event_id TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE, frame_id TEXT NOT NULL REFERENCES frames(id) ON DELETE CASCADE, hours INTEGER NOT NULL CHECK(hours BETWEEN 1 AND 8760), expires_at INTEGER NOT NULL);

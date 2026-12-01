@@ -447,6 +447,8 @@ async function recordings(id) {
 
   const since = input(filter, 'From');
   since.type = 'datetime-local';
+  const until = input(filter, 'To');
+  until.type = 'datetime-local';
   const list = element('div', undefined, 'stack');
   const player = element('section', undefined, 'player');
   const time = element('h2', 'Historical playback');
@@ -472,7 +474,18 @@ async function recordings(id) {
   let displayedFrame = null;
   let protectionButton = null;
   let deleteButton = null;
+  const bookmarks = isAdministrator() ? element('details') : null;
+  const cameraNames = new Map();
+  const bookmarkList = element('div', undefined, 'stack');
+  const bookmarkEditor = element('div', undefined, 'row');
+  const bookmarkLabel = bookmarks ? input(bookmarkEditor, 'Bookmark label') : null;
+  let bookmarkRequest = 0;
+  let filters = '';
   function setDisplayedFrame(frame) {
+    if (bookmarks) {
+      bookmarkEditor.hidden = !frame;
+      if (displayedFrame?.id !== frame?.id) bookmarkLabel.value = '';
+    }
     displayedFrame = frame;
     if (deleteButton) deleteButton.hidden = !frame || Boolean(frame.protected);
     if (protectionButton) {
@@ -516,12 +529,12 @@ async function recordings(id) {
   controls.append(action('Play', () => { stopPlayback(); return play(Number(slider.value), playing); }),
     action('Pause', stopPlayback), slider, speed);
   if (profile.exports) controls.append(action('Verify evidence', async () => {
-      const frame = rows[Number(slider.value)];
+      const frame = displayedFrame;
       if (!frame) return;
       const result = await request('evidence?id=' + frame.id);
-      evidence.textContent = (result.verified ? 'Verified · ' : 'Digest mismatch · ') + result.frame.digest;
+      if (current(id) && displayedFrame === frame) evidence.textContent = (result.verified ? 'Verified · ' : 'Digest mismatch · ') + result.frame.digest;
     }), action('Download frame', async () => {
-      const frame = rows[Number(slider.value)];
+      const frame = displayedFrame;
       if (!frame) return;
       const blob = await request('export/frame?id=' + frame.id, undefined, true);
       if (!current(id)) return;
@@ -557,37 +570,85 @@ async function recordings(id) {
       playbackRequest++;
       const result = await request('recordings/delete', {id: frame.id, confirm: true});
       if (!current(id)) return;
-      await load();
+      await Promise.all([load(), loadBookmarks()]);
       if (current(id)) message(result.media_removal_pending ? 'Recording removed from playback. File removal is queued.' : 'Recording deleted.');
     });
+    bookmarkLabel.required = true;
+    bookmarkLabel.maxLength = 80;
+    bookmarkEditor.append(action('Save bookmark', async () => {
+      const frame = displayedFrame;
+      if (!frame || !bookmarkLabel.reportValidity()) return;
+      await request('recordings/bookmarks', {id: frame.id, action: 'save', label: bookmarkLabel.value.trim()});
+      if (!current(id)) return;
+      if (displayedFrame === frame) bookmarkLabel.value = '';
+      if (bookmarks.open) await loadBookmarks();
+      else bookmarks.open = true;
+      if (current(id)) message('Bookmark saved.');
+    }));
     setDisplayedFrame(null);
     controls.append(protectionButton, deleteButton);
   }
   player.append(time, feed, controls, evidence);
+  if (bookmarks) player.append(bookmarkEditor);
   player.hidden = true;
-  async function load() {
-    stopPlayback();
-    playbackRequest++;
-    clearImage(img);
-    setDisplayedFrame(null);
-    player.hidden = true;
+  function recordingFilters() {
     const search = new URLSearchParams();
     if (camera.value) search.set('camera', camera.value);
     if (since.value) search.set('since', Date.parse(since.value));
+    if (until.value) search.set('before', Date.parse(until.value));
+    return search;
+  }
+  async function loadBookmarks() {
+    if (!bookmarks?.open) return;
+    const serial = ++bookmarkRequest;
+    const {bookmarks: saved} = await request('recordings/bookmarks?' + filters);
+    if (!current(id) || !bookmarks.open || serial !== bookmarkRequest) return;
+    bookmarkList.replaceChildren();
+    if (!saved.length) bookmarkList.append(element('p', 'No bookmarks in this range.'));
+    for (const bookmark of saved) {
+      const row = element('article', undefined, 'record');
+      row.append(element('h3', bookmark.label), element('span', cameraNames.get(bookmark.camera_id) || bookmark.camera_id),
+        element('small', localTime(bookmark.received_at)));
+      if (bookmark.footage_available) row.append(action('Open bookmark', () => load(bookmark)));
+      else row.append(element('span', 'Recording unavailable.', 'muted'));
+      row.append(action('Remove bookmark', async () => {
+        if (!window.confirm('Remove the bookmark “' + bookmark.label + '”?')) return;
+        await request('recordings/bookmarks', {id: bookmark.frame_id, action: 'remove'});
+        if (current(id)) await loadBookmarks();
+      }));
+      bookmarkList.append(row);
+    }
+  }
+  async function load(bookmark = null) {
+    stopPlayback();
+    const serial = ++playbackRequest;
+    clearImage(img);
+    setDisplayedFrame(null);
+    player.hidden = true;
+    if (!bookmark) filters = recordingFilters().toString();
+    const search = bookmark ? new URLSearchParams({camera: bookmark.camera_id, since: bookmark.received_at,
+      before: bookmark.received_at + 1}) : filters;
     const response = await request('recordings?' + search);
-    if (!current(id)) return;
-    rows = response.frames.reverse();
+    if (!current(id) || serial !== playbackRequest) return;
+    rows = bookmark ? response.frames.filter(frame => frame.id === bookmark.frame_id) : response.frames.reverse();
     list.textContent = rows.length ? rows.length + ' retained frames · ' + localTime(rows[0].received_at) + ' to ' + localTime(rows.at(-1).received_at) : 'No recordings in this range.';
+    if (bookmark && !rows.length) message('Bookmarked recording unavailable.');
     if (!rows.length) return;
     slider.max = rows.length - 1;
     player.hidden = false;
     await show(0);
   }
-  filter.append(action('Load recordings', load));
+  filter.append(action('Load recordings', () => Promise.all([load(), loadBookmarks()])));
   workspace.append(filter, list, player);
+  if (bookmarks) {
+    bookmarks.append(element('summary', 'Bookmarks'), bookmarkList);
+    bookmarks.addEventListener('toggle', () => loadBookmarks().catch(error => { if (current(id)) message(error.message); }));
+    workspace.append(bookmarks);
+  }
   const response = await request('cameras');
   if (!current(id)) return;
   for (const row of response.cameras) {
+    cameraNames.set(row.id, row.name);
     const option = element('option', row.name);
     option.value = row.id;
     camera.append(option);

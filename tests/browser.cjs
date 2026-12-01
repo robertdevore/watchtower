@@ -106,8 +106,9 @@ async function liveFreshnessFixture(page) {
 
 async function recordingDeletionFixture(page) {
   const protectedFrame = {id: 'P'.repeat(22), received_at: 1000, protected: 1};
-  const removableFrame = {id: 'R'.repeat(22), received_at: 2000, protected: 0};
+  const removableFrame = {id: 'R'.repeat(22), camera_id: 'A'.repeat(22), received_at: 2000, protected: 0};
   let frames = [removableFrame, protectedFrame];
+  let bookmark = null;
   const deletions = [];
   await page.route(/\/v1\/recordings\?/, route => route.fulfill({json: {frames}}));
   await page.route(/\/v1\/recordings\/frame\?id=/, route => route.fulfill({
@@ -118,6 +119,15 @@ async function recordingDeletionFixture(page) {
     deletions.push(route.request().postDataJSON());
     frames = [protectedFrame];
     return route.fulfill({json: {id: removableFrame.id, deleted: true, media_removal_pending: true}});
+  });
+  await page.route(/\/v1\/recordings\/bookmarks(?:\?|$)/, route => {
+    if (route.request().method() === 'GET') return route.fulfill({json: {bookmarks: bookmark ? [{...bookmark,
+      footage_available: Number(frames.includes(removableFrame))}] : []}});
+    const data = route.request().postDataJSON();
+    assert.equal(data.id, removableFrame.id);
+    bookmark = data.action === 'save' ? {frame_id: data.id, camera_id: removableFrame.camera_id,
+      received_at: removableFrame.received_at, label: data.label} : null;
+    return route.fulfill({json: {id: data.id}});
   });
   await page.goto(process.env.WATCHTOWER_BROWSER_URL);
   const token = page.getByLabel('Access token');
@@ -130,6 +140,16 @@ async function recordingDeletionFixture(page) {
   assert.equal(await remove.count(), 0);
   await page.getByLabel('Recorded frame').fill('1');
   await remove.waitFor();
+  await page.getByLabel('Bookmark label').fill('Fixture bookmark');
+  await page.getByRole('button', {name: 'Save bookmark'}).click();
+  const open = page.getByRole('button', {name: 'Open bookmark'});
+  await open.waitFor();
+  const bookmarkQuery = page.waitForRequest(request => new URL(request.url()).searchParams.get('since') === '2000');
+  await open.click();
+  const params = new URL((await bookmarkQuery).url()).searchParams;
+  assert.equal(params.get('before'), '2001');
+  assert.equal(params.get('camera'), removableFrame.camera_id);
+  await remove.waitFor();
   page.once('dialog', dialog => dialog.dismiss());
   await remove.click();
   assert.deepEqual(deletions, []);
@@ -139,6 +159,11 @@ async function recordingDeletionFixture(page) {
   assert.deepEqual(deletions, [{id: removableFrame.id, confirm: true}]);
   await unprotect.waitFor();
   assert.equal(await remove.count(), 0);
+  await page.getByText('Recording unavailable.', {exact: true}).waitFor();
+  assert.equal(await open.count(), 0);
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', {name: 'Remove bookmark'}).click();
+  await page.getByText('No bookmarks in this range.').waitFor();
 }
 
 (async () => {
@@ -494,6 +519,7 @@ async function recordingDeletionFixture(page) {
     assert.equal(await page.getByRole('button', {name: 'Verify evidence'}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Download frame'}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Delete displayed frame'}).count(), 0);
+    assert.equal(await page.getByRole('button', {name: 'Save bookmark'}).count(), 0);
     await page.getByRole('button', {name: 'Events', exact: true}).click();
     await page.getByRole('heading', {name: 'Near wall'}).waitFor();
     assert.deepEqual(unexpected, []);
@@ -501,7 +527,7 @@ async function recordingDeletionFixture(page) {
     try { await liveFreshnessFixture(freshnessPage); } finally { await freshnessPage.close(); }
     const deletionPage = await browser.newPage();
     try { await recordingDeletionFixture(deletionPage); } finally { await deletionPage.close(); }
-    process.stdout.write('Browser workflow, stalled-refresh live expiry and recording deletion passed\n');
+    process.stdout.write('Browser workflow, stalled-refresh live expiry, recording deletion and Timeline bookmarks passed\n');
   } finally {
     await browser.close();
   }
