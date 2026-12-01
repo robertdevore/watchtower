@@ -99,6 +99,7 @@ function signOut(reason = '') {
   $('#unlock').hidden = false;
   $('#connection').textContent = 'Signed out';
   message(reason);
+  $('#token').focus({preventScroll: true});
 }
 $('#signout').addEventListener('click', () => signOut());
 $('#auth').addEventListener('submit', async (event) => {
@@ -132,6 +133,7 @@ $('#auth').addEventListener('submit', async (event) => {
     }
     await loadWorkspaceOptions();
     await openPanel('live');
+    if (profile && panel === 'live') $('#navigation button[data-panel="live"]').focus({preventScroll: true});
   } catch (error) { signOut(error.message); }
   finally { submit.disabled = false; }
 });

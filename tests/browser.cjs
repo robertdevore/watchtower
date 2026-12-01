@@ -15,9 +15,26 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     const unexpected = [];
     page.on('pageerror', (error) => unexpected.push(error.message));
     await page.goto(process.env.WATCHTOWER_BROWSER_URL);
-    await page.getByLabel('Access token').fill(process.env.WATCHTOWER_TEST_TOKEN);
-    await page.getByRole('button', {name: 'Unlock'}).click();
+    const accessToken = page.getByLabel('Access token');
+    const primary = !process.env.WATCHTOWER_RELAY_BROWSER && !process.env.WATCHTOWER_SYNC_BROWSER;
+    if (primary) {
+      await accessToken.fill('A'.repeat(43));
+      await accessToken.press('Tab');
+      assert.equal(await page.getByRole('button', {name: 'Unlock'}).evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press('Enter');
+      const notice = page.locator('#message');
+      await notice.filter({hasText: /session required|token rejected/i}).waitFor();
+      assert.equal(await notice.getAttribute('aria-live'), 'polite');
+      assert.equal(await accessToken.evaluate(el => el === document.activeElement), true);
+    }
+    await accessToken.fill(process.env.WATCHTOWER_TEST_TOKEN);
+    await accessToken.press('Enter');
     await page.getByRole('heading', {name: 'Live view'}).waitFor();
+    if (primary) {
+      const liveNav = page.getByRole('button', {name: 'Live view', pressed: true});
+      await page.waitForFunction(() => document.activeElement?.dataset.panel === 'live');
+      assert.equal(await liveNav.getAttribute('aria-pressed'), 'true');
+    }
     if (process.env.WATCHTOWER_RELAY_BROWSER) {
       await page.getByText('Relay review fixture · Relay', {exact: true}).waitFor();
       assert.equal(await page.getByRole('button', {name: 'Cameras', exact: true}).count(), 0);
