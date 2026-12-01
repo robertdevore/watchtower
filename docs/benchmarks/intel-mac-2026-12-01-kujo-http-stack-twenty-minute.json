@@ -1,0 +1,3322 @@
+{
+  "host": {
+    "architecture": "x86_64",
+    "logical_cpus": 12,
+    "macos": "26.6.2",
+    "model": "MacBookPro16,1",
+    "ram_bytes": 17179869184
+  },
+  "input": {
+    "height": 240,
+    "jpeg_bytes": [
+      671,
+      950
+    ],
+    "kind": "generated fixture over loopback TLS",
+    "width": 320
+  },
+  "lan_frame_workers": 2,
+  "measured_at": "2026-12-01T12:24:02+00:00",
+  "profiles": [
+    {
+      "accepted_frames_per_second": 3.837,
+      "all_submissions_accepted": true,
+      "cameras": 2,
+      "capture": [
+        {
+          "accepted": 2308,
+          "accepted_per_minute": {
+            "0": 119,
+            "1": 119,
+            "10": 119,
+            "11": 120,
+            "12": 120,
+            "13": 120,
+            "14": 120,
+            "15": 119,
+            "16": 120,
+            "17": 109,
+            "18": 108,
+            "19": 95,
+            "2": 116,
+            "3": 120,
+            "4": 118,
+            "5": 113,
+            "6": 110,
+            "7": 103,
+            "8": 120,
+            "9": 120
+          },
+          "live_samples": {
+            "busy": 0,
+            "matched": 231,
+            "stale": 0,
+            "superseded": 0
+          },
+          "live_transport_errors": {},
+          "planned": 2400,
+          "recording_acks": 2308,
+          "rejection_reasons": {},
+          "replies": {
+            "201": 2308
+          },
+          "skipped": 92,
+          "submitted": 2308,
+          "upload_reconciliations": [],
+          "upload_transport_errors": {},
+          "write_failure_categories": {}
+        },
+        {
+          "accepted": 2300,
+          "accepted_per_minute": {
+            "0": 117,
+            "1": 120,
+            "10": 119,
+            "11": 120,
+            "12": 120,
+            "13": 120,
+            "14": 120,
+            "15": 119,
+            "16": 120,
+            "17": 106,
+            "18": 107,
+            "19": 90,
+            "2": 115,
+            "3": 120,
+            "4": 119,
+            "5": 111,
+            "6": 115,
+            "7": 102,
+            "8": 120,
+            "9": 120
+          },
+          "live_samples": {
+            "busy": 0,
+            "matched": 230,
+            "stale": 0,
+            "superseded": 0
+          },
+          "live_transport_errors": {},
+          "planned": 2400,
+          "recording_acks": 2300,
+          "rejection_reasons": {},
+          "replies": {
+            "201": 2300
+          },
+          "skipped": 100,
+          "submitted": 2300,
+          "upload_reconciliations": [],
+          "upload_transport_errors": {},
+          "write_failure_categories": {}
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 1891.646,
+        "p50": 243.698,
+        "p95": 940.527,
+        "samples": 461
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 2562.451,
+        "p50": 200.284,
+        "p95": 809.987,
+        "samples": 4608
+      },
+      "configured_seconds": 1200,
+      "cpu_seconds": 801.83,
+      "filesystem_available_by_minute_bytes": {
+        "0": {
+          "maximum": 523730944,
+          "minimum": 518668288,
+          "samples": 29
+        },
+        "1": {
+          "maximum": 518639616,
+          "minimum": 517591040,
+          "samples": 28
+        },
+        "2": {
+          "maximum": 517562368,
+          "minimum": 516603904,
+          "samples": 27
+        },
+        "3": {
+          "maximum": 516567040,
+          "minimum": 515497984,
+          "samples": 29
+        },
+        "4": {
+          "maximum": 515461120,
+          "minimum": 514428928,
+          "samples": 28
+        },
+        "5": {
+          "maximum": 514400256,
+          "minimum": 513372160,
+          "samples": 27
+        },
+        "6": {
+          "maximum": 513327104,
+          "minimum": 512360448,
+          "samples": 28
+        },
+        "7": {
+          "maximum": 512262144,
+          "minimum": 511401984,
+          "samples": 27
+        },
+        "8": {
+          "maximum": 511373312,
+          "minimum": 510328832,
+          "samples": 29
+        },
+        "9": {
+          "maximum": 510267392,
+          "minimum": 509251584,
+          "samples": 28
+        },
+        "10": {
+          "maximum": 509222912,
+          "minimum": 508170240,
+          "samples": 28
+        },
+        "11": {
+          "maximum": 508137472,
+          "minimum": 507064320,
+          "samples": 28
+        },
+        "12": {
+          "maximum": 506994688,
+          "minimum": 505958400,
+          "samples": 29
+        },
+        "13": {
+          "maximum": 505917440,
+          "minimum": 504872960,
+          "samples": 29
+        },
+        "14": {
+          "maximum": 504840192,
+          "minimum": 503783424,
+          "samples": 29
+        },
+        "15": {
+          "maximum": 503750656,
+          "minimum": 502747136,
+          "samples": 28
+        },
+        "16": {
+          "maximum": 502677504,
+          "minimum": 501673984,
+          "samples": 28
+        },
+        "17": {
+          "maximum": 501637120,
+          "minimum": 500580352,
+          "samples": 28
+        },
+        "18": {
+          "maximum": 500547584,
+          "minimum": 499638272,
+          "samples": 27
+        },
+        "19": {
+          "maximum": 499609600,
+          "minimum": 498802688,
+          "samples": 27
+        }
+      },
+      "filesystem_capacity_bytes": 536870912,
+      "filesystem_free_after_bytes": 498794496,
+      "filesystem_free_before_bytes": 523730944,
+      "full_cadence_met": false,
+      "host_load_by_minute": {
+        "0": [
+          13.986,
+          116.932,
+          144.436
+        ],
+        "1": [
+          15.834,
+          97.418,
+          135.079
+        ],
+        "2": [
+          16.489,
+          82.645,
+          126.978
+        ],
+        "3": [
+          19.906,
+          71.483,
+          119.774
+        ],
+        "4": [
+          15.042,
+          60.743,
+          112.471
+        ],
+        "5": [
+          16.089,
+          53.014,
+          106.071
+        ],
+        "6": [
+          16.655,
+          47.069,
+          100.542
+        ],
+        "7": [
+          15.775,
+          40.997,
+          94.333
+        ],
+        "8": [
+          48.778,
+          45.94,
+          92.542
+        ],
+        "9": [
+          24.373,
+          39.229,
+          86.845
+        ],
+        "10": [
+          15.59,
+          34.122,
+          81.697
+        ],
+        "11": [
+          10.35,
+          29.316,
+          76.662
+        ],
+        "12": [
+          14.555,
+          26.996,
+          72.814
+        ],
+        "13": [
+          10.745,
+          23.42,
+          68.096
+        ],
+        "14": [
+          6.512,
+          19.886,
+          63.729
+        ],
+        "15": [
+          5.194,
+          17.032,
+          59.672
+        ],
+        "16": [
+          7.818,
+          15.833,
+          56.559
+        ],
+        "17": [
+          9.864,
+          14.858,
+          53.412
+        ],
+        "18": [
+          31.226,
+          19.666,
+          52.346
+        ],
+        "19": [
+          27.475,
+          20.769,
+          50.539
+        ]
+      },
+      "init_ms": 375.126,
+      "live_sampling": "independent_exact_frame",
+      "mean_cpu_percent_of_one_core": 66.78,
+      "measurement_failures": [],
+      "media_index_bytes": 9476469,
+      "motion": true,
+      "motion_events": 665,
+      "object_detections": 0,
+      "objects": true,
+      "observed_seconds": 1200.787,
+      "profile": "soak",
+      "reconnection": {
+        "last_ack_to_reconnect_start_ms": 12328.122,
+        "last_ack_to_stale_sample_ms": 3622.368,
+        "outage_and_recovery_events": true,
+        "reconnect_to_live_ms": 1821.646
+      },
+      "recorded_frames": 4608,
+      "recording_mode": "continuous",
+      "recovered_recording_confirmations": 0,
+      "recovered_upload_confirmations": 0,
+      "resident_bytes": {
+        "end": 47026176,
+        "minute_peaks": {
+          "0": 81813504,
+          "1": 80027648,
+          "2": 87928832,
+          "3": 80740352,
+          "4": 81285120,
+          "5": 60493824,
+          "6": 89427968,
+          "7": 73986048,
+          "8": 77901824,
+          "9": 80637952,
+          "10": 77172736,
+          "11": 60866560,
+          "12": 82104320,
+          "13": 81711104,
+          "14": 74153984,
+          "15": 92565504,
+          "16": 80490496,
+          "17": 96247808,
+          "18": 96829440,
+          "19": 82042880,
+          "20": 47026176
+        },
+        "peak_sample": 96829440,
+        "samples": 562,
+        "start": 45285376
+      },
+      "retained_frames_per_second": 3.837,
+      "start_to_core_and_tls_ready_ms": 2366.764,
+      "station_accepted_frames": 4608,
+      "station_count_matches_acks": true,
+      "station_count_matches_confirmations": true,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "builtin_warmup": true,
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": 508.316,
+        "metrics": {
+          "attempts": 557,
+          "latest_at": 1796129044251,
+          "latest_state": "sampled",
+          "model": "apple-vision",
+          "successes": 557,
+          "total_ms": 283132
+        },
+        "samples_per_second": 0.464
+      },
+      "station_gateway": {
+        "ingress": {
+          "busy_responses": 0,
+          "capacity": 8,
+          "in_flight": 0
+        },
+        "state": "online",
+        "upstream_errors": 0,
+        "vision_workers": {
+          "busy_responses": 0,
+          "capacity": 2,
+          "failed": 0,
+          "in_flight": 0,
+          "sampled": 557
+        }
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 24694784,
+        "logical_bytes": 15300117
+      },
+      "station_input_bytes": 3737295,
+      "target_fps_per_camera": 2,
+      "upload_timing_by_minute_ms": {
+        "0": {
+          "ordinary": {
+            "ack": {
+              "maximum": 594.115,
+              "p50": 193.374,
+              "p95": 441.654,
+              "samples": 208
+            },
+            "body": {
+              "maximum": 1.416,
+              "p50": 0.088,
+              "p95": 0.329,
+              "samples": 208
+            },
+            "gateway": {
+              "maximum": 590.18,
+              "p50": 190.803,
+              "p95": 439.84,
+              "samples": 208
+            },
+            "jpeg": {
+              "maximum": 22.356,
+              "p50": 7.989,
+              "p95": 11.825,
+              "samples": 208
+            },
+            "offer_delay": {
+              "maximum": 484.95,
+              "p50": 7.95,
+              "p95": 360.579,
+              "samples": 208
+            },
+            "outside_gateway": {
+              "maximum": 8.676,
+              "p50": 1.863,
+              "p95": 4.772,
+              "samples": 208
+            },
+            "plan": {
+              "maximum": 125.039,
+              "p50": 0.0,
+              "p95": 97.666,
+              "samples": 208
+            },
+            "store": {
+              "maximum": 508.333,
+              "p50": 160.517,
+              "p95": 368.852,
+              "samples": 208
+            },
+            "store_prepare": {
+              "maximum": 58.0,
+              "p50": 14.0,
+              "p95": 38.0,
+              "samples": 208
+            },
+            "store_wait": {
+              "maximum": 256.0,
+              "p50": 5.0,
+              "p95": 132.0,
+              "samples": 208
+            },
+            "store_work": {
+              "maximum": 273.0,
+              "p50": 111.5,
+              "p95": 207.0,
+              "samples": 208
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1228.911,
+              "p50": 712.989,
+              "p95": 1186.799,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 1.481,
+              "p50": 0.081,
+              "p95": 0.798,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1223.379,
+              "p50": 708.688,
+              "p95": 1182.432,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 10.454,
+              "p50": 7.453,
+              "p95": 9.897,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 10.325,
+              "p50": 7.359,
+              "p95": 10.255,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 44.421,
+              "p50": 2.479,
+              "p95": 16.591,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 119.534,
+              "p50": 54.865,
+              "p95": 98.227,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 400.456,
+              "p50": 195.886,
+              "p95": 399.942,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 35.0,
+              "p50": 17.0,
+              "p95": 33.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 133.0,
+              "p50": 6.0,
+              "p95": 112.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 287.0,
+              "p50": 122.5,
+              "p95": 213.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 837.992,
+              "p50": 461.39,
+              "p95": 722.203,
+              "samples": 28
+            }
+          }
+        },
+        "1": {
+          "ordinary": {
+            "ack": {
+              "maximum": 501.792,
+              "p50": 172.639,
+              "p95": 374.93,
+              "samples": 211
+            },
+            "body": {
+              "maximum": 1.294,
+              "p50": 0.079,
+              "p95": 0.328,
+              "samples": 211
+            },
+            "gateway": {
+              "maximum": 499.435,
+              "p50": 170.65,
+              "p95": 373.251,
+              "samples": 211
+            },
+            "jpeg": {
+              "maximum": 18.967,
+              "p50": 7.732,
+              "p95": 11.017,
+              "samples": 211
+            },
+            "offer_delay": {
+              "maximum": 408.698,
+              "p50": 8.466,
+              "p95": 310.965,
+              "samples": 211
+            },
+            "outside_gateway": {
+              "maximum": 3.943,
+              "p50": 1.887,
+              "p95": 3.048,
+              "samples": 211
+            },
+            "plan": {
+              "maximum": 145.311,
+              "p50": 0.0,
+              "p95": 85.055,
+              "samples": 211
+            },
+            "store": {
+              "maximum": 437.353,
+              "p50": 149.427,
+              "p95": 351.351,
+              "samples": 211
+            },
+            "store_prepare": {
+              "maximum": 63.0,
+              "p50": 14.0,
+              "p95": 34.0,
+              "samples": 211
+            },
+            "store_wait": {
+              "maximum": 166.0,
+              "p50": 4.0,
+              "p95": 97.0,
+              "samples": 211
+            },
+            "store_work": {
+              "maximum": 387.0,
+              "p50": 106.0,
+              "p95": 178.0,
+              "samples": 211
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1035.639,
+              "p50": 731.908,
+              "p95": 901.22,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.434,
+              "p50": 0.096,
+              "p95": 0.235,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1033.569,
+              "p50": 729.923,
+              "p95": 898.307,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 11.23,
+              "p50": 7.826,
+              "p95": 10.862,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 42.493,
+              "p50": 8.442,
+              "p95": 9.853,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 13.372,
+              "p50": 2.147,
+              "p95": 3.792,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 125.998,
+              "p50": 57.547,
+              "p95": 108.711,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 258.541,
+              "p50": 158.661,
+              "p95": 239.911,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 22.0,
+              "p50": 13.0,
+              "p95": 22.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 67.0,
+              "p50": 4.5,
+              "p95": 11.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 209.0,
+              "p50": 115.0,
+              "p95": 194.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 736.533,
+              "p50": 486.052,
+              "p95": 578.767,
+              "samples": 28
+            }
+          }
+        },
+        "10": {
+          "ordinary": {
+            "ack": {
+              "maximum": 596.037,
+              "p50": 168.302,
+              "p95": 418.988,
+              "samples": 209
+            },
+            "body": {
+              "maximum": 3.757,
+              "p50": 0.078,
+              "p95": 0.359,
+              "samples": 209
+            },
+            "gateway": {
+              "maximum": 594.535,
+              "p50": 166.586,
+              "p95": 416.067,
+              "samples": 209
+            },
+            "jpeg": {
+              "maximum": 27.535,
+              "p50": 7.347,
+              "p95": 11.576,
+              "samples": 209
+            },
+            "offer_delay": {
+              "maximum": 477.846,
+              "p50": 4.324,
+              "p95": 236.132,
+              "samples": 209
+            },
+            "outside_gateway": {
+              "maximum": 9.083,
+              "p50": 1.658,
+              "p95": 4.044,
+              "samples": 209
+            },
+            "plan": {
+              "maximum": 143.648,
+              "p50": 0.0,
+              "p95": 94.382,
+              "samples": 209
+            },
+            "store": {
+              "maximum": 538.944,
+              "p50": 146.417,
+              "p95": 356.564,
+              "samples": 209
+            },
+            "store_prepare": {
+              "maximum": 160.0,
+              "p50": 13.0,
+              "p95": 35.0,
+              "samples": 209
+            },
+            "store_wait": {
+              "maximum": 253.0,
+              "p50": 4.0,
+              "p95": 124.0,
+              "samples": 209
+            },
+            "store_work": {
+              "maximum": 297.0,
+              "p50": 102.0,
+              "p95": 188.0,
+              "samples": 209
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1232.485,
+              "p50": 638.473,
+              "p95": 973.766,
+              "samples": 29
+            },
+            "body": {
+              "maximum": 0.551,
+              "p50": 0.054,
+              "p95": 0.279,
+              "samples": 29
+            },
+            "gateway": {
+              "maximum": 1231.087,
+              "p50": 636.273,
+              "p95": 970.1,
+              "samples": 29
+            },
+            "jpeg": {
+              "maximum": 14.749,
+              "p50": 7.38,
+              "p95": 10.918,
+              "samples": 29
+            },
+            "offer_delay": {
+              "maximum": 10.318,
+              "p50": 3.472,
+              "p95": 5.127,
+              "samples": 29
+            },
+            "outside_gateway": {
+              "maximum": 6.349,
+              "p50": 1.692,
+              "p95": 3.666,
+              "samples": 29
+            },
+            "plan": {
+              "maximum": 142.601,
+              "p50": 52.857,
+              "p95": 121.136,
+              "samples": 29
+            },
+            "store": {
+              "maximum": 383.938,
+              "p50": 135.164,
+              "p95": 318.668,
+              "samples": 29
+            },
+            "store_prepare": {
+              "maximum": 42.0,
+              "p50": 10.0,
+              "p95": 21.0,
+              "samples": 29
+            },
+            "store_wait": {
+              "maximum": 149.0,
+              "p50": 3.0,
+              "p95": 8.0,
+              "samples": 29
+            },
+            "store_work": {
+              "maximum": 274.0,
+              "p50": 100.0,
+              "p95": 203.0,
+              "samples": 29
+            },
+            "vision": {
+              "maximum": 718.582,
+              "p50": 436.903,
+              "p95": 580.932,
+              "samples": 29
+            }
+          }
+        },
+        "11": {
+          "ordinary": {
+            "ack": {
+              "maximum": 456.894,
+              "p50": 135.585,
+              "p95": 256.092,
+              "samples": 212
+            },
+            "body": {
+              "maximum": 2.845,
+              "p50": 0.045,
+              "p95": 0.254,
+              "samples": 212
+            },
+            "gateway": {
+              "maximum": 455.579,
+              "p50": 134.133,
+              "p95": 253.644,
+              "samples": 212
+            },
+            "jpeg": {
+              "maximum": 14.06,
+              "p50": 6.493,
+              "p95": 10.341,
+              "samples": 212
+            },
+            "offer_delay": {
+              "maximum": 487.392,
+              "p50": 4.101,
+              "p95": 165.303,
+              "samples": 212
+            },
+            "outside_gateway": {
+              "maximum": 4.01,
+              "p50": 1.49,
+              "p95": 2.616,
+              "samples": 212
+            },
+            "plan": {
+              "maximum": 124.662,
+              "p50": 0.0,
+              "p95": 58.521,
+              "samples": 212
+            },
+            "store": {
+              "maximum": 446.022,
+              "p50": 115.27,
+              "p95": 210.471,
+              "samples": 212
+            },
+            "store_prepare": {
+              "maximum": 34.0,
+              "p50": 10.0,
+              "p95": 26.0,
+              "samples": 212
+            },
+            "store_wait": {
+              "maximum": 163.0,
+              "p50": 3.0,
+              "p95": 28.0,
+              "samples": 212
+            },
+            "store_work": {
+              "maximum": 229.0,
+              "p50": 82.0,
+              "p95": 142.0,
+              "samples": 212
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 982.446,
+              "p50": 564.341,
+              "p95": 941.388,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 11.973,
+              "p50": 0.117,
+              "p95": 0.395,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 980.805,
+              "p50": 562.898,
+              "p95": 939.597,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 13.607,
+              "p50": 6.501,
+              "p95": 11.302,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 39.893,
+              "p50": 4.198,
+              "p95": 5.082,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 3.918,
+              "p50": 1.489,
+              "p95": 3.297,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 93.63,
+              "p50": 45.218,
+              "p95": 90.529,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 270.126,
+              "p50": 123.617,
+              "p95": 264.175,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 24.0,
+              "p50": 10.0,
+              "p95": 21.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 14.0,
+              "p50": 3.0,
+              "p95": 12.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 222.0,
+              "p50": 82.0,
+              "p95": 194.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 658.71,
+              "p50": 389.425,
+              "p95": 646.065,
+              "samples": 28
+            }
+          }
+        },
+        "12": {
+          "ordinary": {
+            "ack": {
+              "maximum": 333.129,
+              "p50": 122.862,
+              "p95": 218.28,
+              "samples": 213
+            },
+            "body": {
+              "maximum": 1.312,
+              "p50": 0.036,
+              "p95": 0.222,
+              "samples": 213
+            },
+            "gateway": {
+              "maximum": 330.215,
+              "p50": 121.608,
+              "p95": 216.665,
+              "samples": 213
+            },
+            "jpeg": {
+              "maximum": 10.727,
+              "p50": 5.388,
+              "p95": 8.487,
+              "samples": 213
+            },
+            "offer_delay": {
+              "maximum": 355.676,
+              "p50": 3.864,
+              "p95": 71.393,
+              "samples": 213
+            },
+            "outside_gateway": {
+              "maximum": 5.309,
+              "p50": 1.349,
+              "p95": 2.458,
+              "samples": 213
+            },
+            "plan": {
+              "maximum": 71.308,
+              "p50": 0.0,
+              "p95": 47.644,
+              "samples": 213
+            },
+            "store": {
+              "maximum": 286.697,
+              "p50": 103.687,
+              "p95": 175.893,
+              "samples": 213
+            },
+            "store_prepare": {
+              "maximum": 25.0,
+              "p50": 8.0,
+              "p95": 16.0,
+              "samples": 213
+            },
+            "store_wait": {
+              "maximum": 67.0,
+              "p50": 3.0,
+              "p95": 7.0,
+              "samples": 213
+            },
+            "store_work": {
+              "maximum": 255.0,
+              "p50": 74.0,
+              "p95": 126.0,
+              "samples": 213
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 807.425,
+              "p50": 523.159,
+              "p95": 755.3,
+              "samples": 27
+            },
+            "body": {
+              "maximum": 0.318,
+              "p50": 0.04,
+              "p95": 0.223,
+              "samples": 27
+            },
+            "gateway": {
+              "maximum": 805.205,
+              "p50": 521.278,
+              "p95": 744.363,
+              "samples": 27
+            },
+            "jpeg": {
+              "maximum": 9.13,
+              "p50": 5.901,
+              "p95": 9.127,
+              "samples": 27
+            },
+            "offer_delay": {
+              "maximum": 63.184,
+              "p50": 3.447,
+              "p95": 48.132,
+              "samples": 27
+            },
+            "outside_gateway": {
+              "maximum": 10.937,
+              "p50": 1.47,
+              "p95": 2.599,
+              "samples": 27
+            },
+            "plan": {
+              "maximum": 117.233,
+              "p50": 39.596,
+              "p95": 88.824,
+              "samples": 27
+            },
+            "store": {
+              "maximum": 249.358,
+              "p50": 125.421,
+              "p95": 160.114,
+              "samples": 27
+            },
+            "store_prepare": {
+              "maximum": 20.0,
+              "p50": 10.0,
+              "p95": 16.0,
+              "samples": 27
+            },
+            "store_wait": {
+              "maximum": 60.0,
+              "p50": 3.0,
+              "p95": 25.0,
+              "samples": 27
+            },
+            "store_work": {
+              "maximum": 213.0,
+              "p50": 78.0,
+              "p95": 113.0,
+              "samples": 27
+            },
+            "vision": {
+              "maximum": 478.788,
+              "p50": 349.611,
+              "p95": 458.443,
+              "samples": 27
+            }
+          }
+        },
+        "13": {
+          "ordinary": {
+            "ack": {
+              "maximum": 233.542,
+              "p50": 71.343,
+              "p95": 134.354,
+              "samples": 213
+            },
+            "body": {
+              "maximum": 2.537,
+              "p50": 0.024,
+              "p95": 0.1,
+              "samples": 213
+            },
+            "gateway": {
+              "maximum": 232.198,
+              "p50": 70.543,
+              "p95": 133.285,
+              "samples": 213
+            },
+            "jpeg": {
+              "maximum": 9.895,
+              "p50": 3.613,
+              "p95": 5.111,
+              "samples": 213
+            },
+            "offer_delay": {
+              "maximum": 8.03,
+              "p50": 3.847,
+              "p95": 5.001,
+              "samples": 213
+            },
+            "outside_gateway": {
+              "maximum": 3.44,
+              "p50": 0.969,
+              "p95": 1.548,
+              "samples": 213
+            },
+            "plan": {
+              "maximum": 103.33,
+              "p50": 0.0,
+              "p95": 28.329,
+              "samples": 213
+            },
+            "store": {
+              "maximum": 227.943,
+              "p50": 59.867,
+              "p95": 106.248,
+              "samples": 213
+            },
+            "store_prepare": {
+              "maximum": 23.0,
+              "p50": 5.0,
+              "p95": 12.0,
+              "samples": 213
+            },
+            "store_wait": {
+              "maximum": 67.0,
+              "p50": 1.0,
+              "p95": 24.0,
+              "samples": 213
+            },
+            "store_work": {
+              "maximum": 193.0,
+              "p50": 42.0,
+              "p95": 59.0,
+              "samples": 213
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 489.463,
+              "p50": 327.051,
+              "p95": 470.047,
+              "samples": 27
+            },
+            "body": {
+              "maximum": 0.199,
+              "p50": 0.025,
+              "p95": 0.135,
+              "samples": 27
+            },
+            "gateway": {
+              "maximum": 487.715,
+              "p50": 326.006,
+              "p95": 468.522,
+              "samples": 27
+            },
+            "jpeg": {
+              "maximum": 4.598,
+              "p50": 3.334,
+              "p95": 4.441,
+              "samples": 27
+            },
+            "offer_delay": {
+              "maximum": 5.056,
+              "p50": 4.045,
+              "p95": 4.993,
+              "samples": 27
+            },
+            "outside_gateway": {
+              "maximum": 1.904,
+              "p50": 1.109,
+              "p95": 1.748,
+              "samples": 27
+            },
+            "plan": {
+              "maximum": 32.569,
+              "p50": 21.695,
+              "p95": 32.519,
+              "samples": 27
+            },
+            "store": {
+              "maximum": 155.852,
+              "p50": 85.87,
+              "p95": 145.457,
+              "samples": 27
+            },
+            "store_prepare": {
+              "maximum": 16.0,
+              "p50": 7.0,
+              "p95": 14.0,
+              "samples": 27
+            },
+            "store_wait": {
+              "maximum": 73.0,
+              "p50": 3.0,
+              "p95": 64.0,
+              "samples": 27
+            },
+            "store_work": {
+              "maximum": 80.0,
+              "p50": 54.0,
+              "p95": 76.0,
+              "samples": 27
+            },
+            "vision": {
+              "maximum": 375.064,
+              "p50": 214.191,
+              "p95": 280.955,
+              "samples": 27
+            }
+          }
+        },
+        "14": {
+          "ordinary": {
+            "ack": {
+              "maximum": 246.646,
+              "p50": 91.969,
+              "p95": 166.617,
+              "samples": 212
+            },
+            "body": {
+              "maximum": 0.462,
+              "p50": 0.027,
+              "p95": 0.174,
+              "samples": 212
+            },
+            "gateway": {
+              "maximum": 245.302,
+              "p50": 90.695,
+              "p95": 165.292,
+              "samples": 212
+            },
+            "jpeg": {
+              "maximum": 10.411,
+              "p50": 4.185,
+              "p95": 6.959,
+              "samples": 212
+            },
+            "offer_delay": {
+              "maximum": 139.923,
+              "p50": 4.106,
+              "p95": 4.893,
+              "samples": 212
+            },
+            "outside_gateway": {
+              "maximum": 14.748,
+              "p50": 1.155,
+              "p95": 2.011,
+              "samples": 212
+            },
+            "plan": {
+              "maximum": 79.814,
+              "p50": 0.0,
+              "p95": 36.488,
+              "samples": 212
+            },
+            "store": {
+              "maximum": 194.473,
+              "p50": 81.959,
+              "p95": 142.051,
+              "samples": 212
+            },
+            "store_prepare": {
+              "maximum": 38.0,
+              "p50": 6.0,
+              "p95": 13.0,
+              "samples": 212
+            },
+            "store_wait": {
+              "maximum": 67.0,
+              "p50": 2.0,
+              "p95": 4.0,
+              "samples": 212
+            },
+            "store_work": {
+              "maximum": 136.0,
+              "p50": 57.0,
+              "p95": 102.0,
+              "samples": 212
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 635.893,
+              "p50": 419.805,
+              "p95": 550.435,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.14,
+              "p50": 0.051,
+              "p95": 0.132,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 633.822,
+              "p50": 418.519,
+              "p95": 548.524,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 10.217,
+              "p50": 4.522,
+              "p95": 7.144,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 4.865,
+              "p50": 4.204,
+              "p95": 4.831,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 2.071,
+              "p50": 1.241,
+              "p95": 1.918,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 56.572,
+              "p50": 32.084,
+              "p95": 51.752,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 168.881,
+              "p50": 101.44,
+              "p95": 167.264,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 26.0,
+              "p50": 10.0,
+              "p95": 17.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 65.0,
+              "p50": 4.0,
+              "p95": 64.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 128.0,
+              "p50": 64.0,
+              "p95": 98.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 404.361,
+              "p50": 259.399,
+              "p95": 391.415,
+              "samples": 28
+            }
+          }
+        },
+        "15": {
+          "ordinary": {
+            "ack": {
+              "maximum": 499.191,
+              "p50": 148.805,
+              "p95": 277.917,
+              "samples": 210
+            },
+            "body": {
+              "maximum": 1.2,
+              "p50": 0.058,
+              "p95": 0.29,
+              "samples": 210
+            },
+            "gateway": {
+              "maximum": 497.207,
+              "p50": 147.277,
+              "p95": 276.483,
+              "samples": 210
+            },
+            "jpeg": {
+              "maximum": 11.788,
+              "p50": 6.699,
+              "p95": 9.327,
+              "samples": 210
+            },
+            "offer_delay": {
+              "maximum": 366.364,
+              "p50": 4.535,
+              "p95": 189.883,
+              "samples": 210
+            },
+            "outside_gateway": {
+              "maximum": 3.372,
+              "p50": 1.57,
+              "p95": 2.206,
+              "samples": 210
+            },
+            "plan": {
+              "maximum": 122.481,
+              "p50": 0.0,
+              "p95": 61.453,
+              "samples": 210
+            },
+            "store": {
+              "maximum": 364.996,
+              "p50": 123.862,
+              "p95": 218.146,
+              "samples": 210
+            },
+            "store_prepare": {
+              "maximum": 77.0,
+              "p50": 10.0,
+              "p95": 26.0,
+              "samples": 210
+            },
+            "store_wait": {
+              "maximum": 96.0,
+              "p50": 3.0,
+              "p95": 40.0,
+              "samples": 210
+            },
+            "store_work": {
+              "maximum": 206.0,
+              "p50": 91.0,
+              "p95": 129.0,
+              "samples": 210
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1126.093,
+              "p50": 618.218,
+              "p95": 1096.906,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.47,
+              "p50": 0.066,
+              "p95": 0.244,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1123.594,
+              "p50": 616.0,
+              "p95": 1091.774,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 10.618,
+              "p50": 7.3,
+              "p95": 10.484,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 94.842,
+              "p50": 4.376,
+              "p95": 5.004,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 5.132,
+              "p50": 2.039,
+              "p95": 3.933,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 139.697,
+              "p50": 48.644,
+              "p95": 67.736,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 383.659,
+              "p50": 147.013,
+              "p95": 295.969,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 30.0,
+              "p50": 14.5,
+              "p95": 26.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 97.0,
+              "p50": 4.5,
+              "p95": 90.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 294.0,
+              "p50": 97.0,
+              "p95": 196.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 833.223,
+              "p50": 409.437,
+              "p95": 570.656,
+              "samples": 28
+            }
+          }
+        },
+        "16": {
+          "ordinary": {
+            "ack": {
+              "maximum": 422.19,
+              "p50": 181.587,
+              "p95": 359.874,
+              "samples": 212
+            },
+            "body": {
+              "maximum": 4.027,
+              "p50": 0.068,
+              "p95": 0.367,
+              "samples": 212
+            },
+            "gateway": {
+              "maximum": 420.539,
+              "p50": 179.778,
+              "p95": 358.24,
+              "samples": 212
+            },
+            "jpeg": {
+              "maximum": 18.919,
+              "p50": 7.99,
+              "p95": 11.346,
+              "samples": 212
+            },
+            "offer_delay": {
+              "maximum": 390.211,
+              "p50": 4.499,
+              "p95": 223.781,
+              "samples": 212
+            },
+            "outside_gateway": {
+              "maximum": 7.589,
+              "p50": 1.748,
+              "p95": 3.036,
+              "samples": 212
+            },
+            "plan": {
+              "maximum": 124.119,
+              "p50": 0.0,
+              "p95": 93.3,
+              "samples": 212
+            },
+            "store": {
+              "maximum": 401.424,
+              "p50": 159.36,
+              "p95": 306.793,
+              "samples": 212
+            },
+            "store_prepare": {
+              "maximum": 42.0,
+              "p50": 14.0,
+              "p95": 32.0,
+              "samples": 212
+            },
+            "store_wait": {
+              "maximum": 197.0,
+              "p50": 5.0,
+              "p95": 97.0,
+              "samples": 212
+            },
+            "store_work": {
+              "maximum": 214.0,
+              "p50": 110.0,
+              "p95": 194.0,
+              "samples": 212
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 885.488,
+              "p50": 682.017,
+              "p95": 873.901,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.452,
+              "p50": 0.074,
+              "p95": 0.278,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 882.941,
+              "p50": 680.216,
+              "p95": 871.663,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 10.417,
+              "p50": 6.965,
+              "p95": 9.822,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 5.416,
+              "p50": 4.429,
+              "p95": 5.031,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 3.38,
+              "p50": 1.895,
+              "p95": 3.0,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 123.168,
+              "p50": 54.864,
+              "p95": 115.757,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 221.871,
+              "p50": 150.873,
+              "p95": 212.717,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 16.0,
+              "p50": 12.0,
+              "p95": 16.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 6.0,
+              "p50": 4.0,
+              "p95": 5.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 174.0,
+              "p50": 110.5,
+              "p95": 164.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 598.032,
+              "p50": 456.735,
+              "p95": 569.576,
+              "samples": 28
+            }
+          }
+        },
+        "17": {
+          "ordinary": {
+            "ack": {
+              "maximum": 961.044,
+              "p50": 350.152,
+              "p95": 573.466,
+              "samples": 187
+            },
+            "body": {
+              "maximum": 2.026,
+              "p50": 0.094,
+              "p95": 0.416,
+              "samples": 187
+            },
+            "gateway": {
+              "maximum": 958.977,
+              "p50": 348.559,
+              "p95": 571.409,
+              "samples": 187
+            },
+            "jpeg": {
+              "maximum": 17.158,
+              "p50": 10.146,
+              "p95": 12.524,
+              "samples": 187
+            },
+            "offer_delay": {
+              "maximum": 497.164,
+              "p50": 5.074,
+              "p95": 458.078,
+              "samples": 187
+            },
+            "outside_gateway": {
+              "maximum": 10.313,
+              "p50": 2.067,
+              "p95": 3.809,
+              "samples": 187
+            },
+            "plan": {
+              "maximum": 166.251,
+              "p50": 0.0,
+              "p95": 131.472,
+              "samples": 187
+            },
+            "store": {
+              "maximum": 948.203,
+              "p50": 306.932,
+              "p95": 523.827,
+              "samples": 187
+            },
+            "store_prepare": {
+              "maximum": 69.0,
+              "p50": 25.0,
+              "p95": 47.0,
+              "samples": 187
+            },
+            "store_wait": {
+              "maximum": 613.0,
+              "p50": 28.0,
+              "p95": 200.0,
+              "samples": 187
+            },
+            "store_work": {
+              "maximum": 367.0,
+              "p50": 191.0,
+              "p95": 290.0,
+              "samples": 187
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1676.213,
+              "p50": 1208.664,
+              "p95": 1527.97,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.34,
+              "p50": 0.061,
+              "p95": 0.259,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1674.192,
+              "p50": 1206.985,
+              "p95": 1526.209,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 17.333,
+              "p50": 9.834,
+              "p95": 14.013,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 463.799,
+              "p50": 4.641,
+              "p95": 176.825,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 4.703,
+              "p50": 2.039,
+              "p95": 4.046,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 156.239,
+              "p50": 111.496,
+              "p95": 150.645,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 572.368,
+              "p50": 272.106,
+              "p95": 548.536,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 58.0,
+              "p50": 20.0,
+              "p95": 47.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 249.0,
+              "p50": 6.0,
+              "p95": 199.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 297.0,
+              "p50": 183.5,
+              "p95": 282.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 1028.438,
+              "p50": 705.949,
+              "p95": 986.728,
+              "samples": 28
+            }
+          }
+        },
+        "18": {
+          "ordinary": {
+            "ack": {
+              "maximum": 1116.242,
+              "p50": 368.345,
+              "p95": 583.035,
+              "samples": 187
+            },
+            "body": {
+              "maximum": 1.591,
+              "p50": 0.11,
+              "p95": 0.383,
+              "samples": 187
+            },
+            "gateway": {
+              "maximum": 1114.366,
+              "p50": 366.41,
+              "p95": 578.474,
+              "samples": 187
+            },
+            "jpeg": {
+              "maximum": 21.76,
+              "p50": 10.51,
+              "p95": 13.068,
+              "samples": 187
+            },
+            "offer_delay": {
+              "maximum": 495.708,
+              "p50": 4.949,
+              "p95": 414.63,
+              "samples": 187
+            },
+            "outside_gateway": {
+              "maximum": 6.534,
+              "p50": 2.081,
+              "p95": 3.455,
+              "samples": 187
+            },
+            "plan": {
+              "maximum": 177.641,
+              "p50": 0.0,
+              "p95": 134.073,
+              "samples": 187
+            },
+            "store": {
+              "maximum": 967.946,
+              "p50": 322.174,
+              "p95": 486.678,
+              "samples": 187
+            },
+            "store_prepare": {
+              "maximum": 62.0,
+              "p50": 29.0,
+              "p95": 48.0,
+              "samples": 187
+            },
+            "store_wait": {
+              "maximum": 442.0,
+              "p50": 43.0,
+              "p95": 198.0,
+              "samples": 187
+            },
+            "store_work": {
+              "maximum": 492.0,
+              "p50": 184.0,
+              "p95": 266.0,
+              "samples": 187
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1644.047,
+              "p50": 1107.109,
+              "p95": 1363.981,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 1.949,
+              "p50": 0.062,
+              "p95": 0.351,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1641.878,
+              "p50": 1104.504,
+              "p95": 1361.985,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 15.702,
+              "p50": 10.113,
+              "p95": 12.293,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 239.089,
+              "p50": 2.695,
+              "p95": 138.784,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 3.081,
+              "p50": 2.152,
+              "p95": 2.935,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 164.275,
+              "p50": 117.973,
+              "p95": 153.975,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 476.33,
+              "p50": 298.865,
+              "p95": 475.404,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 58.0,
+              "p50": 27.5,
+              "p95": 56.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 202.0,
+              "p50": 18.0,
+              "p95": 196.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 272.0,
+              "p50": 181.5,
+              "p95": 239.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 992.324,
+              "p50": 634.928,
+              "p95": 869.944,
+              "samples": 28
+            }
+          }
+        },
+        "19": {
+          "ordinary": {
+            "ack": {
+              "maximum": 967.676,
+              "p50": 412.32,
+              "p95": 769.716,
+              "samples": 157
+            },
+            "body": {
+              "maximum": 1.015,
+              "p50": 0.101,
+              "p95": 0.374,
+              "samples": 157
+            },
+            "gateway": {
+              "maximum": 965.488,
+              "p50": 410.203,
+              "p95": 766.936,
+              "samples": 157
+            },
+            "jpeg": {
+              "maximum": 28.693,
+              "p50": 10.465,
+              "p95": 12.595,
+              "samples": 157
+            },
+            "offer_delay": {
+              "maximum": 498.57,
+              "p50": 65.312,
+              "p95": 431.037,
+              "samples": 157
+            },
+            "outside_gateway": {
+              "maximum": 6.594,
+              "p50": 1.988,
+              "p95": 2.969,
+              "samples": 157
+            },
+            "plan": {
+              "maximum": 161.984,
+              "p50": 0.0,
+              "p95": 134.178,
+              "samples": 157
+            },
+            "store": {
+              "maximum": 923.577,
+              "p50": 379.867,
+              "p95": 698.821,
+              "samples": 157
+            },
+            "store_prepare": {
+              "maximum": 58.0,
+              "p50": 23.0,
+              "p95": 50.0,
+              "samples": 157
+            },
+            "store_wait": {
+              "maximum": 589.0,
+              "p50": 11.0,
+              "p95": 252.0,
+              "samples": 157
+            },
+            "store_work": {
+              "maximum": 528.0,
+              "p50": 225.0,
+              "p95": 369.0,
+              "samples": 157
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 2371.43,
+              "p50": 1395.68,
+              "p95": 1984.376,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.609,
+              "p50": 0.157,
+              "p95": 0.368,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 2369.273,
+              "p50": 1393.529,
+              "p95": 1982.259,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 12.674,
+              "p50": 10.459,
+              "p95": 11.816,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 423.141,
+              "p50": 51.983,
+              "p95": 308.676,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 3.019,
+              "p50": 2.093,
+              "p95": 2.791,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 157.399,
+              "p50": 121.452,
+              "p95": 156.477,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 777.301,
+              "p50": 330.627,
+              "p95": 705.284,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 54.0,
+              "p50": 21.5,
+              "p95": 39.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 356.0,
+              "p50": 24.5,
+              "p95": 195.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 543.0,
+              "p50": 240.5,
+              "p95": 496.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 1451.416,
+              "p50": 916.218,
+              "p95": 1371.007,
+              "samples": 28
+            }
+          }
+        },
+        "2": {
+          "ordinary": {
+            "ack": {
+              "maximum": 725.389,
+              "p50": 253.354,
+              "p95": 518.25,
+              "samples": 203
+            },
+            "body": {
+              "maximum": 3.315,
+              "p50": 0.074,
+              "p95": 0.517,
+              "samples": 203
+            },
+            "gateway": {
+              "maximum": 722.439,
+              "p50": 250.889,
+              "p95": 514.257,
+              "samples": 203
+            },
+            "jpeg": {
+              "maximum": 18.971,
+              "p50": 9.03,
+              "p95": 13.621,
+              "samples": 203
+            },
+            "offer_delay": {
+              "maximum": 496.351,
+              "p50": 8.589,
+              "p95": 381.733,
+              "samples": 203
+            },
+            "outside_gateway": {
+              "maximum": 7.822,
+              "p50": 2.025,
+              "p95": 3.749,
+              "samples": 203
+            },
+            "plan": {
+              "maximum": 191.507,
+              "p50": 0.0,
+              "p95": 113.467,
+              "samples": 203
+            },
+            "store": {
+              "maximum": 710.27,
+              "p50": 218.251,
+              "p95": 442.508,
+              "samples": 203
+            },
+            "store_prepare": {
+              "maximum": 63.0,
+              "p50": 19.0,
+              "p95": 44.0,
+              "samples": 203
+            },
+            "store_wait": {
+              "maximum": 374.0,
+              "p50": 7.0,
+              "p95": 153.0,
+              "samples": 203
+            },
+            "store_work": {
+              "maximum": 325.0,
+              "p50": 136.0,
+              "p95": 223.0,
+              "samples": 203
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1383.478,
+              "p50": 851.924,
+              "p95": 1302.691,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.177,
+              "p50": 0.076,
+              "p95": 0.164,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1380.711,
+              "p50": 849.587,
+              "p95": 1300.149,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 17.745,
+              "p50": 9.04,
+              "p95": 15.633,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 55.094,
+              "p50": 7.61,
+              "p95": 23.481,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 13.64,
+              "p50": 2.5,
+              "p95": 5.008,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 168.569,
+              "p50": 68.288,
+              "p95": 150.346,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 356.922,
+              "p50": 219.812,
+              "p95": 349.434,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 36.0,
+              "p50": 16.0,
+              "p95": 35.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 138.0,
+              "p50": 6.0,
+              "p95": 130.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 282.0,
+              "p50": 147.5,
+              "p95": 230.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 1001.344,
+              "p50": 524.841,
+              "p95": 856.452,
+              "samples": 28
+            }
+          }
+        },
+        "3": {
+          "ordinary": {
+            "ack": {
+              "maximum": 445.82,
+              "p50": 124.966,
+              "p95": 311.826,
+              "samples": 212
+            },
+            "body": {
+              "maximum": 4.714,
+              "p50": 0.055,
+              "p95": 0.247,
+              "samples": 212
+            },
+            "gateway": {
+              "maximum": 444.157,
+              "p50": 123.457,
+              "p95": 310.131,
+              "samples": 212
+            },
+            "jpeg": {
+              "maximum": 32.928,
+              "p50": 5.998,
+              "p95": 10.002,
+              "samples": 212
+            },
+            "offer_delay": {
+              "maximum": 454.246,
+              "p50": 3.282,
+              "p95": 145.66,
+              "samples": 212
+            },
+            "outside_gateway": {
+              "maximum": 8.332,
+              "p50": 1.41,
+              "p95": 2.588,
+              "samples": 212
+            },
+            "plan": {
+              "maximum": 127.204,
+              "p50": 0.0,
+              "p95": 51.823,
+              "samples": 212
+            },
+            "store": {
+              "maximum": 394.197,
+              "p50": 104.005,
+              "p95": 236.083,
+              "samples": 212
+            },
+            "store_prepare": {
+              "maximum": 66.0,
+              "p50": 9.0,
+              "p95": 23.0,
+              "samples": 212
+            },
+            "store_wait": {
+              "maximum": 155.0,
+              "p50": 3.0,
+              "p95": 26.0,
+              "samples": 212
+            },
+            "store_work": {
+              "maximum": 263.0,
+              "p50": 75.0,
+              "p95": 154.0,
+              "samples": 212
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 950.423,
+              "p50": 528.506,
+              "p95": 903.213,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.245,
+              "p50": 0.08,
+              "p95": 0.194,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 948.551,
+              "p50": 527.034,
+              "p95": 901.743,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 10.716,
+              "p50": 5.988,
+              "p95": 8.611,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 5.0,
+              "p50": 3.067,
+              "p95": 4.926,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 3.309,
+              "p50": 1.463,
+              "p95": 3.198,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 234.335,
+              "p50": 42.203,
+              "p95": 120.03,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 239.114,
+              "p50": 130.502,
+              "p95": 216.29,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 23.0,
+              "p50": 12.0,
+              "p95": 21.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 87.0,
+              "p50": 4.0,
+              "p95": 62.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 171.0,
+              "p50": 83.0,
+              "p95": 166.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 644.241,
+              "p50": 361.327,
+              "p95": 521.11,
+              "samples": 28
+            }
+          }
+        },
+        "4": {
+          "ordinary": {
+            "ack": {
+              "maximum": 597.696,
+              "p50": 159.247,
+              "p95": 361.329,
+              "samples": 209
+            },
+            "body": {
+              "maximum": 4.816,
+              "p50": 0.062,
+              "p95": 0.247,
+              "samples": 209
+            },
+            "gateway": {
+              "maximum": 595.404,
+              "p50": 157.21,
+              "p95": 359.344,
+              "samples": 209
+            },
+            "jpeg": {
+              "maximum": 22.511,
+              "p50": 7.107,
+              "p95": 10.386,
+              "samples": 209
+            },
+            "offer_delay": {
+              "maximum": 433.685,
+              "p50": 3.596,
+              "p95": 218.598,
+              "samples": 209
+            },
+            "outside_gateway": {
+              "maximum": 6.399,
+              "p50": 1.613,
+              "p95": 3.221,
+              "samples": 209
+            },
+            "plan": {
+              "maximum": 120.252,
+              "p50": 0.0,
+              "p95": 72.426,
+              "samples": 209
+            },
+            "store": {
+              "maximum": 463.107,
+              "p50": 139.711,
+              "p95": 337.634,
+              "samples": 209
+            },
+            "store_prepare": {
+              "maximum": 49.0,
+              "p50": 11.0,
+              "p95": 34.0,
+              "samples": 209
+            },
+            "store_wait": {
+              "maximum": 154.0,
+              "p50": 4.0,
+              "p95": 119.0,
+              "samples": 209
+            },
+            "store_work": {
+              "maximum": 250.0,
+              "p50": 96.0,
+              "p95": 179.0,
+              "samples": 209
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1241.873,
+              "p50": 659.061,
+              "p95": 1162.54,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.664,
+              "p50": 0.083,
+              "p95": 0.517,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1239.69,
+              "p50": 657.253,
+              "p95": 1160.639,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 11.755,
+              "p50": 7.482,
+              "p95": 11.186,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 6.853,
+              "p50": 3.433,
+              "p95": 5.22,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 5.264,
+              "p50": 1.919,
+              "p95": 3.971,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 111.619,
+              "p50": 55.963,
+              "p95": 100.247,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 355.164,
+              "p50": 144.771,
+              "p95": 342.033,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 46.0,
+              "p50": 13.0,
+              "p95": 29.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 127.0,
+              "p50": 4.0,
+              "p95": 101.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 263.0,
+              "p50": 101.0,
+              "p95": 243.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 806.23,
+              "p50": 437.763,
+              "p95": 787.874,
+              "samples": 28
+            }
+          }
+        },
+        "5": {
+          "ordinary": {
+            "ack": {
+              "maximum": 918.193,
+              "p50": 290.135,
+              "p95": 548.503,
+              "samples": 197
+            },
+            "body": {
+              "maximum": 1.307,
+              "p50": 0.095,
+              "p95": 0.443,
+              "samples": 197
+            },
+            "gateway": {
+              "maximum": 916.113,
+              "p50": 288.253,
+              "p95": 544.922,
+              "samples": 197
+            },
+            "jpeg": {
+              "maximum": 44.382,
+              "p50": 9.888,
+              "p95": 14.76,
+              "samples": 197
+            },
+            "offer_delay": {
+              "maximum": 484.22,
+              "p50": 4.708,
+              "p95": 398.971,
+              "samples": 197
+            },
+            "outside_gateway": {
+              "maximum": 10.185,
+              "p50": 2.134,
+              "p95": 4.208,
+              "samples": 197
+            },
+            "plan": {
+              "maximum": 188.397,
+              "p50": 0.0,
+              "p95": 125.186,
+              "samples": 197
+            },
+            "store": {
+              "maximum": 902.525,
+              "p50": 238.167,
+              "p95": 505.209,
+              "samples": 197
+            },
+            "store_prepare": {
+              "maximum": 76.0,
+              "p50": 23.0,
+              "p95": 41.0,
+              "samples": 197
+            },
+            "store_wait": {
+              "maximum": 473.0,
+              "p50": 10.0,
+              "p95": 155.0,
+              "samples": 197
+            },
+            "store_work": {
+              "maximum": 457.0,
+              "p50": 150.0,
+              "p95": 259.0,
+              "samples": 197
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1669.442,
+              "p50": 932.299,
+              "p95": 1266.835,
+              "samples": 27
+            },
+            "body": {
+              "maximum": 4.578,
+              "p50": 0.115,
+              "p95": 0.68,
+              "samples": 27
+            },
+            "gateway": {
+              "maximum": 1667.528,
+              "p50": 929.607,
+              "p95": 1265.339,
+              "samples": 27
+            },
+            "jpeg": {
+              "maximum": 15.273,
+              "p50": 10.175,
+              "p95": 14.308,
+              "samples": 27
+            },
+            "offer_delay": {
+              "maximum": 498.486,
+              "p50": 4.349,
+              "p95": 28.85,
+              "samples": 27
+            },
+            "outside_gateway": {
+              "maximum": 3.85,
+              "p50": 2.182,
+              "p95": 3.736,
+              "samples": 27
+            },
+            "plan": {
+              "maximum": 346.943,
+              "p50": 80.848,
+              "p95": 163.427,
+              "samples": 27
+            },
+            "store": {
+              "maximum": 454.333,
+              "p50": 230.415,
+              "p95": 416.84,
+              "samples": 27
+            },
+            "store_prepare": {
+              "maximum": 52.0,
+              "p50": 19.0,
+              "p95": 42.0,
+              "samples": 27
+            },
+            "store_wait": {
+              "maximum": 129.0,
+              "p50": 6.0,
+              "p95": 122.0,
+              "samples": 27
+            },
+            "store_work": {
+              "maximum": 346.0,
+              "p50": 161.0,
+              "p95": 209.0,
+              "samples": 27
+            },
+            "vision": {
+              "maximum": 1410.752,
+              "p50": 594.332,
+              "p95": 899.47,
+              "samples": 27
+            }
+          }
+        },
+        "6": {
+          "ordinary": {
+            "ack": {
+              "maximum": 732.345,
+              "p50": 341.843,
+              "p95": 566.99,
+              "samples": 197
+            },
+            "body": {
+              "maximum": 8.26,
+              "p50": 0.096,
+              "p95": 0.62,
+              "samples": 197
+            },
+            "gateway": {
+              "maximum": 729.942,
+              "p50": 339.471,
+              "p95": 564.708,
+              "samples": 197
+            },
+            "jpeg": {
+              "maximum": 29.355,
+              "p50": 10.318,
+              "p95": 13.693,
+              "samples": 197
+            },
+            "offer_delay": {
+              "maximum": 495.887,
+              "p50": 4.783,
+              "p95": 412.435,
+              "samples": 197
+            },
+            "outside_gateway": {
+              "maximum": 9.97,
+              "p50": 2.147,
+              "p95": 4.735,
+              "samples": 197
+            },
+            "plan": {
+              "maximum": 170.836,
+              "p50": 0.0,
+              "p95": 137.665,
+              "samples": 197
+            },
+            "store": {
+              "maximum": 648.992,
+              "p50": 282.163,
+              "p95": 476.943,
+              "samples": 197
+            },
+            "store_prepare": {
+              "maximum": 64.0,
+              "p50": 28.0,
+              "p95": 50.0,
+              "samples": 197
+            },
+            "store_wait": {
+              "maximum": 241.0,
+              "p50": 26.0,
+              "p95": 157.0,
+              "samples": 197
+            },
+            "store_work": {
+              "maximum": 388.0,
+              "p50": 164.0,
+              "p95": 257.0,
+              "samples": 197
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 1869.728,
+              "p50": 949.738,
+              "p95": 1416.678,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.313,
+              "p50": 0.131,
+              "p95": 0.305,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 1866.22,
+              "p50": 947.292,
+              "p95": 1414.533,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 14.207,
+              "p50": 9.971,
+              "p95": 12.416,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 132.235,
+              "p50": 4.079,
+              "p95": 113.424,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 5.376,
+              "p50": 2.26,
+              "p95": 3.508,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 149.59,
+              "p50": 104.564,
+              "p95": 135.679,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 630.022,
+              "p50": 273.065,
+              "p95": 580.021,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 52.0,
+              "p50": 16.5,
+              "p95": 48.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 266.0,
+              "p50": 5.0,
+              "p95": 201.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 358.0,
+              "p50": 188.0,
+              "p95": 305.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 1247.354,
+              "p50": 560.467,
+              "p95": 901.32,
+              "samples": 28
+            }
+          }
+        },
+        "7": {
+          "ordinary": {
+            "ack": {
+              "maximum": 742.666,
+              "p50": 352.444,
+              "p95": 625.281,
+              "samples": 177
+            },
+            "body": {
+              "maximum": 0.73,
+              "p50": 0.09,
+              "p95": 0.333,
+              "samples": 177
+            },
+            "gateway": {
+              "maximum": 740.387,
+              "p50": 349.527,
+              "p95": 623.798,
+              "samples": 177
+            },
+            "jpeg": {
+              "maximum": 44.278,
+              "p50": 10.365,
+              "p95": 14.187,
+              "samples": 177
+            },
+            "offer_delay": {
+              "maximum": 496.101,
+              "p50": 5.046,
+              "p95": 420.626,
+              "samples": 177
+            },
+            "outside_gateway": {
+              "maximum": 9.414,
+              "p50": 2.054,
+              "p95": 3.146,
+              "samples": 177
+            },
+            "plan": {
+              "maximum": 191.6,
+              "p50": 0.0,
+              "p95": 123.448,
+              "samples": 177
+            },
+            "store": {
+              "maximum": 727.6,
+              "p50": 298.277,
+              "p95": 564.82,
+              "samples": 177
+            },
+            "store_prepare": {
+              "maximum": 97.0,
+              "p50": 22.0,
+              "p95": 47.0,
+              "samples": 177
+            },
+            "store_wait": {
+              "maximum": 367.0,
+              "p50": 10.0,
+              "p95": 201.0,
+              "samples": 177
+            },
+            "store_work": {
+              "maximum": 517.0,
+              "p50": 181.0,
+              "p95": 321.0,
+              "samples": 177
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 2562.451,
+              "p50": 1161.863,
+              "p95": 2329.07,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.666,
+              "p50": 0.067,
+              "p95": 0.418,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 2560.135,
+              "p50": 1159.545,
+              "p95": 2327.245,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 13.916,
+              "p50": 10.28,
+              "p95": 13.546,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 494.015,
+              "p50": 3.578,
+              "p95": 246.031,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 4.334,
+              "p50": 1.99,
+              "p95": 3.031,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 208.137,
+              "p50": 109.931,
+              "p95": 183.679,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 825.722,
+              "p50": 306.537,
+              "p95": 726.025,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 44.0,
+              "p50": 27.0,
+              "p95": 38.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 459.0,
+              "p50": 13.5,
+              "p95": 349.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 664.0,
+              "p50": 191.5,
+              "p95": 384.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 1691.655,
+              "p50": 670.23,
+              "p95": 1676.648,
+              "samples": 28
+            }
+          }
+        },
+        "8": {
+          "ordinary": {
+            "ack": {
+              "maximum": 378.924,
+              "p50": 114.269,
+              "p95": 208.387,
+              "samples": 213
+            },
+            "body": {
+              "maximum": 2.805,
+              "p50": 0.035,
+              "p95": 0.218,
+              "samples": 213
+            },
+            "gateway": {
+              "maximum": 377.226,
+              "p50": 113.157,
+              "p95": 206.748,
+              "samples": 213
+            },
+            "jpeg": {
+              "maximum": 26.51,
+              "p50": 5.031,
+              "p95": 9.245,
+              "samples": 213
+            },
+            "offer_delay": {
+              "maximum": 198.652,
+              "p50": 3.489,
+              "p95": 13.713,
+              "samples": 213
+            },
+            "outside_gateway": {
+              "maximum": 4.233,
+              "p50": 1.327,
+              "p95": 2.336,
+              "samples": 213
+            },
+            "plan": {
+              "maximum": 65.381,
+              "p50": 0.0,
+              "p95": 41.98,
+              "samples": 213
+            },
+            "store": {
+              "maximum": 340.814,
+              "p50": 93.969,
+              "p95": 177.731,
+              "samples": 213
+            },
+            "store_prepare": {
+              "maximum": 38.0,
+              "p50": 8.0,
+              "p95": 17.0,
+              "samples": 213
+            },
+            "store_wait": {
+              "maximum": 129.0,
+              "p50": 2.0,
+              "p95": 6.0,
+              "samples": 213
+            },
+            "store_work": {
+              "maximum": 255.0,
+              "p50": 67.0,
+              "p95": 123.0,
+              "samples": 213
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 681.91,
+              "p50": 478.615,
+              "p95": 672.909,
+              "samples": 27
+            },
+            "body": {
+              "maximum": 0.268,
+              "p50": 0.045,
+              "p95": 0.219,
+              "samples": 27
+            },
+            "gateway": {
+              "maximum": 680.767,
+              "p50": 477.064,
+              "p95": 671.394,
+              "samples": 27
+            },
+            "jpeg": {
+              "maximum": 7.986,
+              "p50": 5.582,
+              "p95": 7.324,
+              "samples": 27
+            },
+            "offer_delay": {
+              "maximum": 5.084,
+              "p50": 3.797,
+              "p95": 5.081,
+              "samples": 27
+            },
+            "outside_gateway": {
+              "maximum": 2.619,
+              "p50": 1.48,
+              "p95": 2.009,
+              "samples": 27
+            },
+            "plan": {
+              "maximum": 165.408,
+              "p50": 34.269,
+              "p95": 74.612,
+              "samples": 27
+            },
+            "store": {
+              "maximum": 211.227,
+              "p50": 111.944,
+              "p95": 178.083,
+              "samples": 27
+            },
+            "store_prepare": {
+              "maximum": 28.0,
+              "p50": 9.0,
+              "p95": 23.0,
+              "samples": 27
+            },
+            "store_wait": {
+              "maximum": 62.0,
+              "p50": 5.0,
+              "p95": 42.0,
+              "samples": 27
+            },
+            "store_work": {
+              "maximum": 136.0,
+              "p50": 70.0,
+              "p95": 115.0,
+              "samples": 27
+            },
+            "vision": {
+              "maximum": 421.037,
+              "p50": 309.839,
+              "p95": 412.515,
+              "samples": 27
+            }
+          }
+        },
+        "9": {
+          "ordinary": {
+            "ack": {
+              "maximum": 473.651,
+              "p50": 160.752,
+              "p95": 345.23,
+              "samples": 212
+            },
+            "body": {
+              "maximum": 4.032,
+              "p50": 0.052,
+              "p95": 0.314,
+              "samples": 212
+            },
+            "gateway": {
+              "maximum": 471.853,
+              "p50": 159.189,
+              "p95": 342.759,
+              "samples": 212
+            },
+            "jpeg": {
+              "maximum": 20.519,
+              "p50": 6.809,
+              "p95": 10.398,
+              "samples": 212
+            },
+            "offer_delay": {
+              "maximum": 404.53,
+              "p50": 4.686,
+              "p95": 238.822,
+              "samples": 212
+            },
+            "outside_gateway": {
+              "maximum": 7.991,
+              "p50": 1.618,
+              "p95": 3.177,
+              "samples": 212
+            },
+            "plan": {
+              "maximum": 129.821,
+              "p50": 0.0,
+              "p95": 75.394,
+              "samples": 212
+            },
+            "store": {
+              "maximum": 463.491,
+              "p50": 134.456,
+              "p95": 292.409,
+              "samples": 212
+            },
+            "store_prepare": {
+              "maximum": 70.0,
+              "p50": 11.0,
+              "p95": 29.0,
+              "samples": 212
+            },
+            "store_wait": {
+              "maximum": 207.0,
+              "p50": 4.0,
+              "p95": 65.0,
+              "samples": 212
+            },
+            "store_work": {
+              "maximum": 285.0,
+              "p50": 92.5,
+              "p95": 186.0,
+              "samples": 212
+            }
+          },
+          "vision": {
+            "ack": {
+              "maximum": 899.229,
+              "p50": 669.274,
+              "p95": 877.2,
+              "samples": 28
+            },
+            "body": {
+              "maximum": 0.609,
+              "p50": 0.097,
+              "p95": 0.329,
+              "samples": 28
+            },
+            "gateway": {
+              "maximum": 896.541,
+              "p50": 667.243,
+              "p95": 875.313,
+              "samples": 28
+            },
+            "jpeg": {
+              "maximum": 18.262,
+              "p50": 6.556,
+              "p95": 12.076,
+              "samples": 28
+            },
+            "offer_delay": {
+              "maximum": 5.173,
+              "p50": 4.353,
+              "p95": 5.045,
+              "samples": 28
+            },
+            "outside_gateway": {
+              "maximum": 3.621,
+              "p50": 1.839,
+              "p95": 2.995,
+              "samples": 28
+            },
+            "plan": {
+              "maximum": 118.451,
+              "p50": 57.136,
+              "p95": 99.845,
+              "samples": 28
+            },
+            "store": {
+              "maximum": 258.519,
+              "p50": 169.101,
+              "p95": 234.909,
+              "samples": 28
+            },
+            "store_prepare": {
+              "maximum": 22.0,
+              "p50": 12.5,
+              "p95": 21.0,
+              "samples": 28
+            },
+            "store_wait": {
+              "maximum": 97.0,
+              "p50": 3.0,
+              "p95": 9.0,
+              "samples": 28
+            },
+            "store_work": {
+              "maximum": 187.0,
+              "p50": 115.5,
+              "p95": 168.0,
+              "samples": 28
+            },
+            "vision": {
+              "maximum": 587.978,
+              "p50": 451.044,
+              "p95": 574.75,
+              "samples": 28
+            }
+          }
+        }
+      }
+    }
+  ],
+  "schema": "watchtower.station-benchmark/v1",
+  "source_commit": "c9edbbac064302819b2d595a934f86e9151a05f4"
+}
