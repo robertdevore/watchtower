@@ -118,7 +118,11 @@ func TestRTSPSRejectsUntrustedCertificateAndRedirect(t *testing.T) {
 			conn.SetDeadline(time.Now().Add(4 * time.Second))
 			reader := textproto.NewReader(bufio.NewReader(conn))
 			if _, err = reader.ReadLine(); err == nil {
-				_, err = reader.ReadMIMEHeader()
+				var header textproto.MIMEHeader
+				header, err = reader.ReadMIMEHeader()
+				if err == nil && header.Get("Authorization") != "Basic b3duZXI6Zml4dHVyZQ==" {
+					err = fmt.Errorf("trusted TLS connection did not receive Basic authentication")
+				}
 				if err == nil {
 					_, err = io.WriteString(conn, "RTSP/1.0 302 Found\r\nCSeq: 1\r\nLocation: rtsp://127.0.0.2:1/other\r\n\r\n")
 				}
@@ -134,7 +138,8 @@ func TestRTSPSRejectsUntrustedCertificateAndRedirect(t *testing.T) {
 	if _, err := describeRTSP(ctx, endpoint, cameraLogin{}, nil); err == nil || !strings.Contains(err.Error(), "could not connect") {
 		t.Fatalf("accepted untrusted camera certificate: %v", err)
 	}
-	if _, err := describeRTSP(ctx, endpoint, cameraLogin{}, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}); err == nil || !strings.Contains(err.Error(), "status 302") {
+	login := cameraLogin{Username: "owner", Password: "fixture", Auth: "basic"}
+	if _, err := describeRTSP(ctx, endpoint, login, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}); err == nil || !strings.Contains(err.Error(), "status 302") {
 		t.Fatalf("unexpected redirect result: %v", err)
 	}
 	if err := <-done; err != nil {
