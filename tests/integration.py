@@ -139,8 +139,7 @@ os._exit(0)
             DROP TABLE media_totals;
             PRAGMA user_version=12;
         """)
-    restored_port = port()
-    restored_env = dict(env, WATCHTOWER_DATA=str(restored), WATCHTOWER_PORT=str(restored_port))
+    restored_env = dict(env, WATCHTOWER_DATA=str(restored))
     restored_env.pop("WATCHTOWER_LAN", None)
     assert json.loads(command("./watchtower", "storage-check", env=restored_env, capture_output=True).stdout)["healthy"]
     admin_file = restored / "admin.token"
@@ -174,11 +173,15 @@ os._exit(0)
     assert new_admin not in (evidence["admin"], rotated, recovered) and len(new_admin) == 43
     assert command("./watchtower", "token", env=restored_env, capture_output=True, text=True).stdout.strip() == new_admin
 
+    restored_port = port()
+    restored_env["WATCHTOWER_PORT"] = str(restored_port)
     station_service = subprocess.Popen(["./watchtower", "start"], cwd=ROOT, env=restored_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         base = f"http://127.0.0.1:{restored_port}"
         for _ in range(120):
-            assert station_service.poll() is None
+            if station_service.poll() is not None:
+                output = station_service.communicate(timeout=5)[0].decode()
+                raise RuntimeError("restored station exited before startup: " + output)
             try:
                 urllib.request.urlopen(base + "/v1/health", timeout=2).close()
                 break
@@ -209,8 +212,9 @@ os._exit(0)
                 else:
                     assert json.load(response)["state"] == "active"
     finally:
-        station_service.terminate()
-        station_service.communicate(timeout=10)
+        if station_service.poll() is None:
+            station_service.terminate()
+            station_service.communicate(timeout=10)
 
     verify_reconciliation(station, env, orphan, evidence)
     filename = evidence["id"] + ".jpg"
