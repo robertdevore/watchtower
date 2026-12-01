@@ -256,7 +256,7 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
                 if result["accepted"] % max(1, 5 * fps) == 1:
                     try:
                         result["capture_to_live_ms"].append(live_sample(viewer, admin, directory, camera, frame, before))
-                    except (OSError, http.client.HTTPException) as error:
+                    except (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException) as error:
                         category = type(error).__name__
                         errors = result["live_transport_errors"]
                         errors[category] = errors.get(category, 0) + 1
