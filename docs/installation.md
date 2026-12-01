@@ -29,6 +29,8 @@ scripts/package-station linux amd64
 
 The archive and its SHA-256 file are written to `build/`. Use `--output-dir /absolute/workspace` to stage and write both files on another volume. The packaged native executable uses a baseline CPU target. Archive metadata is normalized for repeatable builds in the same environment from the same commit. Deployment requires the separately installed Kujo runtime, Bash, and OpenSSL. See the [bundle installation guide](station-bundle.md).
 
+For unattended operation under the station account, generate a service definition from the unpacked bundle. [Run under systemd or launchd](station-bundle.md#run-under-a-local-service-manager)
+
 ## Android camera
 
 Install JDK 17, Android SDK API 35, Build Tools 35.0.0 and Platform Tools. Install the versioned packages with the official SDK tools and set `ANDROID_HOME` to that SDK. The platform-tools `adb` command is needed for supervised USB installation. [Android SDK package setup](https://developer.android.com/tools/sdkmanager) · [ADB documentation](https://developer.android.com/tools/adb)
