@@ -140,23 +140,29 @@ func session_profile(role, label, id, expires_at) {
     }
 }
 
-func viewer_route(handler, permission) {
+func scoped_viewer_route(handler, permission, relay) {
     return func(req) {
         if header(req, "host") != host { return problem(401, "session_required") }
         let secret := bearer(req)
         if secret == "" { return problem(401, "session_required") }
         return connected(func(db, request) {
-            if authorized(request) {
+            if !relay && authorized(request) {
                 return handler(db, request, session_profile("administrator", "Local administrator", "", null))
             }
             let session := one(db, "SELECT id,label,role,expires_at FROM viewer_sessions WHERE digest=? AND expires_at>?", [sha256(secret), current_timestamp()])
             if session == null { return problem(401, "session_required") }
-            let profile := session_profile(session["role"], session["label"], session["id"], session["expires_at"])
+            mut profile := session_profile(session["role"], session["label"], session["id"], session["expires_at"])
+            if relay {
+                profile["exports"] = false
+                profile["transport"] = "relay"
+            }
             if permission != "" && profile[permission] != true { return problem(403, "permission_required") }
             return handler(db, request, profile)
         }, req, false)
     }
 }
+
+func viewer_route(handler, permission) { return scoped_viewer_route(handler, permission, false) }
 
 func current_session(db, req, session) { return json(200, session) }
 
@@ -1715,6 +1721,13 @@ server = server.route("GET", "/v1/health", func(req) {
 server = server.route("POST", "/v1/device/claim", func(req) { return connected(claim, req, true) })
 server = server.route("POST", "/v1/device/status", func(req) { return connected(status, req, false) })
 server = server.route_upload("POST", "/v1/device/frame", root + "/spool", max_frame, approve_upload, accept_frame)
+server = server.route("GET", "/_relay/v1/session", scoped_viewer_route(current_session, "", true))
+server = server.route("GET", "/_relay/v1/cameras", scoped_viewer_route(cameras, "", true))
+server = server.route("GET", "/_relay/v1/live", scoped_viewer_route(live, "", true))
+server = server.route("GET", "/_relay/v1/recordings", scoped_viewer_route(recordings, "recordings", true))
+server = server.route("GET", "/_relay/v1/recordings/frame", scoped_viewer_route(historical, "recordings", true))
+server = server.route("GET", "/_relay/v1/events", scoped_viewer_route(event_list, "recordings", true))
+server = server.route("POST", "/_relay/v1/analyst", scoped_viewer_route(ask_analyst, "recordings", true))
 server = server.route("GET", "/v1/session", viewer_route(current_session, ""))
 server = server.route("GET", "/v1/viewer-sessions", admin_route(list_sessions, false))
 server = server.route("POST", "/v1/viewer-sessions", admin_route(manage_sessions, true))

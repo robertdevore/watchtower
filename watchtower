@@ -24,6 +24,7 @@ Watchtower commands
   start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
   token                    Print the local administrator token
   rotate-admin --confirm   Replace or recover the offline administrator credential
+  relay LISTEN PEER_CIDR HTTPS_HOST CERT KEY --confirm  Start viewer-only HTTPS
   gateway-info             Print the device TLS certificate fingerprint
   adapter-enroll KIND INPUT NAME CONFIG [AUTH_FILE]  Create a pending adapter
   adapter-capabilities     List adapter capabilities and installed runtimes
@@ -112,6 +113,10 @@ HELP
     adapter)
         [[ $# == 1 ]] || { echo "Usage: ./watchtower adapter CONFIG" >&2; exit 2; }
         exec build/watchtower-native source "$1" "$WATCHTOWER_PORT"
+        ;;
+    relay)
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        exec build/watchtower-native relay "$WATCHTOWER_PORT" "$@"
         ;;
     gateway-info)
         openssl x509 -in "$WATCHTOWER_DATA/device.crt" -noout -sha256 -fingerprint

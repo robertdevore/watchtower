@@ -203,6 +203,8 @@ func main() {
 		err = clip(os.Args[2], os.Args[3])
 	case len(os.Args) == 4 && os.Args[1] == "source":
 		err = source(os.Args[2], os.Args[3])
+	case len(os.Args) >= 2 && os.Args[1] == "relay":
+		err = relayCommand(os.Args[2:])
 	case len(os.Args) == 6 && os.Args[1] == "gateway":
 		err = gateway(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 	default:

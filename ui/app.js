@@ -113,7 +113,7 @@ $('#auth').addEventListener('submit', async (event) => {
     $('#unlock').hidden = true;
     $('#signout').hidden = false;
     $('#command').hidden = false;
-    $('#connection').textContent = profile.label;
+    $('#connection').textContent = profile.label + (profile.transport === 'relay' ? ' · Relay' : '');
     for (const button of document.querySelectorAll('nav button')) {
       button.hidden = !canOpen(button.dataset.panel);
     }
