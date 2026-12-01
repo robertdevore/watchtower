@@ -49,3 +49,4 @@ The APK targets Android 35 and requires API 26 or later. The development signing
 - [Intel Mac performance benchmarks](docs/performance.md)
 - [Threat model](docs/threat-model.md)
 - [Verification and release status](docs/verification.md)
+- [Release checklist](docs/release-checklist.md)

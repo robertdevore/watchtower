@@ -13,3 +13,35 @@ Status pending operator access. Record model, Android and build versions, front/
 9. Preserve sanitized receipts, dates and verdicts for each step. Keep footage, keys, device serials and LAN addresses out of source control.
 
 Fixture receipts must be labeled synthetic.
+
+## Run receipt
+
+Record the Watchtower commit, APK SHA-256 and signature result, test date, phone model and OS version, approved test scene, and evidence location. Use a private run copy of this checklist. Status is **pending** for all scenarios until an authorized handset run supplies evidence.
+
+| ID | Observation to record |
+| --- | --- |
+| 01 | APK installs with the expected signature and application version. |
+| 02 | App opens and remains usable. |
+| 03 | Camera permission is granted for the test. |
+| 04 | Microphone stays off and no microphone prompt appears. |
+| 05 | Command generates a fresh pairing ticket. |
+| 06 | Handset pairs with the verified station TLS fingerprint. |
+| 07 | Device is registered and upload follows operator approval. |
+| 08 | Foreground capture sends fresh frames. |
+| 09 | Mac displays the matching live test scene. |
+| 10 | Selected recording mode retains new footage. |
+| 11 | The operator introduces controlled motion. |
+| 12 | Command shows a motion event at the observed time. |
+| 13 | Historical playback shows the retained scene. |
+| 14 | The event's recording reference resolves and its digest verifies. |
+| 15 | The test handset disconnects from Wi-Fi. |
+| 16 | Command retires the stale frame and reports the outage. |
+| 17 | The handset rejoins the authorized test LAN. |
+| 18 | New live capture resumes under the existing grant. |
+| 19 | The operator disconnects WAN while preserving LAN. |
+| 20 | Upload and recording continue without WAN access. |
+| 21 | Historical playback works with WAN disconnected. |
+| 22 | The operator stops the camera. |
+| 23 | Preview and subsequent upload and recording stop. |
+| 24 | Command revokes the handset credential. |
+| 25 | The prior credential is refused on a reconnect attempt. |

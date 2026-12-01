@@ -1,0 +1,34 @@
+# Watchtower release checklist
+
+Development builds are available for supervised testing. Verify the checklist against one release candidate commit and record the tool versions, fixture or device used, verdict, and an evidence path. The physical handset, legacy MDOT source audit, and published capacity remain open.
+
+## Acceptance evidence
+
+| Criterion | Evidence and release status |
+| --- | --- |
+| Kujo backend and module boundaries | Local service, isolated TLS ingress, SQLite and module behavior exercised by [station integration](../tests/integration.py). Component ownership is in the [implementation report](implementation.md). |
+| Universal camera adapter contracts | [Protocol](protocol.md) and [adapter discovery](camera-discovery.md) specify authorized enrollment and source capabilities. File ingestion and Media v1 replies have fixture coverage. Verify each advertised physical device and transport before listing it as tested. |
+| Android app and signed APK | [Android source](../apps/android-camera/) and [installation procedure](installation.md#android-camera). Fresh build and APK signatures verified. The [physical run](../specs/android-acceptance.md) requires an authorized handset. |
+| Authenticated registration and revocation | [Station integration](../tests/integration.py) covers authorization, one-use tickets, scoped grants, rotation and revocation. The physical run verifies the handset's behavior through the same boundary. |
+| Live, record and historical playback | [Station](../tests/integration.py) and [Chrome](../tests/browser.cjs) fixtures verify live JPEGs, retained footage, and synchronized review. Handset viewing and recording remain a physical gate. |
+| Motion, monitoring zones, events, findings and alerts | [Perimeter](perimeter.md), [Analyst](analyst.md) and the [Eval suite](../evals/watchtower.json) cover the deterministic paths. Review detection and calibration on real authorized scenes for each hardware claim. |
+| Diagnostics, storage settings and retention | [Operations](operations.md), [benchmark evidence](performance.md) and the restore and policy cases in [station integration](../tests/integration.py). External-volume recovery and sustained workload behavior remain release considerations. |
+| Privacy and evidence integrity | [Threat model](threat-model.md), [Perimeter](perimeter.md), and the redaction, scope and tamper cases in [station integration](../tests/integration.py). Verify the physical capture path under the intended policies. |
+| CLI and local API | [Protocol](protocol.md), `./watchtower help` and the [integration cases](../tests/integration.py). |
+| Reproducible install and automated tests | [Installation](installation.md), [Spec](../specs/watchtower.spec.yml) and [Eval](../evals/watchtower.json). Fresh source and Android development builds have been verified. Repeat against the candidate with its pinned toolchain. |
+| Compatibility and offline operation | [Compatibility](operations.md#compatibility), [verification](verification.md) and [physical WAN-off procedure](../specs/android-acceptance.md). Fixture operation is local. Physical LAN-only proof is pending. |
+| Existing command center reuse | [Baseline audit](audit.md) records the searches and pending MDOT source. The exact existing checkout is required for the source and licensing review. |
+| Optional integrations | [Relay](relay.md), [exchange](exchange.md), [workflows](workflows.md) and [Cartographer](cartographer.md) have scoped fixtures. Deploy and exercise the optional paths that the candidate advertises. |
+
+## Candidate verification
+
+- [ ] Record the exact commit, installed Kujo version, toolchain, platform, and the development or production signing identity.
+- [ ] From a fresh source snapshot, run station preflight, native build, initialization, launch and doctor. Rebuild the APK from the documented SDK and verify its signature and SHA-256 digest.
+- [ ] Run the native tests and vet, strict Kujo Spec, the full Eval suite with checksum verification, and Chrome integration. Preserve command output and report artifacts without frame images, private addresses, or credentials.
+- [ ] Verify fresh backup, restore to a new location, storage reconciliation, accepted migration and rollback. Verify the candidate against supported filesystems and permission boundaries.
+- [ ] Run the authorized physical Android checklist, including microphone, Wi-Fi interruption, WAN-off playback and token revocation. Preserve the private sanitized receipt.
+- [ ] Compare sustained latency, capture slots, storage and recovery against the candidate's declared workload. Restrict capacity claims to verified scenarios.
+- [ ] Complete the legacy MDOT source and license review, supported camera and platform checks, and security and privacy review for the intended distribution.
+- [ ] Review dependency notices, the exact FFmpeg distribution configuration where applicable, model terms, and production signing custody. Publish the reviewed notes, installer instructions, compatibility matrix and artifact digests only after operator authorization.
+
+Use the [verification report](verification.md) for dated evidence and outstanding release conditions.
