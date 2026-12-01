@@ -27,3 +27,14 @@ Physical V4L2 cameras, removable-media interruption and recovery, Linux motion a
 The verified Linux ARM64 bundle from `8ce7b38b47e8` ran the ARM64 native adapter and Kujo 1.10.0 under QEMU user-mode emulation. The container used an x86-64 Linux kernel, shell, and Python harness, with the Ubuntu Base 24.04.5 ARM64 libraries for Kujo. Both release archives matched upstream checksums. The container used loopback networking and had no Go, FFmpeg, or ffprobe on the runtime PATH. [Ubuntu Base release files](https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/) · [Kujo 1.10.0 release](https://github.com/kujolang/kujo/releases/tag/v1.10.0)
 
 The same core acceptance fixture passed through TLS capture and backup, restore, and playback. Its normalized JPEG SHA-256 matched the x86-64 result above. Physical ARM deployment and performance await hardware.
+
+## Linux bundles with Citadel clip exchange
+
+Both Linux station archives from candidate `cd094b3c0170` matched the [candidate checksums](release-candidates/cd094b3c0170/SHA256SUMS) and passed the core install fixture on December 1, 2026. Both tests used Kujo 1.10.0 from upstream archives verified against their published SHA-256 digests.
+
+| Station bundle | Runtime environment |
+| --- | --- |
+| Linux x86-64 | Debian 12 container on Linux 6.8.0-117-generic x86-64. Dynamic dependencies of the bundled native adapter resolved. |
+| Linux ARM64 | Same x86-64 container, with QEMU 8.2.2 executing the ARM64 adapter and Kujo against Ubuntu Base 24.04.5 ARM64 libraries. The Ubuntu Base archive matched its published SHA-256 digest. |
+
+Both containers ran under UID 65534 with a read-only root filesystem, writable tmpfs, and loopback-only networking. FFmpeg and ffprobe were absent. Each fixture passed station preflight, snapshot and MJPEG probes, Command page delivery, doctor, TLS camera enrollment, continuous recording, live and historical JPEG playback, and offline backup, restore, and playback. The two playback digests matched each other and the earlier macOS result above. Physical Linux deployment and sustained-workload performance remain open.
