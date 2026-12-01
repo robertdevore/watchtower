@@ -38,12 +38,12 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
 | Synthetic demonstration | The generated station exposed two labeled fixture cameras, both property placements, recorded motion, an alert and a verified evidence frame. The isolated model and intelligence fixtures passed. |
 | Source installation | Fresh source preflight, Go build from cached dependencies, local startup and doctor passed. The indexed-repair build cross-compiled for Linux amd64. The Android toolchain also rebuilt and verified a signed development APK. |
-| Android package | Camera capability selection tests passed on JDK 17. The APK was built, aligned and verified with APK Signature Schemes v2 and v3. Manifest permissions are Camera and Internet. Build artifact is `build/watchtower-camera.apk`. |
+| Android package | Camera capability selection tests passed on JDK 17. The raw APK and the APK extracted from the sideload ZIP matched byte-for-byte and passed alignment, v2/v3 signature, package identity, and manifest permission checks. The verifier rejected an altered DEX payload, an incorrect APK digest, and an incorrect signer fingerprint. Artifacts are `build/watchtower-camera.apk` and `build/watchtower-camera-sideload.zip`. |
 | Physical Android | Pending. ADB with verified Platform Tools listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
 | Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed all fourteen synthetic and procedure checks. Its artifact manifest verified eight SHA-256 checksums. |
 
-The development APK SHA-256 for this build is `8d865e82c9363f4c9094d9495fc991a4c1d13e7e3c2cec40fdfc118ecec214db`. A rebuild may use a different development signing key or zip timestamps.
+The verified development artifacts were built on December 1, 2026, from the source packaged at `50f00f9`. The APK SHA-256 is `08e9a071a2af96860f776b59944209b8414be63969bb023484ca36bd58cbbd40`. The ZIP SHA-256 is `aacda7e5405f90b3467ab22e0e5f6146d92847d9ff2896d22169cb71225f86bf`. The public development signer certificate SHA-256 is `88932d21b65d493de057431662244ae5f4b1edbe1ecede0363165c0e647e3861`. A rebuild may use a different development signing key or archive timestamps.
 
 ## Measurements
 
