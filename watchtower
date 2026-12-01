@@ -9,7 +9,7 @@ if [[ "$WATCHTOWER_DATA" != /* || ! "$WATCHTOWER_PORT" =~ ^[1-9][0-9]{3,4}$ ]] |
     echo 'Set an absolute WATCHTOWER_DATA and a port from 1000 to 65535.' >&2
     exit 2
 fi
-if [[ -L "$WATCHTOWER_DATA" || -L "$WATCHTOWER_DATA/spool" || -L "$WATCHTOWER_DATA/media" || -L "$WATCHTOWER_DATA/admin.token" || -L "$WATCHTOWER_DATA/state.sqlite" ]]; then
+if [[ -L "$WATCHTOWER_DATA" || -L "$WATCHTOWER_DATA/spool" || -L "$WATCHTOWER_DATA/media" || -L "$WATCHTOWER_DATA/.media-volume" || -L "$WATCHTOWER_DATA/admin.token" || -L "$WATCHTOWER_DATA/state.sqlite" ]]; then
     echo 'Watchtower state paths must not be symbolic links.' >&2
     exit 2
 fi
@@ -60,6 +60,7 @@ Watchtower commands
   model-remove SHA256 --confirm  Remove a detector from an offline station
   maintain                 Run retention and check for camera outages
   storage-check            Validate the offline database and recording index
+  storage-bind --confirm   Bind the current private media directory while offline
   backup create DIRECTORY  Snapshot the offline station to a new directory
   backup verify DIRECTORY  Validate a backup database and file digests
   backup restore DIRECTORY DESTINATION  Restore into a new station directory
@@ -188,6 +189,11 @@ HELP
         fi
         echo 'Use watchtower help for offline model management syntax.' >&2
         exit 2
+        ;;
+    storage-bind)
+        [[ $# == 1 && $1 == --confirm ]] || { echo 'Use watchtower storage-bind --confirm with the intended media volume mounted.' >&2; exit 2; }
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        exec build/watchtower-native bind-media "$runtime" "$WATCHTOWER_DATA"
         ;;
     storage-check|backup)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }

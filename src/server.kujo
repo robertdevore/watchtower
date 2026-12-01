@@ -17,6 +17,14 @@ let port := to_int(env("WATCHTOWER_PORT"))
 let host := "127.0.0.1:" + to_string(port)
 let admin := admin_credential(root)
 let capture_key := env("WATCHTOWER_CAPTURE_KEY")
+let media_root := root + "/media"
+let binding_path := root + "/.media-volume"
+mut media_identity := ""
+if file_exists(binding_path) {
+    let identity := read_binary_file_beneath(root, ".media-volume", 64)
+    if !regex_match(utf8_decode(identity), "^[a-f0-9]{64}$") { throw("invalid recording volume binding") }
+    media_identity = sha256(identity)
+}
 let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
@@ -115,10 +123,7 @@ func connected(handler, req, writes) {
     try {
         if writes { db_begin_immediate(db) }
         let result := handler(db, req)
-        if writes {
-            db_commit(db)
-            try { purge_media(db) } except error {}
-        }
+        if writes { db_commit(db) }
         db_close(db)
         return result
     } except error {
@@ -466,9 +471,19 @@ func int_header(req, key, fallback, lo, hi) {
 
 func settings(db) { return one(db, "SELECT retention_hours,quota_bytes,motion_enabled,object_enabled,object_model,object_interval_ms,object_confidence_percent FROM settings WHERE id=1", []) }
 
+func media_online() {
+    try {
+        let info := io_file_metadata(media_root)
+        if !info["is_dir"] || info["mode"] != 448 { return false }
+        if media_identity == "" { return !file_exists(media_root + "/.watchtower-volume") }
+        return sha256(read_binary_file_beneath(media_root, ".watchtower-volume", 64)) == media_identity
+    } except error { return false }
+}
+
 func expire(db, now, limits, reserve) {
     let retained_cutoff := now - limits["retention_hours"] * 3600000
     mut bytes := stored_bytes(db)
+    if !media_online() { return bytes + reserve <= limits["quota_bytes"] }
     let candidates := retention_candidates(db, now - 15000, retained_cutoff, bytes + reserve > limits["quota_bytes"])
     mut removed := 0
     for frame in candidates {
@@ -488,13 +503,15 @@ func expire(db, now, limits, reserve) {
 
 func purge_media(db) {
     let queued := db_query(db, "SELECT id FROM media_purge ORDER BY queued_at LIMIT 256", [])
-    for frame in queued {
-        let path := root + "/media/" + frame["id"] + ".jpg"
-        try {
-            if !file_exists(path) || delete_file(path) == true {
-                db_execute(db, "DELETE FROM media_purge WHERE id=?", [frame["id"]])
-            }
-        } except error {}
+    if len(queued) == 0 { return }
+    mut ids := []
+    for frame in queued { ids = push(ids, frame["id"]) }
+    let result := spawn_process(["build/watchtower-native", "purge-media", root],
+        {"stdin":to_json(ids),"timeout_ms":2000,"max_output_bytes":8192,"inherit_env":false})
+    if result.success && !result.stdout_truncated {
+        for id in parse_json(result.stdout) {
+            if contains(ids,id) { db_execute(db, "DELETE FROM media_purge WHERE id=?", [id]) }
+        }
     }
 }
 
@@ -504,10 +521,16 @@ func recording_event(db, camera, at, frame_id, kind, detail) {
     return id
 }
 
-func publish_frame(path, jpg) {
+func publish_frame(id, jpg) {
+    if media_identity != "" {
+        let result := spawn_process(["build/watchtower-native", "publish-media", root, id],
+            {"stdin":jpg,"timeout_ms":2000,"max_output_bytes":512,"inherit_env":false})
+        return result.success
+    }
+    if !media_online() { return false }
     try {
-        let saved := io_write_private_file(path, jpg, 384)
-        return true
+        let saved := io_write_private_file(media_root + "/" + id + ".jpg", jpg, 384)
+        return media_online()
     } except error { return false }
 }
 
@@ -740,12 +763,7 @@ func frame(db, req, prepared) {
         else { inference = infer(analysis, zones, masks["analytics"], selected_detector, limits["object_confidence_percent"]) }
         inference_elapsed = max(0,current_timestamp()-inference_started)
     }
-    if !expire(db, commit_at, limits, jpg_size) {
-        report_quota(db, now, false, limits)
-        return problem(507, "media_quota_full")
-    }
     let id := identifier()
-    let path := root + "/media/" + id + ".jpg"
     mut recorded := 0
     let mode := row["mode"]
     let calendar := recording_calendar(db, row["id"], commit_at, mode == "scheduled")
@@ -753,11 +771,22 @@ func frame(db, req, prepared) {
     let reactive := retention_window(zones, mode, motion["confirmed"], inference["objects"], zone_field(prior, "retention", {}),
         now, limits["motion_enabled"] == 1, selected_detector != null && limits["object_enabled"] == 1, calendar["paused"])
     if !calendar["paused"] && (mode == "continuous" || (mode == "scheduled" && scheduled) || reactive["retain"]) { recorded = 1 }
-    if !publish_frame(path, jpg) {
+    db_execute(db, "SAVEPOINT frame_retention", [])
+    let online := media_online()
+    if online && !expire(db, commit_at, limits, jpg_size) {
+        db_execute(db, "ROLLBACK TO frame_retention", [])
+        db_execute(db, "RELEASE frame_retention", [])
+        report_quota(db, now, false, limits)
+        return problem(507, "media_quota_full")
+    }
+    if !online || !publish_frame(id, jpg) {
+        db_execute(db, "ROLLBACK TO frame_retention", [])
+        db_execute(db, "RELEASE frame_retention", [])
         signal_alert(db, "storage", null, "write", now, null, {"reason": "frame_write_failed"})
         if recorded == 1 { signal_alert(db, "recording_failure", row["id"], "write", now, null, {"reason": "frame_write_failed"}) }
         return problem(507, "frame_write_failed")
     }
+    db_execute(db, "RELEASE frame_retention", [])
     let digest := sha256(jpg)
     mut buffer_mode := ""
     if reactive["eligible"] { buffer_mode = mode }
@@ -806,6 +835,7 @@ func gateway_commit(req) {
 }
 
 func jpeg(id, digest) {
+    if !media_online() { return problem(503, "media_volume_unavailable") }
     let path := root + "/media/" + id + ".jpg"
     if !file_exists(path) { return problem(404, "footage_unavailable") }
     let data := read_binary_file_beneath(root + "/media", id + ".jpg", max_frame)
@@ -887,6 +917,7 @@ func evidence(db, req, session) {
     if !valid_id(id) { return problem(400, "invalid_frame") }
     let frame := viewer_frame(db, id, session["id"])
     if frame == null { return problem(404, "recording_unavailable") }
+    if !media_online() { return problem(503, "media_volume_unavailable") }
     if !file_exists(root + "/media/" + id + ".jpg") { return problem(410, "evidence_file_missing") }
     let file := sha256_file_beneath(root + "/media", id + ".jpg", max_frame)
     return json(200, {"schema": "watchtower.evidence/v1", "kind": "normalized_jpeg", "frame": frame, "verified": (file["sha256"] == frame["digest"] && file["bytes"] == frame["bytes"])})
@@ -1144,6 +1175,7 @@ func diagnostics(db, req) {
         "schema": "watchtower.diagnostics/v1",
         "settings": settings(db),
         "media_bytes": stored_bytes(db),
+        "media_available": media_online(),
         "pending_media_removals": one(db, "SELECT count(*) AS count FROM media_purge", [])["count"],
         "recorded_frames": one(db, "SELECT count(*) AS count FROM frames WHERE recorded=1", [])["count"],
         "unread_alerts": unread_alerts(db),
@@ -1189,7 +1221,7 @@ func storage(db, req) {
     let within_quota := expire(db, at, limits, 0)
     report_quota(db, at, within_quota, limits)
     audit(db, null, "storage_policy_applied")
-    return json(200, {"settings": settings(db), "media_bytes": stored_bytes(db), "within_quota": within_quota})
+    return json(200, {"settings": settings(db), "media_bytes": stored_bytes(db), "media_available": media_online(), "within_quota": within_quota})
 }
 
 func property_floor_metadata(db, id) {
@@ -1773,6 +1805,18 @@ func maintain(db, req) {
     return json(200, {"newly_stale_cameras": newly_stale, "within_quota": within})
 }
 
+func maintenance_route(req) {
+    if !authorized(req) { return problem(401, "administrator_required") }
+    let result := connected(maintain, req, true)
+    try {
+        connected(func(db, request) {
+            purge_media(db)
+            return null
+        }, req, false)
+    } except error {}
+    return result
+}
+
 func modules(db, req) {
     return json(200, {"schema": "watchtower.modules/v1", "modules": [
         {"name": "Camera Connect", "state": "running", "essential": true},
@@ -1867,6 +1911,6 @@ server = server.route("POST", "/v1/workflows", admin_route(save_workflow, true))
 server = server.route("GET", "/v1/workflow-runs", admin_route(workflow_history, false))
 server = server.route("POST", "/v1/workflow-maintenance", admin_route(run_due_workflows, true))
 server = server.route("POST", "/v1/backup-workflow-maintenance", admin_route(run_due_backup, false))
-server = server.route("POST", "/v1/maintenance", admin_route(maintain, true))
+server = server.route("POST", "/v1/maintenance", maintenance_route)
 server = server.route("GET", "/v1/modules", admin_route(modules, false))
 server.listen()

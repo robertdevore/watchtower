@@ -181,7 +181,7 @@ func traverseDirectory(path string, visit func(os.DirEntry)) error {
 
 // walkMedia compares the database index against the volume. Copy and verify
 // modes abort on any changed or missing referenced image.
-func walkMedia(ctx context.Context, runtime, action, database, media, target string, allowExtras bool, maxBytes int64) (storageReport, error) {
+func walkMedia(ctx context.Context, runtime, action, database, media, target string, allowExtras bool, maxBytes int64, bound bool) (storageReport, error) {
 	report := storageReport{Sample: []string{}}
 	if err := privateDirectory(media); err != nil {
 		return report, err
@@ -244,6 +244,9 @@ func walkMedia(ctx context.Context, runtime, action, database, media, target str
 	}
 	var count int64
 	err = traverseDirectory(media, func(entry os.DirEntry) {
+		if station && bound && entry.Name() == mediaMarkerName {
+			return
+		}
 		count++
 		if station {
 			name := entry.Name()
@@ -339,7 +342,7 @@ func readBackup(runtime, root, stage string) (storageReport, error) {
 	if err := verifyCredentials(databaseRoot, manifest.Files); err != nil {
 		return storageReport{}, err
 	}
-	return walkMedia(context.Background(), runtime, "backup-index", filepath.Join(databaseRoot, databaseName), filepath.Join(root, "media"), target, false, 0)
+	return walkMedia(context.Background(), runtime, "backup-index", filepath.Join(databaseRoot, databaseName), filepath.Join(root, "media"), target, false, 0, false)
 }
 
 func stageBackup(source, destination string) (string, error) {
@@ -400,6 +403,9 @@ func stationDatabase(root string) (string, error) {
 }
 
 func createBackup(ctx context.Context, runtime, root, stage string, maxBytes int64) (storageReport, error) {
+	if _, err := validateMedia(root); err != nil {
+		return storageReport{}, err
+	}
 	database, err := stationDatabase(root)
 	if err != nil {
 		return storageReport{}, err
@@ -444,8 +450,11 @@ func createBackup(ctx context.Context, runtime, root, stage string, maxBytes int
 			return storageReport{}, errors.New("scheduled backup database byte limit exceeded")
 		}
 	}
-	report, err := walkMedia(ctx, runtime, "backup-index", snapshot, filepath.Join(root, "media"), filepath.Join(stage, "media"), true, mediaLimit)
+	report, err := walkMedia(ctx, runtime, "backup-index", snapshot, filepath.Join(root, "media"), filepath.Join(stage, "media"), true, mediaLimit, false)
 	if err != nil {
+		return report, err
+	}
+	if _, err := validateMedia(root); err != nil {
 		return report, err
 	}
 	encoded, err := json.Marshal(manifest)
@@ -521,12 +530,19 @@ func backupCommand(runtime, action, root, destination string) error {
 		defer lock.Close()
 	}
 	if action == "audit" {
+		expected, err := validateMedia(root)
+		if err != nil {
+			return err
+		}
 		database, err := stationDatabase(root)
 		if err != nil {
 			return err
 		}
-		report, err := walkMedia(context.Background(), runtime, "station-index", database, filepath.Join(root, "media"), "", false, 0)
+		report, err := walkMedia(context.Background(), runtime, "station-index", database, filepath.Join(root, "media"), "", false, 0, expected != "")
 		if err != nil {
+			return err
+		}
+		if _, err := validateMedia(root); err != nil {
 			return err
 		}
 		healthy := report.Missing == 0 && report.Changed == 0 && report.Unindexed == 0 && report.Unknown == 0

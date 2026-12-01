@@ -207,6 +207,12 @@ func main() {
 		err = floorPlan(os.Stdin)
 	case len(os.Args) == 6 && os.Args[1] == "backup":
 		err = backupCommand(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
+	case len(os.Args) == 4 && os.Args[1] == "bind-media":
+		err = bindMedia(os.Args[2], os.Args[3])
+	case len(os.Args) == 3 && os.Args[1] == "purge-media":
+		err = purgeRecordingBatch(os.Args[2], os.Stdin, os.Stdout)
+	case len(os.Args) == 4 && os.Args[1] == "publish-media":
+		err = publishVolumeFrame(os.Args[2], os.Args[3], os.Stdin)
 	case len(os.Args) >= 5 && os.Args[1] == "lock-station":
 		err = runStation(os.Args[2], os.Args[3:])
 	case len(os.Args) == 4 && os.Args[1] == "jpeg":

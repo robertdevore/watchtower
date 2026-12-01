@@ -555,6 +555,7 @@ async function storage(id) {
   heading('Storage & diagnostics');
   const [data, detector] = await Promise.all([request('diagnostics'), request('detectors')]);
   if (!current(id)) return;
+  if (data.media_available === false) workspace.append(element('p', 'Recording volume unavailable. Reconnect it to resume recording and retention.', 'metrics'));
   workspace.append(element('p', data.media_bytes.toLocaleString() + ' bytes of media · ' + data.recorded_frames + ' recorded frames · ' + data.unacknowledged_events + ' unacknowledged events', 'metrics'));
   const config = element('section', undefined, 'setting');
   const hours = input(config, 'Retention hours', data.settings.retention_hours);
@@ -601,7 +602,8 @@ async function storage(id) {
   config.append(action('Apply storage policy', async () => {
     const result = await request('storage', {retention_hours: Number(hours.value), quota_bytes: Number(quota.value), motion_enabled: Number(motion.checked), object_enabled: Number(objects.checked), object_model: selected.value, object_interval_ms: Number(interval.value), object_confidence_percent: Number(confidence.value)});
     await openPanel('storage');
-    if (!result.within_quota) message('Protected footage prevents reaching the quota.');
+    if (result.media_available === false) message('Storage policy saved. Reconnect the recording volume to apply retention.');
+    else if (!result.within_quota) message('Protected footage prevents reaching the quota.');
   }));
   const counts = element('ul');
   for (const cameras of data.camera_states) counts.append(element('li', cameras.source + ' · ' + cameras.state + ' · ' + cameras.count));
