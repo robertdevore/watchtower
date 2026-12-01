@@ -36,6 +36,8 @@ Synthetic fixtures verify AVC (H.264) and HEVC (H.265) decoding and historical J
 
 The running adapter retries interrupted connections. During an outage, live viewing becomes unavailable after its freshness window, while retained recordings remain playable. When the camera returns, the adapter can resume recording under the existing enrollment.
 
+Live adapters can also start before the Watchtower station is ready. They retry a transport failure, HTTP 429 or a server error with delays from one to eight seconds. The adapter waits for the station to confirm an active enrollment before opening the camera feed. Revoked, pending or rejected credentials stop the adapter. Finite file imports report a startup failure immediately.
+
 ### Inspect an RTSP stream description
 
 Run `./watchtower rtsp-describe "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm` for a camera you are authorized to inspect. Omit the auth file for anonymous metadata. The command sends RTSP DESCRIBE to the selected private IP and returns declared track kinds and codec names. It refuses redirects and ignores track control addresses. To test decoding on the same endpoint, use `./watchtower adapter-probe rtsp "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm`.

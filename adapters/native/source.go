@@ -47,18 +47,18 @@ func source(path, core string) error {
 		return errors.New("source configuration is invalid")
 	}
 	isHTTP := config.Kind == "snapshot" || config.Kind == "mjpeg"
+	var cameraClient *http.Client
 	var args []string
 	var rtsp rtspSource
-	if config.Kind == "rtsp" {
+	if isHTTP {
+		cameraClient, err = cameraHTTPClient(config.Input, config.AuthFile)
+	} else if config.Kind == "rtsp" {
 		rtsp, err = newRTSPSource(config)
-		if err != nil {
-			return err
-		}
-	} else if !isHTTP {
+	} else {
 		args, err = config.ffmpegArgs()
-		if err != nil {
-			return err
-		}
+	}
+	if err != nil {
+		return err
 	}
 	port, err := strconv.Atoi(core)
 	if err != nil || port < 1000 || port > 65535 {
@@ -69,7 +69,7 @@ func source(path, core string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	seq, err := initialSequence(ctx, client, base, config.Credential)
+	seq, err := initialSequence(ctx, client, base, config.Credential, config.Kind != "file")
 	if err != nil {
 		return err
 	}
@@ -118,13 +118,6 @@ func source(path, core string) error {
 		}
 	}
 
-	var cameraClient *http.Client
-	if isHTTP {
-		cameraClient, err = cameraHTTPClient(config.Input, config.AuthFile)
-		if err != nil {
-			return err
-		}
-	}
 	delay := time.Second
 	var delivered int
 	for ctx.Err() == nil {
@@ -172,6 +165,7 @@ func source(path, core string) error {
 }
 
 var errDeviceUnavailable = errors.New("camera credential revoked, disabled or reused")
+var errSourceCoreUnavailable = errors.New("could not connect to the Watchtower core")
 
 func validCredential(value string) bool { return validEncodedID(value, 43) }
 
@@ -202,9 +196,23 @@ func (status sourceStatus) confirmed(sequence, capturedAt int64) bool {
 		receipt.Sequence == sequence && receipt.CapturedAt == capturedAt
 }
 
-func initialSequence(ctx context.Context, client *http.Client, base, credential string) (int64, error) {
-	reply, err := readSourceStatus(ctx, client, base, credential)
-	return reply.Sequence, err
+func initialSequence(ctx context.Context, client *http.Client, base, credential string, retry bool) (int64, error) {
+	delay := time.Second
+	for {
+		reply, err := readSourceStatus(ctx, client, base, credential)
+		if !retry || !errors.Is(err, errSourceCoreUnavailable) {
+			return reply.Sequence, err
+		}
+		fmt.Fprintln(os.Stderr, err)
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(delay):
+		}
+		if delay < 8*time.Second {
+			delay *= 2
+		}
+	}
 }
 
 func readSourceStatus(ctx context.Context, client *http.Client, base, credential string) (sourceStatus, error) {
@@ -217,11 +225,17 @@ func readSourceStatus(ctx context.Context, client *http.Client, base, credential
 	req.Header.Set("Authorization", "Bearer "+credential)
 	res, err := client.Do(req)
 	if err != nil {
-		return reply, errors.New("could not connect to the Watchtower core")
+		if ctx.Err() != nil {
+			return reply, ctx.Err()
+		}
+		return reply, errSourceCoreUnavailable
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
 		return reply, errDeviceUnavailable
+	}
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
+		return reply, errSourceCoreUnavailable
 	}
 	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 8192)).Decode(&reply) != nil {
 		return reply, errors.New("could not read Watchtower camera status")

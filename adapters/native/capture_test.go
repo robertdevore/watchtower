@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestWarmBuiltinVisionRequiresDetectorCapability(t *testing.T) {
@@ -116,5 +119,50 @@ func TestSourceStatusConfirmsOnlyExactUpload(t *testing.T) {
 	reply.LastUpload = nil
 	if reply.confirmed(41, 1001) {
 		t.Fatal("a sequence without a receipt is insufficient")
+	}
+}
+
+func TestLiveSourceWaitsForStartingCore(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		io.WriteString(w, `{"state":"active","sequence":41}`)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	sequence, err := initialSequence(ctx, server.Client(), server.URL+"/", "fixture", true)
+	if err != nil || sequence != 41 || requests.Load() != 2 {
+		t.Fatalf("initial sequence = %d, requests = %d, error = %v", sequence, requests.Load(), err)
+	}
+}
+
+func TestSourceStartupDoesNotRetryDeniedOrFiniteInputs(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		status int
+		retry  bool
+		want   error
+	}{
+		{"denied live source", http.StatusUnauthorized, true, errDeviceUnavailable},
+		{"temporarily unavailable finite source", http.StatusServiceUnavailable, false, errSourceCoreUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(test.status)
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, err := initialSequence(ctx, server.Client(), server.URL+"/", "fixture", test.retry)
+			if !errors.Is(err, test.want) || requests.Load() != 1 {
+				t.Fatalf("requests = %d, error = %v, want %v", requests.Load(), err, test.want)
+			}
+		})
 	}
 }
