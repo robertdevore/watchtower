@@ -36,6 +36,12 @@ To exercise an unpacked bundle with the fixture, run the following from a source
 python3 tests/core_install.py /absolute/synthetic.jpg --bundle /absolute/unpacked-station
 ```
 
+## Backup recovery candidate runtime
+
+The x86-64 Ubuntu 24.04 guest verified the exact station archives from `7f2aead92d7d` and `fd6faa561c67` with Kujo 1.10.0. An upgrade opened the same schema 14 station and preserved the existing camera credential, sequence and recorded JPEG. The replacement recorded a second frame over TLS. The prior bundle restored its verified backup into a new directory, where history contained the original frame. This check covers a same-schema upgrade.
+
+The `fd6faa561c67` Linux ARM64 archive passed a clean core test with Kujo 1.10.0 and Ubuntu Base 24.04.5 ARM64 libraries under QEMU 7.0.0, on an x86-64 guest as UID 65534 with loopback-only networking. The initial parallel run exceeded the fixture's readiness deadline. A standalone retry passed with the same 15-second deadline and produced the same normalized fixture digest as x86-64. [Candidate checksums](release-candidates/fd6faa561c67/SHA256SUMS)
+
 ## Linux bundles with Citadel clip exchange
 
 Both Linux station archives from candidate `cd094b3c0170` matched the [candidate checksums](release-candidates/cd094b3c0170/SHA256SUMS) and passed the core install fixture on December 1, 2026. Both tests used Kujo 1.10.0 from upstream archives verified against their published SHA-256 digests.
