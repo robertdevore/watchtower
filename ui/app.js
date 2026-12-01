@@ -131,7 +131,9 @@ $('#auth').addEventListener('submit', async (event) => {
       void refreshAlertCount();
       alertTimer = setInterval(refreshAlertCount, 10000);
     }
+    const initialGeneration = generation;
     await loadWorkspaceOptions();
+    if (!current(initialGeneration)) return;
     await openPanel('live');
     if (profile && panel === 'live') $('#navigation button[data-panel="live"]').focus({preventScroll: true});
   } catch (error) { signOut(error.message); }

@@ -212,10 +212,24 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
 
     await page.getByRole('button', {name: 'Sign out'}).click();
     await page.getByRole('heading', {name: 'Unlock Command'}).waitFor();
+    let releaseLayouts;
+    const layoutsPending = new Promise(resolve => { releaseLayouts = resolve; });
+    await page.route('**/v1/command/layouts', async route => {
+      await layoutsPending;
+      await route.continue();
+    }, {times: 1});
     await page.getByLabel('Access token').fill(process.env.WATCHTOWER_TEST_TOKEN);
     await page.getByRole('button', {name: 'Unlock'}).click();
     await page.getByRole('button', {name: 'Viewer sessions'}).click();
-    await page.getByLabel('Session label').fill('Browser reviewer');
+    const sessionLabel = page.getByLabel('Session label');
+    try {
+      await sessionLabel.fill('Browser reviewer');
+    } finally {
+      releaseLayouts();
+    }
+    await page.getByLabel('Workspace layout').waitFor();
+    assert.equal(await page.getByRole('button', {name: 'Viewer sessions', pressed: true}).count(), 1);
+    assert.equal(await sessionLabel.inputValue(), 'Browser reviewer');
     await page.getByLabel('Permission').selectOption('review');
     await page.getByRole('checkbox', {name: 'Synthetic evaluation'}).check();
     await page.getByRole('button', {name: 'Create viewer session'}).click();
