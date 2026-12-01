@@ -1,5 +1,6 @@
 """Watchtower loopback and TLS integration using generated JPEGs."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import base64
 import hashlib
 import http.client
@@ -821,7 +822,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
     time.sleep(.2)
     reconciler = runpy.run_path(str(ROOT / "scripts/benchmark-station"))["reconcile_upload"]
-    with http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=4) as abandoned:
+    with closing(http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=4)) as abandoned:
         abandoned.request("POST", "/v1/device/frame", black, {
             "Authorization": "Bearer " + key, "Content-Type": "image/jpeg",
             "X-Watchtower-Sequence": str(sequence), "X-Watchtower-Captured-At": str(captured_at),
