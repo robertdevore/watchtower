@@ -233,7 +233,7 @@ HELP
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
         build/watchtower-native recover-spool "$WATCHTOWER_DATA/spool"
         options=(run --isolated-imports --scheduler-no-timeout --untrusted --allow-net-server --allow-database --allow-env-read --allow-clock --allow-random --allow-fs-read --allow-fs-write --allow-fs-delete --allow-process-exec)
-        unset WATCHTOWER_CAPTURE_KEY
+        unset WATCHTOWER_CAPTURE_KEY WATCHTOWER_GATEWAY_SOCKET
         if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
             if [[ "${WATCHTOWER_FRAME_WORKERS:-0}" != 0 ]]; then
                 WATCHTOWER_CAPTURE_KEY=$(openssl rand -hex 32)
@@ -254,6 +254,7 @@ HELP
             fi
         fi
         children=()
+        gateway_health_dir=""
         shutdown() {
             local child attempt
             for child in "${children[@]}"; do kill -TERM "$child" 2>/dev/null || true; done
@@ -269,16 +270,23 @@ HELP
                 kill -KILL "$child" 2>/dev/null || true
                 wait "$child" 2>/dev/null || true
             done
+            if [[ -n "$gateway_health_dir" ]]; then
+                unlink "$gateway_health_dir/health.sock" 2>/dev/null || true
+                rmdir "$gateway_health_dir" 2>/dev/null || true
+            fi
         }
         trap shutdown EXIT
         trap 'exit 0' INT TERM
+        if [[ -n "${WATCHTOWER_LAN:-}" ]] && gateway_health_dir=$(mktemp -d /tmp/watchtower-gateway.XXXXXXXX); then
+            export WATCHTOWER_GATEWAY_SOCKET="$gateway_health_dir/health.sock"
+        fi
         "$runtime" "${options[@]}" src/server.kujo &
         children+=("$!")
         if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
             build/watchtower-native gateway "$WATCHTOWER_LAN" "127.0.0.1:$WATCHTOWER_PORT" "$cert" "$key" &
             children+=("$!")
         fi
-        unset WATCHTOWER_CAPTURE_KEY
+        unset WATCHTOWER_CAPTURE_KEY WATCHTOWER_GATEWAY_SOCKET
         (
             # This client may sleep after shutdown. Only the station owns the lock.
             builtin eval "exec ${WATCHTOWER_LOCK_FD}>&-"

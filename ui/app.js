@@ -569,6 +569,18 @@ async function storage(id) {
     'Station CPU since start · ' + usage.average_cpu_percent_one_core.toLocaleString() + '% of one core', 'metrics'));
   if (usage?.peak_rss_bytes != null) workspace.append(element('p',
     'Station peak resident memory · ' + formatBytes(usage.peak_rss_bytes), 'metrics'));
+  const gateway = data.gateway;
+  if (gateway?.state === 'online') {
+    const ingress = gateway.ingress;
+    workspace.append(element('p', 'LAN gateway · ' + ingress.in_flight + '/' + ingress.capacity + ' active requests · ' +
+      ingress.busy_responses + ' busy responses · ' + gateway.upstream_errors + ' upstream errors', 'metrics'));
+    const workers = gateway.vision_workers;
+    workspace.append(element('p', workers ? 'Native Vision workers · ' + workers.in_flight + '/' +
+      workers.capacity + ' active · ' + workers.busy_responses + ' busy responses · ' +
+      workers.sampled + ' samples · ' + workers.failed + ' failed samples' : 'Native Vision workers disabled.', 'metrics'));
+  } else if (gateway?.state === 'unavailable') {
+    workspace.append(element('p', 'LAN gateway diagnostics unavailable.', 'metrics'));
+  }
   workspace.append(element('p', data.media_bytes.toLocaleString() + ' bytes of media · ' + data.recorded_frames + ' recorded frames · ' + data.unacknowledged_events + ' unacknowledged events', 'metrics'));
   const config = element('section', undefined, 'setting');
   const hours = input(config, 'Retention hours', data.settings.retention_hours);

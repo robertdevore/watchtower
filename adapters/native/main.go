@@ -146,6 +146,7 @@ func gateway(bind, upstream, cert, key string) error {
 	if err != nil {
 		return err
 	}
+	counters := &gatewayCounters{slots: make(chan struct{}, 8)}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.SetURL(target)
@@ -153,10 +154,10 @@ func gateway(bind, upstream, cert, key string) error {
 		},
 		Transport: transport,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			counters.upstream.Add(1)
 			http.Error(w, "Camera service unavailable", http.StatusBadGateway)
 		},
 	}
-	slots := make(chan struct{}, 8)
 	server := &http.Server{
 		Addr:              bind,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
@@ -173,9 +174,10 @@ func gateway(bind, upstream, cert, key string) error {
 				return
 			}
 			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
+			case counters.slots <- struct{}{}:
+				defer func() { <-counters.slots }()
 			default:
+				counters.busy.Add(1)
 				http.Error(w, "Camera service busy", http.StatusTooManyRequests)
 				return
 			}
@@ -187,7 +189,20 @@ func gateway(bind, upstream, cert, key string) error {
 			proxy.ServeHTTP(w, r)
 		}),
 	}
-	return server.ListenAndServeTLS(cert, key)
+	listener, err := net.Listen("tcp", bind)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if path := os.Getenv("WATCHTOWER_GATEWAY_SOCKET"); path != "" {
+		health, err := serveGatewayHealth(path, counters, capture)
+		if err == nil {
+			defer health.Close()
+		} else {
+			fmt.Fprintln(os.Stderr, "Gateway diagnostics socket is unavailable")
+		}
+	}
+	return server.ServeTLS(listener, cert, key)
 }
 
 func main() {
@@ -217,6 +232,8 @@ func main() {
 		err = purgeRecordingBatch(os.Args[2], os.Stdin, os.Stdout)
 	case len(os.Args) == 3 && os.Args[1] == "media-filesystem":
 		err = filesystemUsage(os.Args[2], os.Stdout)
+	case len(os.Args) == 3 && os.Args[1] == "gateway-health":
+		err = readGatewayHealth(os.Args[2], os.Stdout)
 	case len(os.Args) == 4 && os.Args[1] == "publish-media":
 		err = publishVolumeFrame(os.Args[2], os.Args[3], os.Stdin)
 	case len(os.Args) >= 5 && os.Args[1] == "lock-station":

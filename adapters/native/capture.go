@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,11 +40,12 @@ type preparedCapture struct {
 }
 
 type captureWorker struct {
-	target *url.URL
-	client *http.Client
-	key    string
-	root   string
-	slots  chan struct{}
+	target                          *url.URL
+	client                          *http.Client
+	key                             string
+	root                            string
+	slots                           chan struct{}
+	busy, sampled, failed, upstream atomic.Uint64
 }
 
 func newCaptureWorker(target *url.URL, transport *http.Transport) (*captureWorker, error) {
@@ -125,6 +127,7 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	status, body, err := c.exchange(r, "/v1/device/frame", raw, 65536)
 	if err != nil {
+		c.upstream.Add(1)
 		captureError(w, http.StatusBadGateway, "station_unavailable")
 		return
 	}
@@ -136,6 +139,7 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case c.slots <- struct{}{}:
 		defer func() { <-c.slots }()
 	default:
+		c.busy.Add(1)
 		captureError(w, http.StatusTooManyRequests, "frame_workers_busy")
 		return
 	}
@@ -159,6 +163,11 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		InputBytes: len(raw), ReceivedAt: plan.ReceivedAt, State: "disabled",
 	}
 	c.detect(r.Context(), raw, plan, &prepared)
+	if prepared.State == "sampled" {
+		c.sampled.Add(1)
+	} else {
+		c.failed.Add(1)
+	}
 	prepared.PrepareMS = time.Since(started).Milliseconds()
 	data, err := json.Marshal(prepared)
 	if err != nil {
@@ -167,6 +176,7 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	status, body, err = c.exchange(r, "/_capture/commit", data, 8192)
 	if err != nil {
+		c.upstream.Add(1)
 		captureError(w, http.StatusBadGateway, "station_unavailable")
 		return
 	}
