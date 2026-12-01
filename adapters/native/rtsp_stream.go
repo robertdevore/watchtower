@@ -23,6 +23,7 @@ import (
 type rtspSource struct {
 	endpoint *url.URL
 	login    cameraLogin
+	tls      *tls.Config
 }
 
 func newRTSPSource(config sourceConfig) (rtspSource, error) {
@@ -31,20 +32,20 @@ func newRTSPSource(config sourceConfig) (rtspSource, error) {
 		return rtspSource{}, errors.New("RTSP requires a private IP endpoint with no embedded credentials or query")
 	}
 	source := rtspSource{endpoint: endpoint}
-	if config.AuthFile == "" {
-		return source, nil
+	if config.AuthFile != "" {
+		source.login, err = readCameraLogin(config.AuthFile)
+		if err != nil {
+			return rtspSource{}, err
+		}
+		if strings.Contains(source.login.Username, ":") {
+			return rtspSource{}, errors.New("camera usernames cannot contain a colon")
+		}
+		if endpoint.Scheme == "rtsp" && (!source.login.AllowHTTP || source.login.Auth != "digest") {
+			return rtspSource{}, errors.New("plain RTSP credentials require explicit Digest and allow_http for an isolated camera network")
+		}
 	}
-	source.login, err = readCameraLogin(config.AuthFile)
-	if err != nil {
-		return rtspSource{}, err
-	}
-	if strings.Contains(source.login.Username, ":") {
-		return rtspSource{}, errors.New("camera usernames cannot contain a colon")
-	}
-	if endpoint.Scheme == "rtsp" && (!source.login.AllowHTTP || source.login.Auth != "digest") {
-		return rtspSource{}, errors.New("plain RTSP credentials require explicit Digest and allow_http for an isolated camera network")
-	}
-	return source, nil
+	source.tls, err = cameraTLSConfig(endpoint, source.login.CAPEM)
+	return source, err
 }
 
 func rtspAddress(endpoint *url.URL) string {
@@ -71,7 +72,7 @@ func (s rtspSource) pull(ctx context.Context, send func([]byte) (bool, error)) (
 	client := &gortsplib.Client{
 		Scheme: s.endpoint.Scheme, Host: s.endpoint.Host,
 		ReadTimeout: 4 * time.Second, WriteTimeout: 4 * time.Second, Transport: &transport,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: s.endpoint.Hostname()},
+		TLSConfig: s.tls,
 		DialContext: func(ctx context.Context, network, destination string) (net.Conn, error) {
 			if network != "tcp" || destination != address {
 				return nil, errors.New("RTSP dial left its approved endpoint")

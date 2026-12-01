@@ -1,7 +1,8 @@
 package main
 
 import (
-	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,10 +36,18 @@ func TestCameraBasicAuthStaysOnApprovedHTTPSOrigin(t *testing.T) {
 	if _, err := client.Get(server.URL); err == nil {
 		t.Fatal("accepted an untrusted camera certificate")
 	}
-	transport := client.Transport.(cameraTransport)
-	transport.base.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-	transport.base.TLSClientConfig.RootCAs = x509.NewCertPool()
-	transport.base.TLSClientConfig.RootCAs.AddCert(server.Certificate())
+	encoded, err := json.Marshal(cameraLogin{Username: "operator", Password: "fixture",
+		CAPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	client, err = cameraHTTPClient(server.URL, path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	res, err := client.Get(server.URL)
 	if err != nil {
 		t.Fatal(err)

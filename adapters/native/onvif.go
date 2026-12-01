@@ -32,6 +32,7 @@ type cameraLogin struct {
 	Username  string `json:"username"`
 	Password  string `json:"password"`
 	Auth      string `json:"auth"`
+	CAPEM     string `json:"ca_pem"`
 	AllowHTTP bool   `json:"allow_http"`
 }
 
@@ -230,7 +231,12 @@ func requestONVIF(ctx context.Context, endpoint *url.URL, login cameraLogin, kin
 		return nil, errors.New("invalid ONVIF endpoint")
 	}
 	request.Header.Set("Content-Type", `application/soap+xml; charset=utf-8; action="`+service+"/"+method+`"`)
-	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: rejectRedirect, Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true}}
+	config, err := cameraTLSConfig(endpoint, login.CAPEM)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: rejectRedirect,
+		Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, TLSClientConfig: config}}
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, errors.New("ONVIF endpoint connection failed")

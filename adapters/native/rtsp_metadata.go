@@ -49,7 +49,11 @@ func rtspDescribeCommand(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	tracks, err := describeRTSP(ctx, endpoint, login, nil)
+	config, err := cameraTLSConfig(endpoint, login.CAPEM)
+	if err != nil {
+		return err
+	}
+	tracks, err := describeRTSP(ctx, endpoint, login, config)
 	if err != nil {
 		return err
 	}

@@ -38,6 +38,8 @@ Run `./watchtower rtsp-describe "$RTSP_ENDPOINT" "$AUTH_FILE" --confirm` for a c
 
 For a camera with a trusted TLS certificate valid for its IP, use an `rtsps://` endpoint. Credential files use Digest by default. The recording path supports SHA-256 and legacy MD5 Digest. Set `"auth":"basic"` only for a TLS camera that requires Basic. On an isolated authorized camera network with plain RTSP, the file must explicitly include `"auth":"digest","allow_http":true`. Plain RTSP leaves metadata, the Digest exchange, and video unencrypted.
 
+For HTTPS or RTSPS cameras managed by a private certificate authority, include that authority's PEM certificate as the optional `ca_pem` string in the existing private credential JSON. This replaces system roots for that camera connection only. The camera certificate must still be valid for the selected IP, and the credential document must fit within 4 KiB. Obtain the certificate through a trusted administrative channel.
+
 For HTTPS Digest, add `"auth":"digest"` to the camera credential file. The adapter selects the strongest supported Digest algorithm across separate challenge headers (SHA-512/256, SHA-256, then legacy MD5). Digest applies to GET requests at the configured URL only, requires a trusted certificate valid for the camera IP, and refuses redirects. Set `"auth":"basic"` or omit `auth` for Basic. The `allow_http` setting applies to ONVIF metadata calls only. ONVIF uses WS-Security regardless of this HTTP adapter setting. [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616)
 
 ## Read a Media2 profile

@@ -48,6 +48,10 @@ func cameraHTTPClient(address, authFile string) (*http.Client, error) {
 		if strings.Contains(login.Username, ":") {
 			return nil, errors.New("HTTPS camera usernames cannot contain a colon")
 		}
+		transport.TLSClientConfig, err = cameraTLSConfig(endpoint, login.CAPEM)
+		if err != nil {
+			return nil, err
+		}
 		if login.Auth == "digest" {
 			selected = newCameraDigestTransport(endpoint, login, transport)
 		} else {

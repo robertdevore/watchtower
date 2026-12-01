@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"image/jpeg"
 	"net"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -26,18 +30,25 @@ import (
 )
 
 func TestRTSPRecordingRelayDecodesVideo(t *testing.T) {
-	for _, mode := range []string{"anonymous", "digest"} {
-		t.Run(mode, func(t *testing.T) { checkRTSPRecording(t, mode == "digest") })
+	for _, mode := range []string{"anonymous", "digest", "basic_tls"} {
+		t.Run(mode, func(t *testing.T) { checkRTSPRecording(t, mode, false) })
 	}
 }
 
-func checkRTSPRecording(t *testing.T, authenticated bool) {
+func TestRTSPSStationRecording(t *testing.T) {
+	if os.Getenv("WATCHTOWER_RTSPS_STATION_TEST") != "1" {
+		t.Skip("enable with WATCHTOWER_RTSPS_STATION_TEST=1 after building the station")
+	}
+	checkRTSPRecording(t, "basic_tls", true)
+}
+
+func checkRTSPRecording(t *testing.T, mode string, station bool) {
 	t.Helper()
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		t.Skip("FFmpeg is unavailable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-f", "lavfi",
 		"-i", "color=blue:s=160x120", "-frames:v", "1", "-c:v", "libx264",
@@ -63,10 +74,21 @@ func checkRTSPRecording(t *testing.T, authenticated bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	camera := &rtspTestCamera{rtspRelay: rtspRelay{path: "/camera"}, authenticated: authenticated}
+	camera := &rtspTestCamera{rtspRelay: rtspRelay{path: "/camera"}, mode: mode}
 	camera.server = &gortsplib.Server{
 		Handler: camera, RTSPAddress: listener.Addr().String(),
 		Listen: func(_, _ string) (net.Listener, error) { return listener, nil },
+	}
+	scheme := "rtsp"
+	login := cameraLogin{Username: "fixture", Password: "secret", Auth: "digest", AllowHTTP: true}
+	if mode == "basic_tls" {
+		tlsFixture := httptest.NewTLSServer(nil)
+		camera.server.TLSConfig = &tls.Config{Certificates: tlsFixture.TLS.Certificates, MinVersion: tls.VersionTLS12}
+		login.Auth = "basic"
+		login.AllowHTTP = false
+		login.CAPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsFixture.Certificate().Raw}))
+		tlsFixture.Close()
+		scheme = "rtsps"
 	}
 	camera.stream = &gortsplib.ServerStream{
 		Server: camera.server, Desc: &description.Session{Medias: []*description.Media{cameraVideo}},
@@ -80,10 +102,14 @@ func checkRTSPRecording(t *testing.T, authenticated bool) {
 		t.Fatal(err)
 	}
 	defer camera.Close()
-	config := sourceConfig{Input: "rtsp://" + listener.Addr().String() + camera.path}
-	if authenticated {
+	config := sourceConfig{Input: scheme + "://" + listener.Addr().String() + camera.path}
+	if mode != "anonymous" {
 		config.AuthFile = filepath.Join(t.TempDir(), "login.json")
-		if err := os.WriteFile(config.AuthFile, []byte(`{"username":"fixture","password":"secret","auth":"digest","allow_http":true}`), 0600); err != nil {
+		document, err := json.Marshal(login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(config.AuthFile, document, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -124,6 +150,19 @@ func checkRTSPRecording(t *testing.T, authenticated bool) {
 			}
 		}
 	}()
+	if mode == "basic_tls" {
+		untrusted, err := newRTSPSource(sourceConfig{Input: config.Input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := untrusted.pull(ctx, nil); err == nil || !strings.Contains(err.Error(), "description was refused") {
+			t.Fatalf("unexpected behavior with an untrusted camera certificate: %v", err)
+		}
+	}
+	if station {
+		checkRTSPStation(t, ctx, config)
+		return
+	}
 	source, err := newRTSPSource(config)
 	if err != nil {
 		t.Fatal(err)
@@ -143,12 +182,20 @@ func checkRTSPRecording(t *testing.T, authenticated bool) {
 
 type rtspTestCamera struct {
 	rtspRelay
-	authenticated bool
+	mode string
 }
 
 func (s *rtspTestCamera) denied(req *base.Request) *base.Response {
-	if !s.authenticated {
+	if s.mode == "anonymous" {
 		return nil
+	}
+	if s.mode == "basic_tls" {
+		if strings.Join(req.Header["Authorization"], " ") == "Basic Zml4dHVyZTpzZWNyZXQ=" {
+			return nil
+		}
+		return &base.Response{StatusCode: base.StatusUnauthorized, Header: base.Header{
+			"WWW-Authenticate": base.HeaderValue{`Basic realm="camera"`},
+		}}
 	}
 	wantedURI := req.URL.CloneWithoutCredentials().String()
 	details, err := digest.ParseCredentials(strings.Join(req.Header["Authorization"], " "))
