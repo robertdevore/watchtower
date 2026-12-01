@@ -1,0 +1,46 @@
+{
+  "candidate": "cd094b3c0170d23ee10defcc35b2b9892e1f37d5",
+  "station_bundle_sha256": "d055a6c1c307fb848c1d330c74029e0a911aa7d278050ce380423b5a9be38991",
+  "runtime": "Kujo 1.10.0",
+  "environment": "Debian 12 x86-64 containers, Linux 6.8.0-117-generic, isolated internal bridge, no default route or published ports",
+  "fixture": "Four generated 640 × 360 color JPEGs, 1600–1604 input bytes, enrolled and recorded before the test",
+  "peers": {
+    "station": "172.29.187.10",
+    "viewer": "172.29.187.11",
+    "denied": "172.29.187.12",
+    "allowed_cidr": "172.29.187.11/32"
+  },
+  "denied_peer": {
+    "outside_cidr_with_valid_token": "denied"
+  },
+  "concurrent_viewers": [
+    {
+      "seconds": 300,
+      "fps": 4,
+      "verified_frames": 1200,
+      "distinct_footage_hashes": 4,
+      "beyond_frame_deadline": 2,
+      "scheduled_to_verified_ms": {
+        "p50": 37.86,
+        "p95": 60.707,
+        "max": 362.617
+      }
+    },
+    {
+      "seconds": 300,
+      "fps": 4,
+      "verified_frames": 1200,
+      "distinct_footage_hashes": 4,
+      "beyond_frame_deadline": 1,
+      "scheduled_to_verified_ms": {
+        "p50": 36.801,
+        "p95": 60.464,
+        "max": 255.04
+      }
+    }
+  ],
+  "scheduled_frames": 2400,
+  "verified_frames": 2400,
+  "beyond_frame_deadline": 3,
+  "full_cadence_met": false
+}
