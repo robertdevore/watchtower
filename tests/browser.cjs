@@ -104,6 +104,20 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     await newWorkflow.getByRole('button', {name: 'Approve and enable workflow'}).click();
     await newWorkflow.getByRole('button', {name: 'Disable workflow'}).click();
     await newWorkflow.getByRole('button', {name: 'Approve and enable workflow'}).waitFor();
+    await page.getByRole('button', {name: 'Storage & diagnostics', exact: true}).click();
+    const inference = page.getByLabel('Inference interval (ms)');
+    await inference.fill('9000');
+    const savedPolicy = page.waitForResponse(response =>
+      response.url().endsWith('/v1/storage') && response.request().method() === 'POST');
+    await page.getByRole('button', {name: 'Apply storage policy'}).click();
+    assert.equal((await savedPolicy).status(), 200);
+    const policy = await page.request.get(new URL('/v1/diagnostics', process.env.WATCHTOWER_BROWSER_URL).toString(), {
+      headers: {Authorization: 'Bearer ' + process.env.WATCHTOWER_TEST_TOKEN},
+    });
+    assert.equal((await policy.json()).settings.object_interval_ms, 9000);
+    assert.equal(await page.getByLabel('Object detector').inputValue(), 'apple-vision');
+    await inference.waitFor();
+    assert.equal(await inference.inputValue(), '9000');
     await page.getByRole('button', {name: 'Properties', exact: true}).click();
     await page.getByRole('img', {name: 'Synthetic layout'}).waitFor();
     await page.locator('.cartographer-map image').waitFor();

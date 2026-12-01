@@ -28,6 +28,11 @@ def run(root):
     detector = build / "watchtower-vision"
     detector.write_text(f"""#!{sys.executable}
 import hashlib, json, pathlib, sys
+if sys.argv[1:2] == ["--check"]:
+    sys.exit(0 if (pathlib.Path(sys.argv[2]) / "weights").is_file() else 1)
+if sys.argv[1:] == ["--capabilities"]:
+    print(json.dumps({{"architecture": "fixture"}}))
+    sys.exit(0)
 pathlib.Path({str(last_hash)!r}).write_text(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())
 detections = json.loads(pathlib.Path({str(sample)!r}).read_text())
 if detections is None:
@@ -40,9 +45,20 @@ print(json.dumps({{"model": "synthetic-presence-fixture", "detections": detectio
     env = dict(os.environ, WATCHTOWER_DATA=str(data_root), WATCHTOWER_PORT=str(listen))
     env.pop("WATCHTOWER_LAN", None)
     subprocess.run(["./watchtower", "init"], cwd=checkout, env=env, check=True, stdout=subprocess.DEVNULL)
+    source = root / "fixture.mlmodelc"
+    source.mkdir()
+    (source / "weights").write_bytes(b"synthetic detector fixture")
+    digest = json.loads(subprocess.check_output(["./watchtower", "model-digest", str(source)], cwd=checkout, env=env))["sha256"]
+    install = ["./watchtower", "model-install", str(source), digest, "fixture-1", "fixture-only", "package,forklift"]
+    rejected = subprocess.run(install[:3] + ["0" * 64] + install[4:], cwd=checkout, env=env, capture_output=True)
+    assert rejected.returncode != 0
+    receipt = json.loads(subprocess.check_output(install, cwd=checkout, env=env))
+    assert receipt["id"] == digest and receipt["version"] == "fixture-1"
     service = subprocess.Popen(["./watchtower", "start"], cwd=checkout, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
-        exercise(data_root, listen, sample, last_hash)
+        exercise(data_root, listen, sample, last_hash, digest)
+        occupied = subprocess.run(["./watchtower", "model-remove", digest, "--confirm"], cwd=checkout, env=env, capture_output=True)
+        assert occupied.returncode != 0 and b"in use" in occupied.stderr
     except BaseException:
         service.terminate()
         print(service.communicate(timeout=10)[0].decode())
@@ -52,8 +68,12 @@ print(json.dumps({{"model": "synthetic-presence-fixture", "detections": detectio
             service.terminate()
             service.communicate(timeout=10)
 
+    assert subprocess.run(["./watchtower", "model-remove", digest], cwd=checkout, env=env, capture_output=True).returncode != 0
+    removed = subprocess.check_output(["./watchtower", "model-remove", digest, "--confirm"], cwd=checkout, env=env)
+    assert json.loads(removed)["removed"] == digest and not (data_root / "models" / digest).exists()
 
-def exercise(root, listen, sample, last_hash):
+
+def exercise(root, listen, sample, last_hash, digest):
     base = f"http://127.0.0.1:{listen}"
     admin = (root / "admin.token").read_text().strip()
 
@@ -85,7 +105,15 @@ def exercise(root, listen, sample, last_hash):
     claimed = request("/v1/device/claim", 201, {"ticket": pair["ticket"], "name": "Synthetic model input", "source": "fixture"})
     camera, key = claimed["camera_id"], claimed["credential"]
     request("/v1/cameras", 200, {"id": camera, "action": "approve"}, admin)
-    request("/v1/storage", 200, {"object_enabled": 1}, admin)
+    request("/v1/detectors", 401)
+    catalog = request("/v1/detectors", 200, key=admin)
+    assert {model["id"] for model in catalog["models"]} == {"apple-vision", digest}
+    assert catalog["hardware"]["architecture"] == "fixture"
+    request("/v1/storage", 400, {"object_enabled": 1, "object_model": "f" * 64}, admin)
+    request("/v1/storage", 400, {"object_interval_ms": 1000}, admin)
+    request("/v1/storage", 200, {
+        "object_enabled": 1, "object_model": digest, "object_confidence_percent": 87, "object_interval_ms": 4000,
+    }, admin)
     request("/v1/cameras", 200, {"id": camera, "mode": "continuous", "zones": [
         {"name": "Equipment bay", "rect": [550, 0, 1000, 950], "threshold": 25, "minimum": .08,
          "equipment_classes": ["forklift"], "object_classes": ["forklift", "package"]},
@@ -107,7 +135,12 @@ def exercise(root, listen, sample, last_hash):
     def events(kind):
         return [entry for entry in request("/v1/events", 200, key=admin)["events"] if entry["kind"] == kind]
 
-    first = upload(1, occupied)
+    ignored = {"label": "person", "confidence": .99, "rect": [610, 160, 720, 240]}
+    low = {"label": "forklift", "confidence": .86, "rect": [560, 500, 650, 670]}
+    first = upload(1, occupied + [ignored, low])
+    object_event = json.loads(events("object")[0]["detail"])
+    assert object_event["model"] == "coreml/fixture-1/" + digest
+    assert {row["label"] for row in object_event["objects"]} == {"package", "forklift"}
     stored = request("/v1/recordings/frame?id=" + first["id"], 200, key=admin)
     assert hashlib.sha256(stored).hexdigest() != last_hash.read_text(), "analysis receives a separately masked JPEG"
     assert not events("package_presence_changed")
@@ -127,6 +160,16 @@ def exercise(root, listen, sample, last_hash):
     report = request("/v1/reports", 200, {"kind": "zones", "camera_id": camera}, admin)
     transitions = next(section["rows"] for section in report["sections"] if section["name"] == "Confirmed class presence changes")
     assert len(transitions) == 4 and {row["zone"] for row in transitions} == {"Equipment bay"}
+    stats = request("/v1/detectors", 200, key=admin)["metrics"][0]
+    assert stats["model"] == digest and stats["attempts"] == 5 and stats["successes"] == 4
+    (root / "models" / digest / "network.mlmodelc" / "weights").write_bytes(b"changed")
+    sixth = upload(6, occupied)
+    assert sixth["recorded"], "capture survives detector integrity failure"
+    status = request("/v1/detectors", 200, key=admin)["metrics"][0]
+    assert status["latest_state"] == "integrity_failed" and status["successes"] == 4
+    assert len(events("object")) == 1
+    request("/v1/storage", 409, {"object_confidence_percent": 90}, admin)
+    request("/v1/storage", 200, {"object_enabled": 0}, admin)
     print("Isolated model fixture verified grouped observations, analytic masking and persisted zone transitions")
 
 

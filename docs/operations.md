@@ -30,7 +30,7 @@ Use [Perimeter](perimeter.md) to configure camera-image regions, tune motion sam
 
 ## Optional local object detection
 
-On macOS with Command Line Tools, run `scripts/build-vision`, restart Watchtower, and enable object detection in Storage & diagnostics. Apple Vision samples person and animal labels, confidence and boxes on masked frames at most once every eight seconds per camera. The event includes the system version and request revisions. The default confidence floor is 0.65. Perimeter supports a configurable floor and class filters per zone. The service uses the OS-provided models. Vehicle, package and bicycle detection need another supported local adapter and independent evaluation. [Apple Vision person request](https://developer.apple.com/documentation/vision/vndetecthumanrectanglesrequest) · [Apple Vision animal request](https://developer.apple.com/documentation/vision/vnrecognizeanimalsrequest)
+See [Local object detectors](detectors.md) for the built-in macOS adapter, offline installation of compatible Core ML detectors, confidence and interval configuration, and hardware and inference diagnostics.
 
 The activity briefing reports observed motion and object event counts. Candidate elevated-motion findings use the median of seven or more sufficiently sampled same-hour UTC buckets in the previous 28 days. Review cited events and competing explanations before interpreting a finding. Samples with reduced coverage can change the comparison.
 
