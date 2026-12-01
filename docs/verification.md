@@ -6,6 +6,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | --- | --- |
 | Kujo VM, SQLite, local HTTP, separated TLS gateway | Passed automated synthetic runs. |
 | Enrollment and authorization | Passed concurrent ticket consumption, pending denial, revocation, separate admin/device permissions and gateway route isolation. |
+| Administrator credential lifecycle | Passed idempotent setup, refusal of online or unconfirmed rotation, private-file and symlink checks, offline replacement and recovery, and denial of retired tokens after restart. Restored recordings and camera access remained available. |
 | Scoped viewer access | Passed role authorization, cross-camera lookup denial, token rotation, revocation, expiry, and separate bounds for recording playback and export. Chrome exercised administrator issuance and viewer playback. |
 | Camera discovery and adapters | Passed synthetic WS-Discovery scope and reply validation, a local authenticated Media v1 fixture, confirmed loopback administration, camera tags, Chrome discovery consent controls, and a file-to-JPEG probe. Physical multicast and commercial cameras remain untested. |
 | Capture and storage | Passed FFmpeg MP4 ingestion, authenticated synthetic frame upload, freshness expiry and resumed uploads, recording, pre-event promotion, privacy masking and paused-frame isolation. |
@@ -41,6 +42,6 @@ Kujo owns data and application policy. Go supplies TLS and media adapters, Java 
 
 - Supply the existing command center path to finish the reuse audit. Run the [physical Android procedure](../specs/android-acceptance.md) and record all results.
 - Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Exercise the [camera discovery and profile workflow](camera-discovery.md) with authorized physical cameras. Evaluate remaining interoperability, iOS and WebRTC if those platforms remain in release scope.
-- Complete administrator credential lifecycle, broader storage and external-volume recovery testing, process isolation, and longer-duration security, privacy and performance testing.
+- Complete broader storage and external-volume recovery testing, process isolation, and longer-duration security, privacy and performance testing.
 - Complete physical Perimeter calibration, one-way camera transport timing, broader inference models, baseline policies, event correlation, broader alert delivery integrations and authorized workflows. The optional conversational Analyst and remote Relay remain open.
 - Add peer-native interpretation of Watchtower reports and richer recording attachments if required for release. Review third-party licenses, production signing and distribution.

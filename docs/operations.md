@@ -8,6 +8,12 @@ Watchtower uses individual timestamped JPEG frames as its first transport and re
 
 Timeline plays one camera at a time, at the measured receive cadence, stepping through an indexed display window of up to 251 frames. Playback stops at gaps longer than five seconds. Use a chosen UTC epoch-millisecond range with `./watchtower clip CAMERA FROM TO /absolute/file.mp4` to render up to 250 contiguous retained frames. The export is a 640 × 480 H.264 derivative. A digest-verified normalized frame plus JSON manifest can be copied with `./watchtower export FRAME /absolute/protected/directory`. Put exported material in storage that meets the camera owner's privacy policy.
 
+## Administrator access
+
+The administrator credential is held in the station’s private `admin.token` file. The local station owner can stop Watchtower, run `./watchtower rotate-admin --confirm`, and start the station again. Use `./watchtower token` in a private terminal to unlock Command with the replacement. The rotation command reports success without printing the token. Rotation also recovers a missing or malformed credential for an existing station. The prior administrator bearer fails after the restart.
+
+If the credential file grants group or other access, correct its mode to `0600` before rotating. Use the existing viewer and camera controls when you need to revoke those credentials. Rotate administrator access on a restored station before starting it if the snapshot’s token has been retired.
+
 ## Viewer access
 
 An administrator can create a **Viewer sessions** grant for selected approved cameras. Set a label, expiration from 1 through 168 hours, and one of these roles:

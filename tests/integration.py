@@ -45,6 +45,10 @@ def main():
         core, gateway = port(), port()
         env = dict(os.environ, WATCHTOWER_DATA=str(station), WATCHTOWER_PORT=str(core), WATCHTOWER_LAN=f"127.0.0.1:{gateway}")
         command("./watchtower", "init", env=env, stdout=subprocess.DEVNULL)
+        token_file = station / "admin.token"
+        original_token = token_file.read_bytes()
+        command("./watchtower", "init", env=env, stdout=subprocess.DEVNULL)
+        assert token_file.read_bytes() == original_token
         service = subprocess.Popen(["./watchtower", "start"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             evidence = run(service, station, core, gateway, env, black, motion)
@@ -52,6 +56,9 @@ def main():
             assert rejected.returncode != 0 and "station data is in use" in rejected.stderr
             duplicate = subprocess.run(["./watchtower", "start"], cwd=ROOT, env=dict(env, WATCHTOWER_PORT=str(port())), capture_output=True, text=True, timeout=5)
             assert duplicate.returncode != 0 and "station data is in use" in duplicate.stderr
+            rotation = subprocess.run(["./watchtower", "rotate-admin", "--confirm"], cwd=ROOT, env=env, capture_output=True, text=True)
+            assert rotation.returncode != 0 and "station data is in use" in rotation.stderr
+            assert token_file.read_bytes() == original_token
         except BaseException:
             service.terminate()
             print(service.communicate(timeout=10)[0].decode())
@@ -122,6 +129,37 @@ os._exit(0)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored), WATCHTOWER_PORT=str(restored_port))
     restored_env.pop("WATCHTOWER_LAN", None)
     assert json.loads(command("./watchtower", "storage-check", env=restored_env, capture_output=True).stdout)["healthy"]
+    admin_file = restored / "admin.token"
+    assert admin_file.read_text().strip() == evidence["admin"]
+    unconfirmed = subprocess.run(["./watchtower", "rotate-admin"], cwd=ROOT, env=restored_env, capture_output=True)
+    assert unconfirmed.returncode != 0 and admin_file.read_text().strip() == evidence["admin"]
+
+    def rotate():
+        result = command("./watchtower", "rotate-admin", "--confirm", env=restored_env, capture_output=True)
+        assert json.loads(result.stdout) == {"rotated": True, "restart_required": True} and not result.stderr
+        assert admin_file.stat().st_mode & 0o777 == 0o600
+        return admin_file.read_text().strip()
+
+    rotated = rotate()
+    assert rotated != evidence["admin"] and len(rotated) == 43
+    admin_file.chmod(0o644)
+    denied = subprocess.run(["./watchtower", "token"], cwd=ROOT, env=restored_env, capture_output=True)
+    assert denied.returncode != 0 and not denied.stdout
+    refused = subprocess.run(["./watchtower", "rotate-admin", "--confirm"], cwd=ROOT, env=restored_env, capture_output=True)
+    assert refused.returncode != 0 and admin_file.read_text().strip() == rotated
+    admin_file.chmod(0o600)
+    admin_file.write_text("invalid")
+    assert (recovered := rotate()) != rotated and len(recovered) == 43
+    admin_file.unlink()
+    admin_file.symlink_to(station / "admin.token")
+    refused = subprocess.run(["./watchtower", "rotate-admin", "--confirm"], cwd=ROOT, env=restored_env, capture_output=True)
+    assert refused.returncode != 0 and admin_file.is_symlink()
+    assert (station / "admin.token").read_text().strip() == evidence["admin"]
+    admin_file.unlink()
+    new_admin = rotate()
+    assert new_admin not in (evidence["admin"], rotated, recovered) and len(new_admin) == 43
+    assert command("./watchtower", "token", env=restored_env, capture_output=True, text=True).stdout.strip() == new_admin
+
     station_service = subprocess.Popen(["./watchtower", "start"], cwd=ROOT, env=restored_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         base = f"http://127.0.0.1:{restored_port}"
@@ -134,8 +172,17 @@ os._exit(0)
                 time.sleep(.05)
         else:
             raise RuntimeError("restored station did not become ready")
+        for rejected_token in (evidence["admin"], rotated, recovered):
+            rejected = urllib.request.Request(base + "/v1/cameras", headers={"Authorization": "Bearer " + rejected_token})
+            try:
+                urllib.request.urlopen(rejected, timeout=4).close()
+            except urllib.error.HTTPError as error:
+                assert error.code == 401
+                error.close()
+            else:
+                raise AssertionError("the restarted station accepted a retired administrator token")
         for token, path, body in [
-            (evidence["admin"], "/v1/recordings/frame?id=" + evidence["id"], None),
+            (new_admin, "/v1/recordings/frame?id=" + evidence["id"], None),
             (evidence["device"], "/v1/device/status", b"{}"),
         ]:
             request = urllib.request.Request(base + path, data=body, headers={"Authorization": "Bearer " + token})
