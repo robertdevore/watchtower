@@ -103,3 +103,21 @@ At `a74f328`, the native gateway used the existing ingress limit to normalize or
 The 30-second two-worker smoke retained 118 of 120 slots. The ten-minute two-worker run retained 2,172 of 2,400 (3.614 FPS). All 2,172 submitted frames were accepted and the station count matched, but the clients skipped 228 slots. The final minute retained 164 of 240. Upload acknowledgment p50 was 214 ms and p95 was 898 ms. All 218 live samples matched the acknowledged frame, with p95 at 1,188 ms. CPU averaged 72.3% of one logical core. The gateway recorded no busy or upstream errors and all 282 Vision attempts succeeded. The reconnected frame matched in 1.76 seconds.
 
 The earlier independent-sampling worker run retained 2,315 frames at 58.8% CPU. Shared host conditions and sequential execution limit attribution. The new worker path showed no sustained throughput improvement on these runs. The 4 FPS target remains open. [Gateway normalization receipt](benchmarks/intel-mac-2026-11-30-staged-lan-soak.json)
+
+## Ten-minute station timing run
+
+At `5a4dd00`, two gateway workers retained 2,191 of 2,400 scheduled frames (3.647 FPS). The clients skipped 209 slots. Every submitted frame was accepted, all 285 Vision samples succeeded, the gateway reported no busy responses or upstream errors, and reconnect-to-live took 1.59 seconds. The final minute accepted 179 frames.
+
+Ordinary uploads show where the reported latency grew. Figures are medians in milliseconds for each minute. Store wait and store work are parts of the store round trip.
+
+| Stage | First minute | Ninth minute | Final minute |
+| --- | ---: | ---: | ---: |
+| Client acknowledgment | 98.5 | 724.3 | 616.1 |
+| Station plan round trip | 19.9 | 167.1 | 144.8 |
+| Native JPEG normalization | 3.0 | 3.8 | 3.2 |
+| Store round trip | 74.1 | 548.0 | 451.6 |
+| Store wait | 4.0 | 160.0 | 139.5 |
+| Store work | 61.0 | 309.0 | 274.0 |
+| Client time outside the gateway | 1.0 | 0.9 | 0.7 |
+
+The station's plan and store round trips account for most of the observed increase. JPEG normalization and time outside the gateway changed little. The one-minute host load rose from 3.52 at launch to 4.86 in the ninth minute and 6.79 in the final minute. The shared-host run cannot isolate Kujo scheduling, SQLite contention, or host load as the cause. [Per-minute stage timing receipt](benchmarks/intel-mac-2026-11-30-timed-lan-soak.json)
