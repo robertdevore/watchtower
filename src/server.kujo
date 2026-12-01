@@ -870,8 +870,15 @@ func gateway_prepare(req) {
 
 func gateway_commit(req) {
     if !capture_authorized(req) { return problem(404,"route_unavailable") }
+    let started := current_timestamp()
     let prepared := read_json_limited(req,1500000)
-    return connected(func(db, request) { return frame(db,request,prepared) },req,true)
+    return connected(func(db, request) {
+        let acquired := current_timestamp()
+        let result := frame(db,request,prepared)
+        let wait_ms := to_int(max(0,acquired-started))
+        let work_ms := to_int(max(0,current_timestamp()-acquired))
+        return set_header(result,"Server-Timing","store_wait;dur=" + to_string(wait_ms) + ", store_work;dur=" + to_string(work_ms))
+    },req,true)
 }
 
 func jpeg(id, digest) {

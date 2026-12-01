@@ -192,12 +192,12 @@ def enroll(admin_connection, admin, upstream, name, mode):
     return camera
 
 
-def publish(upstream, camera, seq, jpeg):
+def publish(upstream, camera, seq, jpeg, response_headers=None):
     return exchange(upstream, "/v1/device/frame", token=camera["credential"], body=jpeg, extra={
         "Content-Type": "image/jpeg",
         "X-Watchtower-Sequence": str(seq),
         "X-Watchtower-Captured-At": str(time.time_ns() // 1_000_000),
-    })
+    }, response_headers=response_headers)
 
 
 def live_sample(core, admin, directory, camera, frame, offered_at):
@@ -253,13 +253,44 @@ def capture_rejection(response):
     return "unclassified"
 
 
+CAPTURE_TIMING_NAMES = frozenset({"body", "plan", "jpeg", "vision", "store", "store_wait", "store_work", "gateway"})
+
+
+def upload_timing(headers, elapsed, delay):
+    timings = {"ack": elapsed, "offer_delay": delay}
+    for stage in headers.get("server-timing", "").split(","):
+        name, _, value = stage.strip().partition(";dur=")
+        if name in CAPTURE_TIMING_NAMES and len(value) <= 16:
+            try:
+                duration = float(value)
+                if 0 <= duration <= 60000:
+                    timings[name] = duration
+            except ValueError:
+                continue
+    if "gateway" in timings:
+        timings["outside_gateway"] = round(max(0, elapsed - timings["gateway"]), 3)
+    return timings
+
+
+def minute_distributions(cameras):
+    minutes = {}
+    for camera in cameras:
+        for minute, kinds in camera["_upload_minutes"].items():
+            for kind, values in kinds.items():
+                stages = minutes.setdefault(minute, {}).setdefault(kind, {})
+                for stage, samples in values.items():
+                    stages.setdefault(stage, []).extend(samples)
+    return {minute: {kind: {stage: distribution(samples) for stage, samples in stages.items()}
+                     for kind, stages in kinds.items()} for minute, kinds in sorted(minutes.items(), key=lambda row: int(row[0]))}
+
+
 def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, order, viewers):
     upstream = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=6)
     total = round(duration * fps)
     result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
               "replies": {}, "rejection_reasons": {}, "upload_transport_errors": {}, "live_transport_errors": {},
               "live_samples": {"matched": 0, "superseded": 0, "stale": 0, "busy": 0},
-              "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}}
+              "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}, "_upload_minutes": {}}
     index = 0
     phase = order / (2 * fps)
     sample = None
@@ -277,8 +308,9 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
             result["submitted"] += 1
             before = time.monotonic()
             jpeg = jpeg_pair[(index // max(1, fps)) % 2]
+            response_headers = {}
             try:
-                status, response = publish(upstream, camera, index + 1, jpeg)
+                status, response = publish(upstream, camera, index + 1, jpeg, response_headers)
             except (OSError, http.client.HTTPException) as error:
                 category = type(error).__name__
                 errors = result["upload_transport_errors"]
@@ -297,6 +329,11 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
                 bucket = str(index // (fps * 60))
                 result["accepted_per_minute"][bucket] = result["accepted_per_minute"].get(bucket, 0) + 1
                 result["ingest_ms"].append(elapsed)
+                timings = upload_timing(response_headers, elapsed, ms(max(0, before - target)))
+                kind = "vision" if "vision" in timings else ("ordinary" if "gateway" in timings else "inline")
+                stages = result["_upload_minutes"].setdefault(bucket, {}).setdefault(kind, {})
+                for stage, value in timings.items():
+                    stages.setdefault(stage, []).append(value)
                 if result["accepted"] % max(1, 5 * fps) == 1:
                     if sample is not None and not sample.done():
                         result["live_samples"]["busy"] += 1
@@ -370,6 +407,7 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             starting_storage = tree_usage(directory)
             first = process_sample(process.pid)
             memory = [(0, first["rss_bytes"])]
+            host_load = {0: os.getloadavg()}
             quit_sampler = threading.Event()
             started = time.monotonic()
             start = started + 0.20
@@ -377,7 +415,10 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             def sample_memory():
                 while not quit_sampler.wait(2):
                     sample = process_sample(process.pid)
-                    memory.append((int((time.monotonic() - started) // 60), sample["rss_bytes"]))
+                    minute = int((time.monotonic() - start) // 60)
+                    memory.append((minute, sample["rss_bytes"]))
+                    if minute not in host_load:
+                        host_load[minute] = os.getloadavg()
 
             with ThreadPoolExecutor(max_workers=max(1, profile.cameras)) as viewers, \
                     ThreadPoolExecutor(max_workers=profile.cameras + 1) as pool:
@@ -425,6 +466,8 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                                    "peak_sample": max(peak_by_minute.values()), "samples": len(memory),
                                    "minute_peaks": peak_by_minute},
                 "capture_to_upload_ack_ms": distribution([value for item in results for value in item["ingest_ms"]]),
+                "upload_timing_by_minute_ms": minute_distributions(results),
+                "host_load_by_minute": {minute: [round(value, 3) for value in load] for minute, load in host_load.items()},
                 "capture_to_matching_live_jpeg_ms": distribution([value for item in results for value in item["capture_to_live_ms"]]),
                 "capture": [{key: value for key, value in item.items() if not key.startswith("_") and not key.endswith("_ms")}
                             for item in results],

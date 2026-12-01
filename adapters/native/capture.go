@@ -72,11 +72,11 @@ var captureHeaders = [...]string{
 	"X-Watchtower-Battery", "X-Watchtower-Charging", "X-Watchtower-Thermal",
 }
 
-func (c *captureWorker) exchange(r *http.Request, path string, data []byte, limit int64) (int, []byte, error) {
+func (c *captureWorker) exchange(r *http.Request, path string, data []byte, limit int64) (int, []byte, string, error) {
 	address := c.target.ResolveReference(&url.URL{Path: path})
 	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, address.String(), bytes.NewReader(data))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	for _, name := range captureHeaders {
 		if value := r.Header.Get(name); value != "" {
@@ -87,14 +87,14 @@ func (c *captureWorker) exchange(r *http.Request, path string, data []byte, limi
 	request.Header.Set("X-Watchtower-Internal", c.key)
 	response, err := c.client.Do(request)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err == nil && int64(len(body)) > limit {
 		err = errors.New("station capture response exceeds limit")
 	}
-	return response.StatusCode, body, err
+	return response.StatusCode, body, response.Header.Get("Server-Timing"), err
 }
 
 func captureResponse(w http.ResponseWriter, status int, body []byte) {
@@ -110,6 +110,10 @@ func captureError(w http.ResponseWriter, status int, code string) {
 	captureResponse(w, status, body)
 }
 
+func captureTiming(name string, duration time.Duration) string {
+	return name + ";dur=" + strconv.FormatFloat(float64(duration)/float64(time.Millisecond), 'f', 3, 64)
+}
+
 func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	if r.Header.Get("Content-Type") != "image/jpeg" {
@@ -121,7 +125,10 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		captureError(w, http.StatusUnprocessableEntity, "unsupported_jpeg")
 		return
 	}
-	status, body, err := c.exchange(r, "/_capture/prepare", nil, 65536)
+	bodyRead := time.Since(started)
+	planStarted := time.Now()
+	status, body, _, err := c.exchange(r, "/_capture/prepare", nil, 65536)
+	planElapsed := time.Since(planStarted)
 	if err != nil {
 		c.upstream.Add(1)
 		captureError(w, http.StatusBadGateway, "station_unavailable")
@@ -152,7 +159,9 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		captureError(w, http.StatusBadGateway, "invalid_capture_plan")
 		return
 	}
+	jpegStarted := time.Now()
 	frame, err := normalizeFrame(raw, masks, plan.Rotation)
+	jpegElapsed := time.Since(jpegStarted)
 	if err != nil {
 		captureError(w, http.StatusUnprocessableEntity, "unsupported_jpeg")
 		return
@@ -161,8 +170,11 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Frame: frame, MediaPolicy: plan.MediaPolicy, VisionPolicy: plan.VisionPolicy,
 		InputBytes: len(raw), ReceivedAt: plan.ReceivedAt, State: "disabled",
 	}
+	var visionElapsed time.Duration
 	if plan.Model != "" {
+		visionStarted := time.Now()
 		c.detect(r.Context(), raw, plan, &prepared)
+		visionElapsed = time.Since(visionStarted)
 		if prepared.State == "sampled" {
 			c.sampled.Add(1)
 		} else {
@@ -175,11 +187,27 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		captureError(w, http.StatusBadGateway, "invalid_prepared_frame")
 		return
 	}
-	status, body, err = c.exchange(r, "/_capture/commit", data, 8192)
+	storeStarted := time.Now()
+	status, body, coreTiming, err := c.exchange(r, "/_capture/commit", data, 8192)
+	storeElapsed := time.Since(storeStarted)
 	if err != nil {
 		c.upstream.Add(1)
 		captureError(w, http.StatusBadGateway, "station_unavailable")
 		return
+	}
+	if status == http.StatusCreated {
+		stages := []string{
+			captureTiming("body", bodyRead), captureTiming("plan", planElapsed),
+			captureTiming("jpeg", jpegElapsed), captureTiming("store", storeElapsed),
+			captureTiming("gateway", time.Since(started)),
+		}
+		if plan.Model != "" {
+			stages = append(stages, captureTiming("vision", visionElapsed))
+		}
+		if coreTiming != "" {
+			stages = append(stages, coreTiming)
+		}
+		w.Header().Set("Server-Timing", strings.Join(stages, ", "))
 	}
 	captureResponse(w, status, body)
 }

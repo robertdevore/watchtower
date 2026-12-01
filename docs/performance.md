@@ -16,6 +16,8 @@ Use `--profile idle|recording|multi_recording|motion|object|combined|soak` to ru
 
 CPU uses the difference between macOS `ps -S` CPU times for the station process tree at the sampling boundaries. A reading of 100% represents one logical CPU. The sum includes exited children accounted for by the parent at each boundary. Peak sampled RSS sums the resident memory of the station processes every two seconds and can count shared pages more than once. Storage growth records changes in logical bytes and allocated filesystem blocks for the temporary station, including media and SQLite. Free and total volume space describe the shared host volume.
 
+Timed receipts include acknowledgment and offer-delay distributions for each minute. Worker-mode receipts also separate ordinary frames from Vision samples and include gateway and station timing stages. Store wait combines JSON decode, connection setup, and SQLite write admission. Store work ends before the final database commit. Host load snapshots record the one-, five-, and fifteen-minute system load averages at each minute boundary.
+
 ## Measured short profiles
 
 Each row targets 20 seconds. The JSON evidence records startup, configured and observed duration, latency distributions, storage bytes, and per-camera capture and rejection counts. [Short-profile measurements](benchmarks/intel-mac-2026-11-30-profiles.json)

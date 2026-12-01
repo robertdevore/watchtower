@@ -67,7 +67,7 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     admin = (root / "admin.token").read_text().strip()
     tls = None
 
-    def request(path, expected, data=None, token="", gateway=False, extra=None):
+    def request(path, expected, data=None, token="", gateway=False, extra=None, response_headers=None):
         headers = {"Content-Type": "application/json", **(extra or {})}
         if token:
             headers["Authorization"] = "Bearer " + token
@@ -82,6 +82,8 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         with result:
             body = result.read()
             assert result.status == expected, (path, expected, result.status, body[:300])
+            if response_headers is not None:
+                response_headers.update((name.lower(), value) for name, value in result.headers.items())
             return json.loads(body) if result.headers.get_content_type() == "application/json" else body
 
     for _ in range(250):
@@ -110,11 +112,18 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         request(path, 404, {}, key, gateway=True)
     jpg = fixture("color=white:s=320x240")
 
-    def upload(seq, code):
+    def upload(seq, code, response_headers=None):
         return request("/v1/device/frame", code, jpg, key, gateway=True, extra={
             "Content-Type":"image/jpeg", "X-Watchtower-Sequence":str(seq),
             "X-Watchtower-Captured-At":str(round(time.time()*1000)),
-        })
+        }, response_headers=response_headers)
+
+    def timing_headers(headers, *, vision):
+        stages = dict(stage.strip().split(";dur=") for stage in headers["server-timing"].split(","))
+        expected = {"body", "plan", "jpeg", "store", "store_wait", "store_work", "gateway"}
+        if vision:
+            expected.add("vision")
+        assert set(stages) == expected and all(0 <= float(value) < 10000 for value in stages.values())
 
     def change_during_sample(change, expected, seq=1):
         entered.unlink(missing_ok=True)
@@ -134,8 +143,10 @@ def exercise(checkout, root, service, core, lan, entered, pause):
             return pending.result(), reached_detector
 
     def change_masks():
-        busy = upload(2, 429)
+        rejected_headers = {}
+        busy = upload(2, 429, rejected_headers)
         assert busy["error"] == "frame_workers_busy"
+        assert "server-timing" not in rejected_headers
         snapshot = request("/v1/diagnostics", 200, token=admin)["gateway"]
         assert set(snapshot) == {"state", "ingress", "vision_workers", "upstream_errors"}
         assert snapshot["state"] == "online" and snapshot["upstream_errors"] == 0
@@ -162,7 +173,9 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     assert not any(row["kind"] == "object" for row in request("/v1/events", 200, token=admin)["events"])
     assert upload(1, 409)["error"] == "frame_sequence_reused"
     time.sleep(.16)
-    ordinary = upload(2, 201)
+    ordinary_headers = {}
+    ordinary = upload(2, 201, ordinary_headers)
+    timing_headers(ordinary_headers, vision=False)
     assert ordinary["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) == masked
     assert not request("/v1/detectors", 200, token=admin)["metrics"]
     request("/v1/storage", 200, {"object_enabled":1}, admin)
@@ -177,9 +190,11 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     narrow = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Rotated fixture", "source":"fixture"}, gateway=True)
     request("/v1/cameras", 200, {"id":narrow["camera_id"], "action":"approve"}, admin)
     entered.unlink()
+    sampled_headers = {}
     request("/v1/device/frame", 201, fixture("color=white:s=16x18"), narrow["credential"], gateway=True, extra={
         "Content-Type":"image/jpeg", "X-Watchtower-Sequence":"1", "X-Watchtower-Rotation":"90",
-    })
+    }, response_headers=sampled_headers)
+    timing_headers(sampled_headers, vision=True)
     assert entered.exists()
     workers = request("/v1/diagnostics", 200, token=admin)["gateway"]["vision_workers"]
     assert workers["sampled"] >= 1 and workers["busy_responses"] == 1

@@ -48,7 +48,7 @@ func TestCaptureWorkerUsesStationCredentialAndBoundedOutput(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer fixture")
 	r.Header.Set("X-Watchtower-Internal", strings.Repeat("0", 64))
 	r.Header.Set("X-Untrusted", "fixture")
-	status, _, err := worker.exchange(r, "/_capture/commit", nil, 8192)
+	status, _, _, err := worker.exchange(r, "/_capture/commit", nil, 8192)
 	if err != nil || status != http.StatusForbidden {
 		t.Fatalf("expected the upstream denial, got %d, %v", status, err)
 	}
