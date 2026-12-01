@@ -390,6 +390,20 @@ def run(service, root, core, gateway, env, black, motion):
     assert request("/v1/session", 200, key=live["token"])["label"] == "Live operator"
     request("/v1/recordings", 403, key=live["token"])
     request("/v1/events", 403, key=live["token"])
+    ask = {"question": "When was movement detected in the Synthetic evaluation last 24 hours?"}
+    request("/v1/analyst", 401, ask)
+    request("/v1/analyst", 401, ask, key)
+    request("/v1/analyst", 403, ask, live["token"])
+    request("/v1/analyst", 404, ask, admin, lan=True)
+    request("/v1/analyst", 400, {"question": "Where is Alice?"}, review["token"])
+    request("/v1/analyst", 400, {"question": "What about yesterday?", "context": {"intent": "motion"}}, review["token"])
+    history = request("/v1/analyst", 200, ask, review["token"])
+    assert history["schema"] == "watchtower.analyst/v1" and history["context"]["camera_id"] == camera
+    assert any(item["recording_id"] == frame and item["kind"] == "motion" for item in history["evidence"])
+    followup = request("/v1/analyst", 200, {"question": "What about last 24 hours?", "context": history["context"]}, review["token"])
+    assert followup["context"] == history["context"] and followup["count"] == history["count"]
+    analyst_cli = command("./watchtower", "analyst", json.dumps(ask), env=env, capture_output=True, text=True)
+    assert json.loads(analyst_cli.stdout)["count"] == history["count"]
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
     request("/v1/zones?camera=" + camera, 401, key=review["token"])
@@ -548,6 +562,9 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/cameras", 200, {"id": adapter_id, "action": "approve"}, admin)
     request("/v1/cameras", 200, {"id": adapter_id, "mode": "continuous"}, admin)
     command("./watchtower", "adapter", str(config), env=env, timeout=12)
+    request("/v1/analyst", 404, {"question": "Show activity in File fixture last 24 hours"}, review["token"])
+    request("/v1/analyst", 404, {"question": "Show activity", "camera_id": adapter_id}, review["token"])
+    request("/v1/analyst", 404, {"question": "What about last 24 hours?", "context": {"intent": "activity", "period": "today", "camera_id": adapter_id}}, review["token"])
     adapter_frames = request("/v1/recordings?camera=" + adapter_id, 200, key=admin)["frames"]
     assert len(adapter_frames) >= 3, adapter_frames
     if env.get("WATCHTOWER_PLAYWRIGHT"):
@@ -560,6 +577,8 @@ def run(service, root, core, gateway, env, black, motion):
     assert request("/v1/cameras", 200, key=review["token"])["cameras"] == []
     assert request("/v1/recordings", 200, key=review["token"])["frames"] == []
     assert request("/v1/events", 200, key=review["token"])["events"] == []
+    request("/v1/analyst", 404, ask, review["token"])
+    assert request("/v1/analyst", 200, {"question": "Show activity last 24 hours"}, review["token"])["evidence"] == []
     request("/v1/live?camera=" + adapter_id, 404, key=review["token"])
     request("/v1/recordings/frame?id=" + adapter_frames[0]["id"], 404, key=review["token"])
     request("/v1/export/frame?id=" + adapter_frames[0]["id"], 404, key=export["token"])

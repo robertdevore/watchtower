@@ -68,6 +68,14 @@
       "timeout_seconds": 35
     },
     {
+      "name": "Analyst question and evidence evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read tests/analyst.kujo"
+      },
+      "timeout_seconds": 10
+    },
+    {
       "name": "Offline capture integration",
       "check": "command_succeeds",
       "params": {

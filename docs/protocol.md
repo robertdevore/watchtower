@@ -19,6 +19,7 @@ Management requests carry the installation's administrator bearer credential and
 | Properties | GET and POST `/v1/properties` |
 | Activity briefing | GET `/v1/intelligence?since=MS` |
 | Diagnostics, storage and automation | GET `/v1/diagnostics`, POST `/v1/storage`, POST `/v1/maintenance` |
+| Authorized Analyst questions | POST `/v1/analyst` |
 | Available modules and current state | GET `/v1/modules` |
 
 Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. Lists cap responses at 250 events or 251 recorded frames, newest first. Multi-camera callers should use camera filters to avoid timestamp ties across pages. Camera POST uses `{id, action}` with approve, disable, enable, revoke or rotate, or setting fields such as name, group, mode, masks and zones. Rotation returns a new device credential to the one administrator request and invalidates the previous credential. The Android app currently supports replacement pairing through its enrollment screen. Evidence protection uses `{id, protected: 1}` or `0`. Acknowledgement uses `{id}`.
@@ -33,9 +34,13 @@ An administrator creates a grant with `POST /v1/viewer-sessions`:
 {"action":"create","label":"Workshop review","role":"review","hours":8,"cameras":["<camera-id>"]}
 ```
 
-Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET /v1/recordings/frame`, and `GET /v1/events`. Export adds `GET /v1/evidence` and `GET /v1/export/frame?id=ID`. Registry and list responses are scoped to assigned cameras. Direct lookups outside the scope return 404. Missing, expired, replaced, or revoked tokens return 401. Valid viewer tokens with insufficient role for a scoped route return 403. Management routes require administrator credentials.
+Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET /v1/recordings/frame`, `GET /v1/events`, and `POST /v1/analyst`. Export adds `GET /v1/evidence` and `GET /v1/export/frame?id=ID`. Registry and list responses are scoped to assigned cameras. Direct lookups outside the scope return 404. Missing, expired, replaced, or revoked tokens return 401. Valid viewer tokens with insufficient role for a scoped route return 403. Management routes require administrator credentials.
 
 `GET /v1/viewer-sessions` lists active grants for administrators without returning token material. The same POST accepts `{"action":"rotate","id":"<session-id>"}` or `{"action":"revoke","id":"<session-id>"}`. Creation and rotation disclose the replacement token only in that response. Exports through the administrator CLI retain their existing local evidence verification behavior.
+
+## Analyst API
+
+Analyst uses recording review permission and current camera grants. It returns scoped observation and recording references from local storage. [Questions, follow-ups, and response details](analyst.md)
 
 ## Alert API
 

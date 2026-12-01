@@ -20,11 +20,12 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Cartographer | Passed private layout and floor-plan access, PNG normalization and metadata stripping, checksum refusal, geometry and linkage validation, calibration invalidation, and snapshot/restore. Chrome exercised layered coverage, interactive drawing, property switching and PNG upload. |
 | Local workflows | Passed approval and role enforcement, UTC cross-midnight calendar checks, scheduled capture and pause behavior, deduplication under concurrent checks, scoped report and diagnostics output, degraded evidence results, and verified private online backups. Chrome exercised workflow creation, approval and disablement. RunLedger accepted the status-only receipt. |
 | Peer exchange | Passed authenticated, recipient-bound report and selected JPEG export, tamper rejection, and extraction. The installed Overwatch CLI (643893a) authenticated a synthetic packet used to find a selected camera outage. The installed Citadel CLI (c7fcb2a) imported the exact bundle, raised its classification to the compartment floor, and verified the encrypted original. |
+| Analyst | Passed grounded question interpretation, UTC periods, scope and revocation checks, object and motion citations, and Chrome follow-up and recording review. Detection counts are from stored model observations. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
 | Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
-| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its ten synthetic and procedure checks. |
+| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its eleven synthetic and procedure checks. |
 
 The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9f5da53a4d77cc5d12e370b2d8531504`. A rebuild may use a different development signing key or zip timestamps.
 
@@ -43,5 +44,5 @@ Kujo owns data and application policy. Go supplies TLS and media adapters, Java 
 - Supply the existing command center path to finish the reuse audit. Run the [physical Android procedure](../specs/android-acceptance.md) and record all results.
 - Verify Android across supported hardware, local IP cameras, webcam variants and Linux. Exercise the [camera discovery and profile workflow](camera-discovery.md) with authorized physical cameras. Evaluate remaining interoperability, iOS and WebRTC if those platforms remain in release scope.
 - Complete broader storage and external-volume recovery testing, process isolation, and longer-duration security, privacy and performance testing.
-- Complete physical Perimeter calibration, one-way camera transport timing, broader inference models, baseline policies, event correlation, broader alert delivery integrations and authorized workflows. The optional conversational Analyst and remote Relay remain open.
+- Complete physical Perimeter calibration, one-way camera transport timing, broader inference models, baseline policies, event correlation, broader alert delivery integrations and authorized workflows. Remote Relay remains open.
 - Add peer-native interpretation of Watchtower reports and richer recording attachments if required for release. Review third-party licenses, production signing and distribution.

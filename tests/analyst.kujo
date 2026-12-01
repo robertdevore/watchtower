@@ -1,0 +1,54 @@
+from src.analyst import analyst_question, analyst_camera, analyst_answer
+
+let monday := 1717372800000
+let day := 86400000
+let at := monday + 10*3600000
+let animal := analyst_question("How many animal detections occurred in the backyard this week?", {})
+assert(animal["intent"] == "animals" && animal["location"] == "backyard" && animal["period"] == "this week", "parse camera and period")
+assert(analyst_question("Was a package delivered today?", {})["intent"] == "package", "parse package")
+assert(analyst_question("What activity occurred in the driveway this morning?", {})["period"] == "this morning", "parse local morning")
+assert(analyst_question("Which cameras experienced recording interruptions?", {})["intent"] == "interruptions", "parse interruption")
+assert(analyst_question("When was movement detected in the garage?", {})["location"] == "garage", "parse motion")
+assert(analyst_question("Summarize activity across my registered cameras today.", {})["intent"] == "activity", "parse all-camera activity")
+assert(analyst_question("Where was Alice today?", {}) == null, "identity question rejected")
+assert(analyst_question("What about yesterday?", {}) == null, "follow-up needs a valid context")
+let next := analyst_question("What about yesterday?", {"period":"this week","intent":"animals"})
+assert(next["intent"] == "animals" && next["period"] == "yesterday" && next["inherit_camera"], "time follow-up inherits camera and intent")
+assert(analyst_question("And in the garage?", {"period":"this week","intent":"animals"})["location"] == "garage", "location follow-up")
+
+let db := db_connect("sqlite", ":memory:")
+for sql in split(read_file("src/schema.sql"), ";") {
+    if len(trim(sql)) > 0 { db_execute(db, sql, []) }
+}
+db_execute(db,"INSERT INTO cameras(id,name,source,credential,state) VALUES ('a','Backyard','fixture','xa','active'),('b','Garage','fixture','xb','active'),('c','Backyard','fixture','xc','active'),('d','Revoked','fixture','xd','revoked')",[])
+db_execute(db,"INSERT INTO viewer_sessions(id,label,digest,role,created_at,expires_at) VALUES ('review','review','digest','review',0,?)",[at+1])
+db_execute(db,"INSERT INTO viewer_cameras(session_id,camera_id) VALUES ('review','a'),('review','d')",[])
+db_execute(db,"INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,protected,masks) VALUES ('retained','a',?,?, 'digest',10,1,0,'[]')",[at-100,at-100])
+db_execute(db,"INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES ('object','a',?,'retained','object',?),('hidden','b',?,'','object',?),('revoked','d',?,'','object',?)",
+    [at-100,to_json({"model":"fixture","objects":[{"label":"dog"},{"label":"dog"},{"label":"animal"},{"label":"parcel"},{"label":"person"}]}),
+        at-100,to_json({"objects":[{"label":"cat"}]}),at-100,to_json({"objects":[{"label":"animal"}]})])
+db_execute(db,"INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES ('motion','a',?,'','motion',?),('outage','a',?,'retained','camera_stale','{}'),('late','a',?,'','motion','{}')",
+    [at-200,to_json({"zone":"Fence"}),at-300,at])
+assert(analyst_camera(db,"backyard",null,"")["error"] == "analyst_camera_ambiguous", "duplicate name requires explicit camera")
+assert(analyst_camera(db,"backyard",null,"review")["camera"] == "a", "resolve authorized camera without leaking duplicates")
+assert(analyst_camera(db,"garage",null,"review")["error"] == "analyst_camera_unavailable", "unauthorized name rejected")
+assert(analyst_camera(db,"", "d","review")["error"] == "analyst_camera_unavailable", "revoked grant rejected")
+let result := analyst_answer(db,animal,null,"review",at)
+assert(result["from"] == monday && result["to"] == at, "week is UTC starting Monday")
+assert(result["matched"] == 1 && result["count"] == 3, "counts detected animals only in granted cameras")
+let cited := result["evidence"][0]
+assert(cited["camera"] == "Backyard" && cited["event_id"] == "object" && cited["recording_id"] == "retained" && cited["recording_at"] == at-100, "cite matched camera's recording")
+assert(cited["detection"]["count"] == 3 && contains(cited["detection"]["classes"],"dog") && cited["detection"]["model"] == "fixture", "cite class and model")
+let package := analyst_answer(db,analyst_question("Was a package delivered today?",{}),"a","review",at)
+assert(package["count"] == 1 && len(package["limitations"]) >= 3, "package evidence remains distinct from a delivery finding")
+let daily := analyst_answer(db,analyst_question("Show activity today",{}),"a","review",at)
+assert(daily["count"] == 6 && daily["matched"] == 2 && daily["evidence"][1]["recording_id"] == null, "activity includes retained and expired evidence; upper time bound exclusive")
+let empty := analyst_answer(db,next,"a","review",at)
+assert(empty["count"] == 0 && len(empty["evidence"]) == 0 && empty["from"] == monday-day, "empty interval preserves scope and limits")
+db_execute(db,"INSERT INTO alert_rules(id,label,kind,selector,severity,cooldown_seconds,threshold,start_hour,end_hour,enabled,created_at) VALUES ('write','write','recording_failure','','high',1,0,0,24,1,?)",[at-1500])
+db_execute(db,"INSERT INTO alerts(id,rule_id,camera_id,group_key,severity,opened_at,last_seen,last_notice,occurrences,detail) VALUES ('writealert','write','a','write','high',?,?,?,6,'{}')",[at-400,at-10,at-300])
+let interrupted := analyst_answer(db,analyst_question("Which cameras experienced recording interruptions?",{}),null,"review",at)
+assert(interrupted["matched"] == 2 && interrupted["count"] == 2, "outage and write incident are distinct, grouped writes count once")
+assert(interrupted["evidence"][0]["kind"] == "camera_stale" && interrupted["evidence"][1]["alert_id"] == "writealert", "interruption cites event and alert")
+db_close(db)
+print("Analyst interpretation, evidence, UTC periods and authorization passed")
