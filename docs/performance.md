@@ -199,3 +199,16 @@ Ordinary frame median store work was 58 ms before and 48 ms after in the first m
 At source `c15f416`, the same locally built native and Vision binaries from the four-minute comparison ran two generated 2 FPS cameras and two Vision workers on the Intel Mac with 512 MiB RAM-backed HFS+. The station retained **3,771 of 4,800 scheduled frames (3.139 FPS)** over 1,201.269 seconds. The clients skipped 1,029 slots. The station matched every submitted upload to a recording and acknowledgment, with zero upload or live transport errors. All 549 Vision samples succeeded. Matching live footage returned in 2.13 seconds after reconnection, with outage and recovery events recorded. The strict cadence command returned exit status 1. [Twenty-minute writer preparation receipt](benchmarks/intel-mac-2026-12-01-writer-prep-twenty-minute.json)
 
 Both clients met cadence for the first five minutes. In the final minute they retained 128 of 240 slots. Ordinary frame median store preparation rose from 7 to 74 ms, SQLite write admission from 2 to 86 ms, and transaction work from 58.5 to 393 ms. Gateway JPEG processing stayed near 6.24 ms. Overall upload acknowledgment p95 was 1,124 ms and matching live JPEG p95 was 1,364 ms. The shared host's one-minute load average was 12.4 at launch, peaked at 17.3 in the minute samples, and was 10.8 in the final capture minute. RAM-backed storage had 426 MB free at the end. The slowdown extended to work outside the write transaction. The measurements leave the cause open.
+
+## Kujo routed HTTP control
+
+Run `scripts/benchmark-runtime-http` to isolate dispatch and JSON processing. It starts a fresh loopback Kujo process for each mode and sends 8,000 identical requests in eight blocks. The handler parses a small JSON document and hashes a fixed string. The request path consists of loopback HTTP, JSON parsing and hashing. The final block starts on a fresh client connection to check whether the cost persists across connections.
+
+| Kujo 1.10.0 execution mode | Handler p50, first → last block | Round-trip p50, first → last block | RSS at first → last block |
+| --- | ---: | ---: | ---: |
+| VM | 0.419 → 6.520 ms | 2.451 → 19.360 ms | 11,604 → 36,744 KiB |
+| Interpreter | 0.091 → 0.089 ms | 1.623 → 1.621 ms | 8,080 → 8,184 KiB |
+
+The VM creates a globally unique handler name per dispatch. Cleanup assigns `Null` to that name, leaving the binding in the environment. Dispatch copies the environment into a fresh VM, and some native calls refresh it again. The benchmark confirms request-count-dependent overhead independently of SQLite. The share of Watchtower's sustained slowdown attributable to dispatch remains open. [Benchmark receipt](benchmarks/intel-mac-2026-12-01-kujo-http-dispatch.json) · [Kujo v1.10.0 VM dispatch source](https://github.com/kujolang/kujo/blob/5d1eeca402f0dfbd1450452f796417fad0c5aa00/src/vm.rs#L7176-L7213) · [Environment copy](https://github.com/kujolang/kujo/blob/5d1eeca402f0dfbd1450452f796417fad0c5aa00/src/interpreter/mod.rs#L600-L606)
+
+The interpreter serves as a control for the small fixture. In Watchtower's capture-worker test, interpreter mode returned HTTP 500 for an unauthorized internal capture-plan request whose contract requires HTTP 404. Watchtower uses the VM.
