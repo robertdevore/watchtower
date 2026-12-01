@@ -164,7 +164,8 @@ def verify(root, mounted):
             assert stats["recorded_frames"] == stats["pending_media_removals"] == 1
             assert queued_file.read_bytes() == b"wrong volume"
 
-        for args in (["storage-check"], ["storage-bind", "--confirm"], ["backup", "create", str(root / "wrong-backup")]):
+        for args in (["storage-check"], ["storage-bind", "--confirm"], ["storage-reconcile", "--confirm"],
+                     ["backup", "create", str(root / "wrong-backup")]):
             wrong = subprocess.run(["./watchtower", *args], cwd=ROOT, env=env, capture_output=True, text=True)
             assert wrong.returncode != 0 and "volume identity mismatch" in wrong.stderr, (args, wrong.stderr)
         with run_station():
@@ -193,6 +194,13 @@ def verify(root, mounted):
             stats = status()
             assert stats["recorded_frames"] == 1 and stats["pending_media_removals"] == 0
             assert not original.exists() and not queued_file.exists()
+        partial = media / ("." + "D" * 22 + ".tmp")
+        partial.write_bytes(b"interrupted mounted write")
+        partial.chmod(0o600)
+        recovery = json.loads(command("./watchtower", "storage-reconcile", "--confirm", env=env, capture_output=True).stdout)
+        assert recovery["moved"] == [partial.name] and recovery["unresolved"] == 0
+        assert (station / recovery["batch"] / partial.name).read_bytes() == b"interrupted mounted write"
+        assert not partial.exists()
         audit = json.loads(command("./watchtower", "storage-check", env=env, capture_output=True).stdout)
         assert audit["healthy"] and audit["media"]["verified"] == 1
         backup, restored = root / "backup", root / "restored"

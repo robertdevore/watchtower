@@ -55,6 +55,8 @@ def main():
             evidence = run(service, station, core, gateway, env, black, motion)
             rejected = subprocess.run(["./watchtower", "backup", "create", str(Path(directory) / "locked")], cwd=ROOT, env=env, capture_output=True, text=True)
             assert rejected.returncode != 0 and "station data is in use" in rejected.stderr
+            reconcile = subprocess.run(["./watchtower", "storage-reconcile", "--confirm"], cwd=ROOT, env=env, capture_output=True, text=True)
+            assert reconcile.returncode != 0 and "station data is in use" in reconcile.stderr
             duplicate = subprocess.run(["./watchtower", "start"], cwd=ROOT, env=dict(env, WATCHTOWER_PORT=str(port())), capture_output=True, text=True, timeout=5)
             assert duplicate.returncode != 0 and "station data is in use" in duplicate.stderr
             rotation = subprocess.run(["./watchtower", "rotate-admin", "--confirm"], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -210,6 +212,7 @@ os._exit(0)
         station_service.terminate()
         station_service.communicate(timeout=10)
 
+    verify_reconciliation(station, env, orphan, evidence)
     filename = evidence["id"] + ".jpg"
     (backup / "media" / filename).write_bytes(b"tampered backup frame")
     (station / "media" / filename).unlink()
@@ -224,7 +227,69 @@ os._exit(0)
         assert result.returncode != 0 and "integrity verification" in result.stderr, result
     assert not (station.parent / "tampered").exists()
     assert not (station.parent / "incomplete").exists()
+    incomplete = subprocess.run(["./watchtower", "storage-reconcile", "--confirm"], cwd=ROOT, env=env, capture_output=True, text=True)
+    decision = json.loads(incomplete.stdout)
+    assert incomplete.returncode == 1 and decision["media_before"]["missing"] == 1 and decision["moved"] == []
     print("Offline backup, restore and storage reconciliation passed")
+
+
+def verify_reconciliation(station, env, orphan, evidence):
+    def reconcile(*flags):
+        return subprocess.run(["./watchtower", "storage-reconcile", *flags], cwd=ROOT, env=env, capture_output=True, text=True)
+
+    media = station / "media"
+    pending_id = "P" * 22
+    pending = media / (pending_id + ".jpg")
+    pending.write_bytes(evidence["bytes"])
+    pending.chmod(0o600)
+    with sqlite3.connect(station / "state.sqlite") as db:
+        db.execute("INSERT INTO media_purge(id,queued_at) VALUES(?,1)", (pending_id,))
+
+    held = {
+        orphan.name: evidence["bytes"],
+        ".kujo-private-12345678-1234-1234-1234-123456789abc.tmp": b"partial JPEG",
+        "." + "S" * 22 + ".tmp": b"",
+    }
+    for name, contents in held.items():
+        (media / name).write_bytes(contents)
+        (media / name).chmod(0o600)
+    unknown = media / "operator-note.txt"
+    unknown.write_text("test annotation")
+    symlink = media / ("Y" * 22 + ".jpg")
+    symlink.symlink_to(unknown.name)
+    oversized = media / ("X" * 22 + ".jpg")
+    with oversized.open("wb") as output:
+        output.truncate(1048577)
+    oversized.chmod(0o600)
+
+    assert reconcile().returncode == 2
+    assert all((media / name).exists() for name in held)
+    outcome = reconcile("--confirm")
+    result = json.loads(outcome.stdout)
+    assert outcome.returncode == 1 and result["unresolved"] == 3, outcome
+    assert result["media_before"]["interrupted_writes"] == 2
+    assert result["media_before"]["pending_purge"] >= 1
+    assert set(result["moved"]) == set(held)
+    batch = station / result["batch"]
+    assert batch.parent.parent == media and batch.stat().st_mode & 0o777 == 0o700
+    assert batch.parent.stat().st_mode & 0o777 == 0o700
+    for name, contents in held.items():
+        assert not (media / name).exists()
+        assert (batch / name).read_bytes() == contents and (batch / name).stat().st_mode & 0o777 == 0o600
+    assert (media / (evidence["id"] + ".jpg")).read_bytes() == pending.read_bytes() == evidence["bytes"]
+    assert symlink.is_symlink() and unknown.read_text() == "test annotation" and oversized.is_file()
+
+    symlink.unlink()
+    unknown.unlink()
+    oversized.unlink()
+    assert json.loads(command("./watchtower", "storage-check", env=env, capture_output=True).stdout)["healthy"]
+    repeated = reconcile("--confirm")
+    assert repeated.returncode == 0, repeated
+    assert json.loads(repeated.stdout)["moved"] == []
+    portable = station.parent / "reconciled-backup"
+    command("./watchtower", "backup", "create", str(portable), env=env, capture_output=True)
+    assert not (portable / "media" / batch.parent.name).exists()
+
 
 def run(service, root, core, gateway, env, black, motion):
     admin = (root / "admin.token").read_text().strip()
