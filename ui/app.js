@@ -9,7 +9,9 @@ let generation = 0;
 let refreshTimer = null;
 let sessionTimer = null;
 let alertTimer = null;
+let alertPoll = 0;
 let noticeKey = null;
+let desktopAlerts = null;
 let playbackTimer = null;
 let playbackRequest = 0;
 let liveGroup = '';
@@ -90,6 +92,7 @@ function signOut(reason = '') {
   resetCommandWorkspace();
   clearInterval(sessionTimer);
   clearInterval(alertTimer);
+  stopDesktopAlerts();
   setAlertCount(0);
   setAlertNotice(null);
   $('#token').value = '';
@@ -747,13 +750,63 @@ function setAlertNotice(notice) {
 
 async function refreshAlertCount() {
   const issued = credential;
+  const poll = ++alertPoll;
   try {
     const result = await request('alerts/count');
-    if (issued === credential && isAdministrator()) {
+    if (issued === credential && poll === alertPoll && isAdministrator()) {
       setAlertCount(result.unread);
       setAlertNotice(result.notice);
+      showDesktopAlert(result.notice);
     }
   } catch {}
+}
+
+function desktopAlertLabel() {
+  return desktopAlerts ? 'Disable desktop alerts' : 'Enable desktop alerts';
+}
+
+function closeDesktopAlert() {
+  if (!desktopAlerts?.notification) return;
+  desktopAlerts.notification.close();
+  desktopAlerts.notification = null;
+}
+
+function stopDesktopAlerts() {
+  closeDesktopAlert();
+  desktopAlerts = null;
+  const button = $('#desktop-alerts');
+  if (button) button.textContent = desktopAlertLabel();
+}
+
+function showDesktopAlert(notice) {
+  if (!desktopAlerts) return;
+  if (Notification.permission !== 'granted') {
+    stopDesktopAlerts();
+    return;
+  }
+  if (!notice || notice.last_notice < desktopAlerts.lastNotice) {
+    closeDesktopAlert();
+    return;
+  }
+  if (notice.last_notice === desktopAlerts.lastNotice) return;
+  desktopAlerts.lastNotice = notice.last_notice;
+  try {
+    closeDesktopAlert();
+    const notification = new Notification('Watchtower alert', {
+      body: 'Open Command to review the alert.',
+      tag: 'watchtower-alert',
+    });
+    desktopAlerts.notification = notification;
+    notification.onclick = () => {
+      if (!isAdministrator() || desktopAlerts?.notification !== notification) return;
+      window.focus();
+      closeDesktopAlert();
+      void openPanel('alerts');
+    };
+  } catch {
+    stopDesktopAlerts();
+    message('This browser could not display desktop alerts.');
+  }
 }
 
 function selectControl(section, label, options) {
@@ -779,6 +832,26 @@ async function alerts(id) {
   heading('Alerts');
   const filter = element('div', undefined, 'row');
   const state = selectControl(filter, 'Show alerts', [['active', 'Active'], ['resolved', 'Resolved'], ['all', 'All']]);
+  if (window.isSecureContext && typeof Notification === 'function') {
+    const desktop = action(desktopAlertLabel(), async () => {
+      if (desktopAlerts) {
+        stopDesktopAlerts();
+        message('Desktop alerts disabled.');
+        return;
+      }
+      if (await Notification.requestPermission() !== 'granted') {
+        if (current(id)) message('Desktop alerts require permission in your browser.');
+        return;
+      }
+      const {notice} = await request('alerts/count');
+      if (!current(id) || !isAdministrator()) return;
+      desktopAlerts = {lastNotice: notice?.last_notice ?? 0, notification: null};
+      desktop.textContent = desktopAlertLabel();
+      message('Desktop alerts enabled for this Command session.');
+    });
+    desktop.id = 'desktop-alerts';
+    filter.append(desktop);
+  }
   const list = element('div', undefined, 'stack');
   const settings = element('details');
   settings.append(element('summary', 'Alert policies and maintenance'));

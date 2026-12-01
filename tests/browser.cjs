@@ -3,6 +3,72 @@ const assert = require('node:assert/strict');
 const {readFile} = require('node:fs/promises');
 const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
 
+async function desktopAlertFixture(page) {
+  const url = process.env.WATCHTOWER_BROWSER_URL;
+  await page.context().grantPermissions(['notifications'], {origin: new URL(url).origin});
+  await page.addInitScript(() => {
+    window.testDesktopAlerts = [];
+    window.testDesktopCloses = 0;
+    const createInterval = window.setInterval.bind(window);
+    window.setInterval = (callback, delay, ...args) => createInterval(callback, delay === 10000 ? 100 : delay, ...args);
+    window.Notification = new Proxy(window.Notification, {
+      get(target, property) {
+        return property === 'requestPermission' ? target.requestPermission.bind(target) : Reflect.get(target, property);
+      },
+      construct(target, args) {
+        const notification = Reflect.construct(target, args);
+        window.testDesktopAlerts.push(args);
+        const close = notification.close.bind(notification);
+        notification.close = () => {
+          window.testDesktopCloses++;
+          close();
+        };
+        return notification;
+      },
+    });
+  });
+  const notice = (id, time, label) => ({id, last_notice: time, label, severity: 'warning'});
+  let newest = notice('old-fixture-id', 10, 'Earlier private label');
+  await page.route('**/v1/alerts/count', route => route.fulfill({json: {unread: 1, notice: newest}}));
+  await page.goto(url);
+  const token = page.getByLabel('Access token');
+  await token.fill(process.env.WATCHTOWER_TEST_TOKEN);
+  await token.press('Enter');
+  await page.getByRole('heading', {name: 'Live view'}).waitFor();
+  await page.locator('#alert-notice').filter({hasText: newest.label}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.testDesktopAlerts), []);
+  await page.locator('nav [data-panel="alerts"]').click();
+  await page.getByRole('button', {name: 'Enable desktop alerts'}).click();
+  await page.getByRole('button', {name: 'Disable desktop alerts'}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.testDesktopAlerts), []);
+  await page.locator('nav [data-panel="live"]').click();
+  newest = notice('new-fixture-id', 20, 'New private label');
+  await page.waitForFunction(() => window.testDesktopAlerts.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.testDesktopAlerts), [
+    ['Watchtower alert', {body: 'Open Command to review the alert.', tag: 'watchtower-alert'}],
+  ]);
+  newest = notice('older-fixture-id', 15, 'Promoted earlier alert');
+  await page.locator('#alert-notice').filter({hasText: newest.label}).waitFor();
+  assert.equal(await page.evaluate(() => window.testDesktopAlerts.length), 1);
+  assert.equal(await page.evaluate(() => window.testDesktopCloses), 1);
+  newest = notice('next-fixture-id', 21, 'Another new alert');
+  await page.waitForFunction(() => window.testDesktopAlerts.length === 2);
+  await page.locator('nav [data-panel="alerts"]').click();
+  await page.getByRole('button', {name: 'Disable desktop alerts'}).click();
+  await page.getByRole('button', {name: 'Enable desktop alerts'}).waitFor();
+  assert.equal(await page.evaluate(() => window.testDesktopCloses), 2);
+  newest = notice('disabled-fixture-id', 25, 'Arrived while disabled');
+  await page.locator('#alert-notice').filter({hasText: newest.label}).waitFor();
+  assert.equal(await page.evaluate(() => window.testDesktopAlerts.length), 2);
+  await page.getByRole('button', {name: 'Enable desktop alerts'}).click();
+  await page.getByRole('button', {name: 'Disable desktop alerts'}).waitFor();
+  newest = notice('last-fixture-id', 30, 'Arrived after re-enabling');
+  await page.waitForFunction(() => window.testDesktopAlerts.length === 3);
+  await page.locator('#signout').click();
+  await page.getByRole('heading', {name: 'Unlock Command'}).waitFor();
+  assert.equal(await page.evaluate(() => window.testDesktopCloses), 3);
+}
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.WATCHTOWER_CHROME,
@@ -15,6 +81,12 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
     const page = await browser.newPage({viewport: {width: 1260, height: 860}});
     const unexpected = [];
     page.on('pageerror', (error) => unexpected.push(error.message));
+    if (process.env.WATCHTOWER_DESKTOP_ALERT_FIXTURE) {
+      await desktopAlertFixture(page);
+      assert.deepEqual(unexpected, []);
+      process.stdout.write('Browser desktop alert consent, privacy, deduplication and sign-out passed\n');
+      return;
+    }
     await page.goto(process.env.WATCHTOWER_BROWSER_URL);
     const accessToken = page.getByLabel('Access token');
     const primary = !process.env.WATCHTOWER_RELAY_BROWSER && !process.env.WATCHTOWER_SYNC_BROWSER;
