@@ -30,7 +30,7 @@ Use Android API 35, SDK Build Tools 35.0.0, and JDK 17. Set `ANDROID_HOME` and r
 4. In Command, refresh the camera list and approve the request after confirming the phone's name. Choose a recording mode on that camera.
 5. Start the camera on the phone and grant camera permission. Keep the app foregrounded for streaming. The handset shows the paired station, capture format and upload acknowledgments, with **Stop camera** and **Dim display** controls. Open **Live view** on the Mac.
 
-The APK targets Android 35 and requires API 26 or later. The development signing key is private and local. Use a dedicated distribution key and an approved release process for production. Keep the same certificate when only the Mac's IP changes. When the gateway certificate changes, obtain the new fingerprint at the workstation and enroll the phone again.
+The APK targets Android 35 and requires API 26 or later. The development signing key is private and local. Use a dedicated distribution key for production. Keep the same gateway certificate when only the Mac's IP changes. When the gateway certificate changes, obtain the new fingerprint at the workstation and enroll the phone again. [Release signing for direct distribution](docs/installation.md#release-signing-for-direct-distribution)
 
 [Android SDK command-line tools](https://developer.android.com/tools) · [Camera2 reference](https://developer.android.com/reference/android/hardware/camera2/package-summary) · [Physical acceptance](specs/android-acceptance.md)
 
