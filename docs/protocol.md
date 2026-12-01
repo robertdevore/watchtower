@@ -36,6 +36,8 @@ An administrator creates a grant with `POST /v1/viewer-sessions`:
 
 Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET /v1/recordings/frame`, `GET /v1/events`, and `POST /v1/analyst`. Export adds `GET /v1/evidence` and `GET /v1/export/frame?id=ID`. Registry and list responses are scoped to assigned cameras. Direct lookups outside the scope return 404. Missing, expired, replaced, or revoked tokens return 401. Valid viewer tokens with insufficient role for a scoped route return 403. Management routes require administrator credentials.
 
+Successful live and historical JPEG responses include `X-Watchtower-Frame` with the identifier of the returned frame. This identifies the frame even when successive JPEGs contain identical bytes.
+
 `GET /v1/viewer-sessions` lists active grants for administrators without returning token material. The same POST accepts `{"action":"rotate","id":"<session-id>"}` or `{"action":"revoke","id":"<session-id>"}`. Creation and rotation disclose the replacement token only in that response. Exports through the administrator CLI retain their existing local evidence verification behavior.
 
 ## Private Relay API

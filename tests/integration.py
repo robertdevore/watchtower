@@ -334,7 +334,7 @@ def run(service, root, core, gateway, env, black, motion):
     admin = (root / "admin.token").read_text().strip()
     tls = None
 
-    def request(path, expected, data=None, key="", lan=False, headers=None):
+    def request(path, expected, data=None, key="", lan=False, headers=None, response_headers=None):
         if isinstance(data, dict):
             data = json.dumps(data).encode()
         fields = {"Content-Type": "application/json"}
@@ -351,6 +351,8 @@ def run(service, root, core, gateway, env, black, motion):
         with response:
             result = response.read()
             assert response.status == expected, (path, expected, response.status, result[:300])
+            if response_headers is not None:
+                response_headers.update((name.lower(), value) for name, value in response.headers.items())
             if response.headers["Content-Type"].startswith("application/json"):
                 return json.loads(result)
             return result
@@ -440,8 +442,11 @@ def run(service, root, core, gateway, env, black, motion):
     duration = time.perf_counter() - start
     assert moving["recorded"] is True
     submit(2, motion, 409)
-    request("/v1/live?camera=" + camera, 401)
-    assert request("/v1/live?camera=" + camera, 200, key=admin).startswith(b"\xff\xd8")
+    observed_headers = {}
+    request("/v1/live?camera=" + camera, 401, response_headers=observed_headers)
+    assert "x-watchtower-frame" not in observed_headers
+    assert request("/v1/live?camera=" + camera, 200, key=admin, response_headers=observed_headers).startswith(b"\xff\xd8")
+    assert observed_headers["x-watchtower-frame"] == moving["id"]
     recordings = request("/v1/recordings?camera=" + camera, 200, key=admin)["frames"]
     assert len(recordings) == 2, "pre-event frame promotion"
     events = request("/v1/events", 200, key=admin)["events"]

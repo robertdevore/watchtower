@@ -65,7 +65,7 @@ def ms(seconds):
     return round(1000 * seconds, 3)
 
 
-def exchange(connection, path, *, token="", body=None, extra=None):
+def exchange(connection, path, *, token="", body=None, extra=None, response_headers=None):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -75,6 +75,8 @@ def exchange(connection, path, *, token="", body=None, extra=None):
     headers.update(extra or {})
     connection.request("GET" if body is None else "POST", path, body, headers)
     response = connection.getresponse()
+    if response_headers is not None:
+        response_headers.update((name.lower(), value) for name, value in response.getheaders())
     return response.status, response.read()
 
 
@@ -198,16 +200,38 @@ def publish(upstream, camera, seq, jpeg):
     })
 
 
-def live_sample(core_connection, admin, directory, camera, frame, offered_at):
-    status, current = exchange(core_connection, "/v1/live?camera=" + camera["camera_id"], token=admin)
-    elapsed = ms(time.monotonic() - offered_at)
-    core_connection.close()
-    if status != 200 or not current.startswith(b"\xff\xd8"):
-        raise RuntimeError("an accepted frame was unavailable for live viewing")
+def live_sample(core, admin, directory, camera, frame, offered_at):
+    viewer = http.client.HTTPConnection("127.0.0.1", core, timeout=6)
+    headers = {}
+    try:
+        status, current = exchange(viewer, "/v1/live?camera=" + camera["camera_id"], token=admin,
+                                   response_headers=headers)
+        elapsed = ms(time.monotonic() - offered_at)
+    finally:
+        viewer.close()
+    if status == 404:
+        return "stale", None
+    if status != 200 or not current.startswith(b"\xff\xd8") or "x-watchtower-frame" not in headers:
+        raise RuntimeError(f"invalid live sample response (HTTP {status})")
+    if headers["x-watchtower-frame"] != frame["id"]:
+        return "superseded", None
     stored = directory / "media" / (frame["id"] + ".jpg")
     if hashlib.sha256(current).digest() != hashlib.sha256(stored.read_bytes()).digest():
         raise RuntimeError("live sample does not match the accepted frame")
-    return elapsed
+    return "matched", elapsed
+
+
+def collect_live_sample(future, result):
+    try:
+        outcome, elapsed = future.result()
+    except (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException) as error:
+        category = type(error).__name__
+        errors = result["live_transport_errors"]
+        errors[category] = errors.get(category, 0) + 1
+        return
+    result["live_samples"][outcome] += 1
+    if outcome == "matched":
+        result["capture_to_live_ms"].append(elapsed)
 
 
 def capture_rejection(response):
@@ -229,15 +253,16 @@ def capture_rejection(response):
     return "unclassified"
 
 
-def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, order):
+def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, order, viewers):
     upstream = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=6)
-    viewer = http.client.HTTPConnection("127.0.0.1", core, timeout=6)
     total = round(duration * fps)
     result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
               "replies": {}, "rejection_reasons": {}, "upload_transport_errors": {}, "live_transport_errors": {},
+              "live_samples": {"matched": 0, "superseded": 0, "stale": 0, "busy": 0},
               "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}}
     index = 0
     phase = order / (2 * fps)
+    sample = None
     try:
         while index < total:
             target = start + phase + index / fps
@@ -273,13 +298,12 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
                 result["accepted_per_minute"][bucket] = result["accepted_per_minute"].get(bucket, 0) + 1
                 result["ingest_ms"].append(elapsed)
                 if result["accepted"] % max(1, 5 * fps) == 1:
-                    try:
-                        result["capture_to_live_ms"].append(live_sample(viewer, admin, directory, camera, frame, before))
-                    except (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException) as error:
-                        category = type(error).__name__
-                        errors = result["live_transport_errors"]
-                        errors[category] = errors.get(category, 0) + 1
-                        viewer.close()
+                    if sample is not None and not sample.done():
+                        result["live_samples"]["busy"] += 1
+                    else:
+                        if sample is not None:
+                            collect_live_sample(sample, result)
+                        sample = viewers.submit(live_sample, core, admin, directory, camera, frame, before)
             else:
                 reason = capture_rejection(response)
                 errors = result["rejection_reasons"]
@@ -287,7 +311,8 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
             index += 1
     finally:
         upstream.close()
-        viewer.close()
+    if sample is not None:
+        collect_live_sample(sample, result)
     return result
 
 
@@ -314,7 +339,9 @@ def reconnect(directory, core, gateway, tls, admin, camera, jpeg, last_accept):
         status, response = publish(device, camera, state["sequence"] + 1, jpeg)
         if status != 201:
             raise RuntimeError(f"reconnected camera was rejected with HTTP {status}")
-        visible = live_sample(viewer, admin, directory, camera, json.loads(response), resumed)
+        outcome, visible = live_sample(core, admin, directory, camera, json.loads(response), resumed)
+        if outcome != "matched":
+            raise RuntimeError("the reconnected frame was unavailable for live viewing")
         events = json_response(viewer, "/v1/events", token=admin)["events"]
         kinds = {event["kind"] for event in events if event["camera_id"] == camera["camera_id"]}
         if not {"camera_stale", "camera_restored"} <= kinds:
@@ -352,9 +379,10 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                     sample = process_sample(process.pid)
                     memory.append((int((time.monotonic() - started) // 60), sample["rss_bytes"]))
 
-            with ThreadPoolExecutor(max_workers=profile.cameras + 1) as pool:
+            with ThreadPoolExecutor(max_workers=max(1, profile.cameras)) as viewers, \
+                    ThreadPoolExecutor(max_workers=profile.cameras + 1) as pool:
                 sampler = pool.submit(sample_memory)
-                workers = [pool.submit(capture, directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, index)
+                workers = [pool.submit(capture, directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, index, viewers)
                            for index, camera in enumerate(cameras)]
                 try:
                     time.sleep(max(0, start + duration - time.monotonic()))
@@ -388,6 +416,7 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
 
             result = {
                 "profile": profile.name, "cameras": profile.cameras, "recording_mode": profile.mode,
+                "live_sampling": "independent_exact_frame",
                 "motion": profile.motion, "objects": profile.objects, "target_fps_per_camera": fps if cameras else 0,
                 "configured_seconds": duration, "observed_seconds": round(elapsed, 3), "init_ms": init_ms,
                 "start_to_core_and_tls_ready_ms": startup_ms,

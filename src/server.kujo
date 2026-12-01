@@ -865,7 +865,7 @@ func jpeg(id, digest) {
     if !file_exists(path) { return problem(404, "footage_unavailable") }
     let data := read_binary_file_beneath(root + "/media", id + ".jpg", max_frame)
     if sha256(data) != digest { return problem(409, "recording_integrity_failed") }
-    return headers(set_header(http_response(200, data), "Content-Type", "image/jpeg"))
+    return headers(set_headers(http_response(200, data), {"Content-Type":"image/jpeg", "X-Watchtower-Frame":id}))
 }
 
 func live(db, req, session) {
