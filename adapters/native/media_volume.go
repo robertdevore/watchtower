@@ -194,6 +194,10 @@ func publishVolumeFrame(root, id string, input io.Reader) error {
 	if err != nil || len(data) == 0 || len(data) > maxFrame {
 		return errors.New("invalid recording size")
 	}
+	return publishRecording(directory, id, data)
+}
+
+func publishRecording(directory *os.File, id string, data []byte) error {
 	base := int(directory.Fd())
 	temporary := "." + id + ".tmp"
 	fd, err := unix.Openat(base, temporary, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0600)

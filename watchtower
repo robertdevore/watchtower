@@ -61,6 +61,7 @@ Watchtower commands
   maintain                 Run retention and check for camera outages
   storage-check            Validate the offline database and recording index
   storage-reconcile --confirm  Preserve unindexed recordings and interrupted writes for review
+  storage-repair BACKUP FRAME --confirm  Restore one indexed JPEG from a verified backup
   storage-bind --confirm   Bind the current private media directory while offline
   backup create DIRECTORY  Snapshot the offline station to a new directory
   backup verify DIRECTORY  Validate a backup database and file digests
@@ -198,6 +199,11 @@ HELP
             exec build/watchtower-native bind-media "$runtime" "$WATCHTOWER_DATA"
         fi
         exec build/watchtower-native reconcile-media "$runtime" "$WATCHTOWER_DATA"
+        ;;
+    storage-repair)
+        [[ $# == 3 && $1 == /* && $3 == --confirm ]] || { echo 'Use watchtower storage-repair ABSOLUTE_BACKUP FRAME --confirm.' >&2; exit 2; }
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        exec build/watchtower-native repair-media "$runtime" "$WATCHTOWER_DATA" "$1" "$2"
         ;;
     storage-check|backup)
         [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
