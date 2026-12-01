@@ -1,3 +1,4 @@
+from admin import admin_credential
 from detectors import discover_models, detector_capabilities, detector_named, verified_detector, note_inference
 from zone_rules import zone_field, clean_zones, clean_masks, clean_exclusions, active_zones, compiled_exclusions, grid_exclusions, motion_reducer, retention_window
 from presence import scoped_detections, presence_sample, retain_active_presence, object_signature
@@ -12,7 +13,7 @@ from intelligence import quiet_baseline
 let root := env("WATCHTOWER_DATA")
 let port := to_int(env("WATCHTOWER_PORT"))
 let host := "127.0.0.1:" + to_string(port)
-let admin := trim(read_file(root + "/admin.token"))
+let admin := admin_credential(root)
 let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 

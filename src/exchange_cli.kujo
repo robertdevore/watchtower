@@ -1,3 +1,4 @@
+from admin import admin_credential
 from client import station_request
 from exchange_protocol import exchange_digest, exchange_id, exchange_recipient, exchange_recipient_id, exchange_classification, seal_exchange, verify_exchange, exchange_receipt
 
@@ -31,7 +32,7 @@ func operator_request() {
 func station(method, path, body) {
     let root := env("WATCHTOWER_DATA")
     let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
-    let token := trim(read_file(root + "/admin.token"))
+    let token := admin_credential(root)
     let result := station_request(base, token, method, path, body, 6000)
     match result {
         case Ok(response): {

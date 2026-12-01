@@ -23,6 +23,7 @@ Watchtower commands
   init                     Initialize private state and an administrator token
   start                    Run Kujo on loopback, with optional WATCHTOWER_LAN
   token                    Print the local administrator token
+  rotate-admin --confirm   Replace or recover the offline administrator credential
   gateway-info             Print the device TLS certificate fingerprint
   adapter-enroll KIND INPUT NAME CONFIG [AUTH_FILE]  Create a pending adapter
   adapter-capabilities     List adapter capabilities and installed runtimes
@@ -79,10 +80,20 @@ HELP
         ;;
     version) echo 'Watchtower 0.1.0-dev' ;;
     dashboard) printf 'http://127.0.0.1:%s/\n' "$WATCHTOWER_PORT" ;;
-    init)
-        mkdir -p "$WATCHTOWER_DATA"/{spool,media}
-        chmod 700 "$WATCHTOWER_DATA" "$WATCHTOWER_DATA"/{spool,media}
-        exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-fs-write --allow-random src/cli.kujo -- init
+    init|rotate-admin)
+        [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+        if [[ $command == init && $# == 0 ]]; then
+            mkdir -p "$WATCHTOWER_DATA"/{spool,media}
+            chmod 700 "$WATCHTOWER_DATA" "$WATCHTOWER_DATA"/{spool,media}
+        elif [[ $command != rotate-admin || $# != 1 || $1 != --confirm ]]; then
+            echo 'Use watchtower init or watchtower rotate-admin --confirm.' >&2
+            exit 2
+        fi
+        exec build/watchtower-native lock-station "$WATCHTOWER_DATA" "$PWD/watchtower" _admin "$command" "$@"
+        ;;
+    _admin)
+        [[ "${WATCHTOWER_LOCK_FD:-}" =~ ^[0-9]+$ ]] || { echo 'Use Watchtower to acquire the station lock.' >&2; exit 2; }
+        exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-fs-write --allow-random src/cli.kujo -- "$@"
         ;;
     adapter-probe)
         exec build/watchtower-native camera-probe "$@"

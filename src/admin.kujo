@@ -1,0 +1,15 @@
+export func require_private_admin_file(root) {
+    let metadata := io_file_metadata(root + "/admin.token")
+    if type_of(metadata) != "dict" || !metadata["is_file"] || !contains([256,384], metadata["mode"]) {
+        throw("administrator credential requires a private regular file")
+    }
+}
+
+export func admin_credential(root) {
+    require_private_admin_file(root)
+    let token := trim(read_file_beneath(root,"admin.token",128))
+    if !regex_match(token,"^[A-Za-z0-9_-]{43}$") {
+        throw("administrator credential is invalid")
+    }
+    return token
+}

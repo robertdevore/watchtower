@@ -1,21 +1,50 @@
 from client import station_request
+from admin import admin_credential, require_private_admin_file
 
 let root := env("WATCHTOWER_DATA")
 let command := args()
 let action := command[0]
-if action == "init" {
-    if !file_exists(root + "/admin.token") {
-        let secret := reveal(secure_random_token(32))
-        io_write_private_file(root + "/admin.token", secret + "\n", 384)
+if action == "init" || action == "rotate-admin" {
+    if env("WATCHTOWER_LOCK_FD") == "" {
+        throw("use the Watchtower station launcher for credential changes")
     }
-    print(to_json({"initialized": true, "state": root}))
+    let path := root + "/admin.token"
+    let present := file_exists(path)
+    let rotating := action == "rotate-admin"
+    if rotating && (len(command) != 2 || command[1] != "--confirm") {
+        throw("administrator credential rotation requires --confirm")
+    }
+    if !rotating && present {
+        admin_credential(root)
+    } else {
+        if present {
+            require_private_admin_file(root)
+        } else {
+            let initialized := file_exists(root + "/state.sqlite")
+            if !initialized && rotating { throw("run Watchtower init for a new station") }
+            if initialized && !rotating { throw("run Watchtower rotate-admin --confirm to recover this station") }
+        }
+        let replacement := reveal(secure_random_token(32))
+        if write_file_atomic_beneath(root,"admin.token",replacement + "\n",present) != true {
+            throw("administrator credential could not be published")
+        }
+        if sync_directory_beneath(root,".") != true {
+            throw("administrator credential was published but directory durability is unconfirmed")
+        }
+        require_private_admin_file(root)
+    }
+    if rotating {
+        print(to_json({"rotated":true,"restart_required":true}))
+    } else {
+        print(to_json({"initialized":true,"state":root}))
+    }
     exit(0)
 }
 if action == "token" {
-    print(trim(read_file(root + "/admin.token")))
+    print(admin_credential(root))
     exit(0)
 }
-let token := trim(read_file(root + "/admin.token"))
+let token := admin_credential(root)
 let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
 func call(method, path, body, secret) {
     mut timeout := 6000
