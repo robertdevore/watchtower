@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Measure an isolated Watchtower station on macOS using generated JPEGs."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import socket
+import ssl
+import statistics
+import subprocess
+import tempfile
+import threading
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FULL_ZONE = {"name": "Fixture", "rect": [0, 0, 1000, 1000], "threshold": 25, "minimum": 0.08}
+POSES = [
+    "color=black:s=320x240",
+    "color=black:s=320x240,drawbox=x=16:y=32:w=140:h=140:c=white:t=fill",
+]
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    cameras: int
+    mode: str
+    motion: bool = False
+    objects: bool = False
+
+
+PROFILES = (
+    Profile("idle", 0, "off"),
+    Profile("recording", 1, "continuous"),
+    Profile("multi_recording", 2, "continuous"),
+    Profile("motion", 1, "motion", motion=True),
+    Profile("object", 1, "object", objects=True),
+    Profile("combined", 2, "continuous", motion=True, objects=True),
+    Profile("soak", 2, "continuous", motion=True, objects=True),
+)
+
+
+def command(*args, **options):
+    return subprocess.run(args, cwd=ROOT, check=True, **options)
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def ms(seconds):
+    return round(1000 * seconds, 3)
+
+
+def exchange(connection, path, *, token="", body=None, extra=None):
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if isinstance(body, dict):
+        body = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    headers.update(extra or {})
+    connection.request("GET" if body is None else "POST", path, body, headers)
+    response = connection.getresponse()
+    return response.status, response.read()
+
+
+def json_response(connection, path, expected=200, **params):
+    status, response = exchange(connection, path, **params)
+    if status != expected:
+        raise RuntimeError(f"{path.split('?')[0]} returned {status}, expected {expected}")
+    return json.loads(response)
+
+
+def await_station(process, core, gateway, directory, start):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("station exited before opening its listeners")
+        try:
+            with_connection = http.client.HTTPConnection("127.0.0.1", core, timeout=1)
+            try:
+                if exchange(with_connection, "/v1/health")[0] != 200:
+                    raise OSError("station booting")
+            finally:
+                with_connection.close()
+            tls = ssl.create_default_context(cafile=str(directory / "device.crt"))
+            tls.check_hostname = False  # The private fixture trusts only its newly generated gateway leaf.
+            with socket.create_connection(("127.0.0.1", gateway), timeout=1) as sock:
+                with tls.wrap_socket(sock, server_hostname="127.0.0.1"):
+                    return tls, ms(time.monotonic() - start)
+        except OSError:
+            time.sleep(0.04)
+    raise RuntimeError("station core and TLS listener did not become ready")
+
+
+@contextmanager
+def station(directory):
+    core, gateway = port(), port()
+    while core == gateway:
+        gateway = port()
+    env = dict(os.environ, WATCHTOWER_DATA=str(directory), WATCHTOWER_PORT=str(core),
+               WATCHTOWER_LAN=f"127.0.0.1:{gateway}")
+    initialized = time.monotonic()
+    command("./watchtower", "init", env=env, stdout=subprocess.DEVNULL, timeout=15)
+    init_ms = ms(time.monotonic() - initialized)
+    admin = (directory / "admin.token").read_text().strip()
+    with tempfile.TemporaryFile() as log:
+        start = time.monotonic()
+        process = subprocess.Popen(["./watchtower", "start"], cwd=ROOT, env=env, stdout=log,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            tls, startup = await_station(process, core, gateway, directory, start)
+            yield process, core, gateway, admin, tls, init_ms, startup
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
+
+
+def cpu_seconds(text):
+    days, separator, rest = text.partition("-")
+    seconds = 86400 * int(days) if separator else 0
+    for index, field in enumerate(reversed((rest if separator else days).split(":"))):
+        seconds += 60 ** index * float(field)
+    return seconds
+
+
+def process_sample(root):
+    rows = {}
+    output = command("ps", "-S", "-axo", "pid=,ppid=,time=,rss=", capture_output=True, text=True, timeout=10).stdout
+    for line in output.splitlines():
+        pid, parent, used, rss = line.split()
+        rows[int(pid)] = (int(parent), used, int(rss) * 1024)
+    if root not in rows:
+        raise RuntimeError("station process is missing during sampling")
+    family = {root}
+    while True:
+        children = {pid for pid, (parent, _, _) in rows.items() if parent in family}
+        if children <= family:
+            break
+        family.update(children)
+    return {"cpu_seconds": sum(cpu_seconds(rows[pid][1]) for pid in family),
+            "rss_bytes": sum(rows[pid][2] for pid in family), "processes": len(family)}
+
+
+def tree_usage(root):
+    totals = {"logical_bytes": 0, "allocated_bytes": 0}
+    for path in root.rglob("*"):
+        if path.is_file():
+            size = path.stat()
+            totals["logical_bytes"] += size.st_size
+            totals["allocated_bytes"] += size.st_blocks * 512
+    return totals
+
+
+def distribution(values):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return {"samples": len(values), "p50": round(statistics.median(ordered), 3),
+            "p95": ordered[math.ceil(0.95 * len(ordered)) - 1], "maximum": ordered[-1]}
+
+
+def enroll(admin_connection, admin, upstream, name, mode):
+    ticket = json_response(admin_connection, "/v1/pairing", 201, token=admin, body={})["ticket"]
+    camera = json_response(upstream, "/v1/device/claim", 201,
+                           body={"ticket": ticket, "name": name, "source": "fixture"})
+    camera_id = camera["camera_id"]
+    json_response(admin_connection, "/v1/cameras", token=admin, body={"id": camera_id, "action": "approve"})
+    json_response(admin_connection, "/v1/cameras", token=admin,
+                  body={"id": camera_id, "mode": mode, "zones": [FULL_ZONE]})
+    return camera
+
+
+def publish(upstream, camera, seq, jpeg):
+    return exchange(upstream, "/v1/device/frame", token=camera["credential"], body=jpeg, extra={
+        "Content-Type": "image/jpeg",
+        "X-Watchtower-Sequence": str(seq),
+        "X-Watchtower-Captured-At": str(time.time_ns() // 1_000_000),
+    })
+
+
+def live_sample(core_connection, admin, directory, camera, frame, offered_at):
+    status, current = exchange(core_connection, "/v1/live?camera=" + camera["camera_id"], token=admin)
+    elapsed = ms(time.monotonic() - offered_at)
+    core_connection.close()
+    if status != 200 or not current.startswith(b"\xff\xd8"):
+        raise RuntimeError("an accepted frame was unavailable for live viewing")
+    stored = directory / "media" / (frame["id"] + ".jpg")
+    if hashlib.sha256(current).digest() != hashlib.sha256(stored.read_bytes()).digest():
+        raise RuntimeError("live sample does not match the accepted frame")
+    return elapsed
+
+
+def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, order):
+    upstream = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=6)
+    viewer = http.client.HTTPConnection("127.0.0.1", core, timeout=6)
+    total = round(duration * fps)
+    result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
+              "replies": {}, "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}}
+    index = 0
+    phase = order / (2 * fps)
+    try:
+        while index < total:
+            target = start + phase + index / fps
+            remaining = target - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
+            overdue = min(total - index, max(0, int((time.monotonic() - target) * fps)))
+            if overdue:
+                result["skipped"] += overdue
+                index += overdue
+                continue
+            result["submitted"] += 1
+            before = time.monotonic()
+            jpeg = jpeg_pair[(index // max(1, fps)) % 2]
+            status, response = publish(upstream, camera, index + 1, jpeg)
+            elapsed = ms(time.monotonic() - before)
+            code = str(status)
+            result["replies"][code] = result["replies"].get(code, 0) + 1
+            if status == 201:
+                frame = json.loads(response)
+                result["accepted"] += 1
+                result["_last_accept_at"] = time.monotonic()
+                result["recording_acks"] += int(frame["recorded"])
+                bucket = str(index // (fps * 60))
+                result["accepted_per_minute"][bucket] = result["accepted_per_minute"].get(bucket, 0) + 1
+                result["ingest_ms"].append(elapsed)
+                if result["accepted"] % max(1, 5 * fps) == 1:
+                    result["capture_to_live_ms"].append(live_sample(viewer, admin, directory, camera, frame, before))
+            index += 1
+    finally:
+        upstream.close()
+        viewer.close()
+    return result
+
+
+def reconnect(directory, core, gateway, tls, admin, camera, jpeg, last_accept):
+    viewer = http.client.HTTPConnection("127.0.0.1", core, timeout=5)
+    device = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=5)
+    before = time.monotonic()
+    try:
+        while time.monotonic() - before < 8:
+            status, _ = exchange(viewer, "/v1/live?camera=" + camera["camera_id"], token=admin)
+            if status == 404:
+                break
+            if status != 200:
+                raise RuntimeError(f"unexpected paused live status {status}")
+            time.sleep(0.08)
+        else:
+            raise RuntimeError("paused fixture did not become stale")
+        stale = time.monotonic()
+        viewer.close()
+        time.sleep(max(0, last_accept + 12.25 - stale))
+        json_response(viewer, "/v1/maintenance", token=admin, body={})
+        resumed = time.monotonic()
+        state = json_response(device, "/v1/device/status", token=camera["credential"], body={})
+        status, response = publish(device, camera, state["sequence"] + 1, jpeg)
+        if status != 201:
+            raise RuntimeError(f"reconnected camera was rejected with HTTP {status}")
+        visible = live_sample(viewer, admin, directory, camera, json.loads(response), resumed)
+        events = json_response(viewer, "/v1/events", token=admin)["events"]
+        kinds = {event["kind"] for event in events if event["camera_id"] == camera["camera_id"]}
+        if not {"camera_stale", "camera_restored"} <= kinds:
+            raise RuntimeError("the station did not record the fixture outage and recovery")
+        return {"last_ack_to_stale_sample_ms": ms(stale - last_accept),
+                "last_ack_to_reconnect_start_ms": ms(resumed - last_accept),
+                "reconnect_to_live_ms": visible, "outage_and_recovery_events": True}
+    finally:
+        viewer.close()
+        device.close()
+
+
+def observe_profiles(profile, directory, jpeg_pair, duration, fps):
+    with station(directory) as (process, core, gateway, admin, tls, init_ms, startup_ms):
+        admin_connection = http.client.HTTPConnection("127.0.0.1", core, timeout=8)
+        upstream = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=8)
+        try:
+            json_response(admin_connection, "/v1/storage", token=admin,
+                          body={"motion_enabled": int(profile.motion), "object_enabled": int(profile.objects),
+                                "object_interval_ms": 4000, "quota_bytes": 268435456, "retention_hours": 24})
+            cameras = [enroll(admin_connection, admin, upstream, f"Benchmark camera {index + 1}", profile.mode)
+                       for index in range(profile.cameras)]
+            admin_connection.close()
+            upstream.close()
+            disk = shutil.disk_usage(directory)
+            starting_storage = tree_usage(directory)
+            first = process_sample(process.pid)
+            memory = [(0, first["rss_bytes"])]
+            quit_sampler = threading.Event()
+            started = time.monotonic()
+            start = started + 0.20
+
+            def sample_memory():
+                while not quit_sampler.wait(2):
+                    sample = process_sample(process.pid)
+                    memory.append((int((time.monotonic() - started) // 60), sample["rss_bytes"]))
+
+            with ThreadPoolExecutor(max_workers=profile.cameras + 1) as pool:
+                sampler = pool.submit(sample_memory)
+                workers = [pool.submit(capture, directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, index)
+                           for index, camera in enumerate(cameras)]
+                try:
+                    time.sleep(max(0, start + duration - time.monotonic()))
+                    results = [worker.result() for worker in workers]
+                finally:
+                    quit_sampler.set()
+                    sampler.result()
+            end = process_sample(process.pid)
+            elapsed = time.monotonic() - started
+            memory.append((int(elapsed // 60), end["rss_bytes"]))
+            peak_by_minute = {}
+            for minute, rss in memory:
+                peak_by_minute[minute] = max(peak_by_minute.get(minute, 0), rss)
+            ending_storage = tree_usage(directory)
+            stats = json_response(admin_connection, "/v1/diagnostics", token=admin)
+            detectors = json_response(admin_connection, "/v1/detectors", token=admin)
+            command_summary = json_response(admin_connection, "/v1/command/history", token=admin)
+            accepted = sum(item["accepted"] for item in results)
+            ingest = command_summary["ingest"]
+            activity = command_summary["activity"]
+            if sum(row["accepted_frames"] for row in ingest) != accepted:
+                raise RuntimeError(f"profile {profile.name} disagreed with the station frame count")
+            cpu = end["cpu_seconds"] - first["cpu_seconds"]
+            if cpu < 0 or (cameras and accepted == 0):
+                raise RuntimeError(f"profile {profile.name} had an invalid CPU sample or received no frames")
+            motion_events = sum(item["motion_events"] for item in activity)
+            if profile.motion and motion_events == 0:
+                raise RuntimeError(f"profile {profile.name} did not exercise motion detection")
+            inference = next((item for item in detectors["metrics"] if item["model"] == "apple-vision"), None)
+            if profile.objects and (not inference or inference["successes"] == 0):
+                raise RuntimeError(f"profile {profile.name} recorded no successful Apple Vision samples")
+
+            result = {
+                "profile": profile.name, "cameras": profile.cameras, "recording_mode": profile.mode,
+                "motion": profile.motion, "objects": profile.objects, "target_fps_per_camera": fps if cameras else 0,
+                "configured_seconds": duration, "observed_seconds": round(elapsed, 3), "init_ms": init_ms,
+                "start_to_core_and_tls_ready_ms": startup_ms,
+                "cpu_seconds": round(cpu, 3), "mean_cpu_percent_of_one_core": round(100 * cpu / elapsed, 2),
+                "resident_bytes": {"start": first["rss_bytes"], "end": end["rss_bytes"],
+                                   "peak_sample": max(peak_by_minute.values()), "samples": len(memory),
+                                   "minute_peaks": peak_by_minute},
+                "capture_to_upload_ack_ms": distribution([value for item in results for value in item["ingest_ms"]]),
+                "capture_to_matching_live_jpeg_ms": distribution([value for item in results for value in item["capture_to_live_ms"]]),
+                "capture": [{key: value for key, value in item.items() if not key.startswith("_") and not key.endswith("_ms")}
+                            for item in results],
+                "accepted_frames_per_second": round(accepted / elapsed, 3),
+                "recorded_frames": stats["recorded_frames"], "retained_frames_per_second": round(stats["recorded_frames"] / elapsed, 3),
+                "media_index_bytes": stats["media_bytes"],
+                "station_growth_bytes": {key: ending_storage[key] - starting_storage[key] for key in starting_storage},
+                "filesystem_capacity_bytes": disk.total, "filesystem_free_before_bytes": disk.free,
+                "filesystem_free_after_bytes": shutil.disk_usage(directory).free,
+                "motion_events": motion_events, "object_detections": sum(row["object_detections"] for row in activity),
+                "station_input_bytes": sum(row["jpeg_payload_bytes"] for row in ingest),
+                "station_detectors": {"adapter": detectors["hardware"], "metrics": inference,
+                                      "samples_per_second": round(inference["successes"] / elapsed, 3) if inference else 0,
+                                      "mean_attempt_ms": round(inference["total_ms"] / inference["attempts"], 3) if inference else None},
+            }
+            if profile.name == "soak":
+                result["reconnection"] = reconnect(directory, core, gateway, tls, admin,
+                                                   cameras[0], jpeg_pair[0], results[0]["_last_accept_at"])
+                if sum(item["submitted"] for item in results) != accepted:
+                    raise RuntimeError("soak contained rejected fixture frames")
+            return result
+        finally:
+            upstream.close()
+            admin_connection.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seconds", type=int, default=20, choices=range(8, 121), metavar="8..120")
+    parser.add_argument("--soak-seconds", type=int, default=300, choices=range(8, 3601), metavar="8..3600")
+    parser.add_argument("--fps", type=int, default=2, choices=range(1, 5))
+    parser.add_argument("--profile", action="append", choices=[profile.name for profile in PROFILES])
+    arguments = parser.parse_args()
+    if platform.system() != "Darwin":
+        parser.error("process sampling uses macOS ps -S")
+    if not (ROOT / "build/watchtower-native").is_file():
+        parser.error("build the station with scripts/build-native")
+    profiles = [profile for profile in PROFILES if not arguments.profile or profile.name in arguments.profile]
+    if any(profile.objects for profile in profiles) and not (ROOT / "build/watchtower-vision").is_file():
+        parser.error("build the Apple Vision adapter with scripts/build-vision")
+    jpeg_pair = [command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", pose, "-frames:v", "1",
+                         "-f", "mjpeg", "-", capture_output=True, timeout=15).stdout for pose in POSES]
+    report = {"schema": "watchtower.station-benchmark/v1",
+              "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "source_commit": command("git", "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip(),
+              "host": {"model": command("sysctl", "-n", "hw.model", capture_output=True, text=True).stdout.strip(),
+                       "macos": platform.mac_ver()[0], "architecture": platform.machine(),
+                       "logical_cpus": os.cpu_count(), "ram_bytes": int(command("sysctl", "-n", "hw.memsize",
+                                                                                 capture_output=True, text=True).stdout)},
+              "input": {"kind": "generated fixture over loopback TLS", "width": 320, "height": 240,
+                        "jpeg_bytes": [len(jpeg) for jpeg in jpeg_pair]},
+              "profiles": []}
+    with tempfile.TemporaryDirectory(prefix="watchtower-performance-") as temporary:
+        for profile in profiles:
+            length = arguments.soak_seconds if profile.name == "soak" else arguments.seconds
+            report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair, length, arguments.fps))
+    print(json.dumps(report, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
