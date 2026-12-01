@@ -24,7 +24,7 @@ Development builds are available for supervised testing. Verify the checklist ag
 ## Candidate verification
 
 - [ ] Record the exact commit, installed Kujo version, toolchain, platform, and the development or production signing identity.
-- [ ] From a fresh source snapshot, run station preflight, native build, initialization, launch and doctor. Rebuild the APK from the documented SDK and verify its signature and SHA-256 digest.
+- [ ] From a fresh source snapshot, run station preflight, native build, initialization, launch and doctor. For releases advertising FFmpeg-backed adapters or clip export, run `./watchtower preflight media` and verify each advertised path. Rebuild the APK from the documented SDK and verify its signature and SHA-256 digest.
 - [ ] Run the native tests and vet, strict Kujo Spec, the full Eval suite with checksum verification, and Chrome integration. Preserve command output and report artifacts without frame images, private addresses, or credentials.
 - [ ] Verify fresh backup, restore to a new location, storage reconciliation, accepted migration and rollback. Verify the candidate against supported filesystems and permission boundaries.
 - [ ] Run the authorized physical Android checklist, including microphone, Wi-Fi interruption, WAN-off playback and token revocation. Preserve the private sanitized receipt.
