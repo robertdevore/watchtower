@@ -218,8 +218,33 @@ os._exit(0)
 
     verify_reconciliation(station, env, orphan, evidence)
     filename = evidence["id"] + ".jpg"
+    frame_path = station / "media" / filename
+    repair = ("storage-repair", str(backup), evidence["id"])
+    unconfirmed = subprocess.run(["./watchtower", *repair], cwd=ROOT, env=env, capture_output=True)
+    assert unconfirmed.returncode == 2
+    frame_path.unlink()
+    assert offline(*repair, "--confirm")["status"] == "restored"
+    assert frame_path.read_bytes() == evidence["bytes"]
+    frame_path.write_bytes(b"damaged indexed JPEG")
+    result = offline(*repair, "--confirm")
+    assert (station / result["previous_file"]).read_bytes() == b"damaged indexed JPEG"
+    assert frame_path.read_bytes() == evidence["bytes"]
+    assert offline(*repair, "--confirm")["status"] == "already_verified"
+    different_bytes = b"fixture with a different digest"
+    (restored / "media" / filename).write_bytes(different_bytes)
+    with sqlite3.connect(restored / "state.sqlite") as db:
+        db.execute("UPDATE frames SET bytes=?,digest=? WHERE id=?",
+                   (len(different_bytes), hashlib.sha256(different_bytes).hexdigest(), evidence["id"]))
+    different = station.parent / "different-backup"
+    command("./watchtower", "backup", "create", str(different), env=restored_env, capture_output=True)
+    mismatch = subprocess.run(["./watchtower", "storage-repair", str(different), evidence["id"], "--confirm"],
+                              cwd=ROOT, env=env, capture_output=True, text=True)
+    assert mismatch.returncode != 0 and "disagrees with the current index" in mismatch.stderr
+    assert frame_path.read_bytes() == evidence["bytes"]
     (backup / "media" / filename).write_bytes(b"tampered backup frame")
-    (station / "media" / filename).unlink()
+    frame_path.unlink()
+    rejected = subprocess.run(["./watchtower", *repair, "--confirm"], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert rejected.returncode != 0 and "integrity verification" in rejected.stderr and not frame_path.exists()
     audit = subprocess.run(["./watchtower", "storage-check"], cwd=ROOT, env=env, capture_output=True)
     assert audit.returncode == 1 and json.loads(audit.stdout)["media"]["missing"] == 1
     for operation, arguments in [
