@@ -18,6 +18,7 @@ Development builds are available for supervised testing. Verify the checklist ag
 | Reproducible install and automated tests | [Installation](installation.md), [Spec](../specs/watchtower.spec.yml) and [Eval](../evals/watchtower.json). Fresh source and Android development builds have been verified. Repeat against the candidate with its pinned toolchain. |
 | Compatibility and offline operation | [Compatibility](operations.md#compatibility), [verification](verification.md) and [physical WAN-off procedure](../specs/android-acceptance.md). Fixture operation is local. Physical LAN-only proof is pending. |
 | Existing command center reuse | [Baseline audit](audit.md) records the searches and pending MDOT source. The exact existing checkout is required for the source and licensing review. |
+| Demonstration | [Synthetic and physical run sheets](demo.md) describe the launch sequence. Synthetic motion, alerts, property placement and evidence checks passed. The physical sequence requires an authorized handset. |
 | Optional integrations | [Relay](relay.md), [exchange](exchange.md), [workflows](workflows.md) and [Cartographer](cartographer.md) have scoped fixtures. Deploy and exercise the optional paths that the candidate advertises. |
 
 ## Candidate verification

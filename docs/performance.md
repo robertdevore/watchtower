@@ -71,3 +71,19 @@ Two subsequent 30-second runs used the same build (`d31c778`) under shared host 
 | Two workers | 102 / 120 | 3.27 | 1,090 ms | 2,072 ms | 16 | 53.1% |
 
 Live p95 reflects 10 and 11 matching samples. The sequential runs show a short-run improvement on this host and leave sustained capacity unverified. [Inline measurement](benchmarks/intel-mac-2026-11-30-combined-inline.json) · [Two-worker measurement](benchmarks/intel-mac-2026-11-30-combined-workers.json)
+
+
+## Sequential ten-minute comparison with gateway counters
+
+The inline and two-worker profiles ran sequentially on the same Intel Mac using station and benchmark source `3243c27`. Each used a clean station, two generated 320 × 240 feeds, a 2 FPS target per camera, continuous recording, motion detection and the built-in Apple Vision detector. A short synthetic demo check ran between profiles. The host was shared. Its one-minute load average was 5.93 at inline launch and 4.58 at worker launch.
+
+| Configuration | Retained / slots | Retained FPS | Skipped slots | HTTP 429 | Upload p95 | Live p95 | CPU, one core | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Inline | 2,239 / 2,400 | 3.73 | 160 | 1 | 757 ms | 1,103 ms | 53.1% | 96.7 MiB |
+| Two workers | 2,315 / 2,400 | 3.85 | 84 | 1 | 724 ms | 1,011 ms | 61.1% | 87.7 MiB |
+
+Neither profile recorded an upload or live-request transport error. Station index totals matched client acknowledgments. Both completed 283 Vision samples and recorded outage and recovery after the timed run. Matching live JPEGs returned 1.58 s and 1.70 s after reconnection with inline and two-worker processing, respectively. Allocated station growth was 9.55 MiB and 9.86 MiB.
+
+Neither gateway reported admission saturation or upstream failure. The native Vision workers recorded zero busy responses and zero failed samples. The receipts record HTTP status for the two rejected uploads. The later harness records recognized rejection reasons for future runs. [Inline ten-minute receipt](benchmarks/intel-mac-2026-11-30-gateway-inline-soak.json) · [Two-worker ten-minute receipt](benchmarks/intel-mac-2026-11-30-gateway-workers-soak.json)
+
+The final minute accepted 186 frames inline and 199 with workers from 240 offered slots. The workers handled 76 more frames overall while using eight percentage points more of one logical core. Shared load and sequential ordering limit attribution. Both runs missed scheduled slots and had a rejected upload. Inline remains the default. The measurements apply to this fixture workload. Sustained operation at the full target and physical-camera capacity remain open.

@@ -1,0 +1,182 @@
+{
+  "host": {
+    "architecture": "x86_64",
+    "logical_cpus": 12,
+    "macos": "26.6.2",
+    "model": "MacBookPro16,1",
+    "ram_bytes": 17179869184
+  },
+  "input": {
+    "height": 240,
+    "jpeg_bytes": [
+      671,
+      950
+    ],
+    "kind": "generated fixture over loopback TLS",
+    "width": 320
+  },
+  "lan_frame_workers": 2,
+  "measured_at": "2026-12-01T03:40:06+00:00",
+  "profiles": [
+    {
+      "accepted_frames_per_second": 3.853,
+      "all_submissions_accepted": false,
+      "cameras": 2,
+      "capture": [
+        {
+          "accepted": 1157,
+          "accepted_per_minute": {
+            "0": 118,
+            "1": 120,
+            "2": 120,
+            "3": 120,
+            "4": 116,
+            "5": 120,
+            "6": 120,
+            "7": 116,
+            "8": 108,
+            "9": 99
+          },
+          "live_transport_errors": {},
+          "planned": 1200,
+          "recording_acks": 1157,
+          "replies": {
+            "201": 1157,
+            "429": 1
+          },
+          "skipped": 42,
+          "submitted": 1158,
+          "upload_transport_errors": {}
+        },
+        {
+          "accepted": 1158,
+          "accepted_per_minute": {
+            "0": 119,
+            "1": 120,
+            "2": 120,
+            "3": 118,
+            "4": 115,
+            "5": 120,
+            "6": 120,
+            "7": 117,
+            "8": 109,
+            "9": 100
+          },
+          "live_transport_errors": {},
+          "planned": 1200,
+          "recording_acks": 1158,
+          "replies": {
+            "201": 1158
+          },
+          "skipped": 42,
+          "submitted": 1158,
+          "upload_transport_errors": {}
+        }
+      ],
+      "capture_to_matching_live_jpeg_ms": {
+        "maximum": 1460.76,
+        "p50": 516.127,
+        "p95": 1011.427,
+        "samples": 232
+      },
+      "capture_to_upload_ack_ms": {
+        "maximum": 1440.963,
+        "p50": 284.833,
+        "p95": 724.287,
+        "samples": 2315
+      },
+      "configured_seconds": 600,
+      "cpu_seconds": 367.03,
+      "filesystem_capacity_bytes": 499963174912,
+      "filesystem_free_after_bytes": 314056704,
+      "filesystem_free_before_bytes": 452886528,
+      "init_ms": 127.39,
+      "mean_cpu_percent_of_one_core": 61.09,
+      "media_index_bytes": 4758220,
+      "motion": true,
+      "motion_events": 333,
+      "object_detections": 0,
+      "objects": true,
+      "observed_seconds": 600.845,
+      "profile": "soak",
+      "reconnection": {
+        "last_ack_to_reconnect_start_ms": 12345.096,
+        "last_ack_to_stale_sample_ms": 3833.818,
+        "outage_and_recovery_events": true,
+        "reconnect_to_live_ms": 1695.53
+      },
+      "recorded_frames": 2315,
+      "recording_mode": "continuous",
+      "resident_bytes": {
+        "end": 58937344,
+        "minute_peaks": {
+          "0": 48132096,
+          "1": 79355904,
+          "2": 78483456,
+          "3": 83578880,
+          "4": 61952000,
+          "5": 71249920,
+          "6": 82513920,
+          "7": 92008448,
+          "8": 90628096,
+          "9": 87740416,
+          "10": 58937344
+        },
+        "peak_sample": 92008448,
+        "samples": 293,
+        "start": 34762752
+      },
+      "retained_frames_per_second": 3.853,
+      "start_to_core_and_tls_ready_ms": 460.644,
+      "station_accepted_frames": 2315,
+      "station_count_matches_acks": true,
+      "station_detectors": {
+        "adapter": {
+          "architecture": "x86_64",
+          "builtin": [
+            "person",
+            "animal"
+          ],
+          "imported_compute": "cpu-only",
+          "logical_cpus": 12,
+          "memory_bytes": 17179869184,
+          "os_version": "Version 26.6.2 (Build 25G83)"
+        },
+        "mean_attempt_ms": 220.657,
+        "metrics": {
+          "attempts": 283,
+          "latest_at": 1796097006374,
+          "latest_state": "sampled",
+          "model": "apple-vision",
+          "successes": 283,
+          "total_ms": 62446
+        },
+        "samples_per_second": 0.471
+      },
+      "station_gateway": {
+        "ingress": {
+          "busy_responses": 0,
+          "capacity": 8,
+          "in_flight": 0
+        },
+        "state": "online",
+        "upstream_errors": 0,
+        "vision_workers": {
+          "busy_responses": 0,
+          "capacity": 2,
+          "failed": 0,
+          "in_flight": 0,
+          "sampled": 283
+        }
+      },
+      "station_growth_bytes": {
+        "allocated_bytes": 10338304,
+        "logical_bytes": 5614284
+      },
+      "station_input_bytes": 1876168,
+      "target_fps_per_camera": 2
+    }
+  ],
+  "schema": "watchtower.station-benchmark/v1",
+  "source_commit": "3243c2788d6cf59c04251d8226c946e2c47f17fb"
+}

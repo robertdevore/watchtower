@@ -29,6 +29,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Peer exchange | Passed authenticated, recipient-bound report and selected JPEG export, tamper rejection, and extraction. The installed Overwatch CLI (643893a) authenticated a synthetic packet used to find a selected camera outage. The installed Citadel CLI (c7fcb2a) imported the exact bundle, raised its classification to the compartment floor, and verified the encrypted original. |
 | Analyst | Passed grounded question interpretation, UTC periods, scope and revocation checks, object and motion citations, and Chrome follow-up and recording review. Detection counts are from stored model observations. |
 | Intelligence | Passed deterministic motion and baseline fixtures. Apple Vision returned no detections for an empty scene on this Mac. Positive class accuracy is unmeasured. |
+| Synthetic demonstration | The generated station exposed two labeled fixture cameras, both property placements, recorded motion, an alert and a verified evidence frame. The isolated model and intelligence fixtures passed. |
 | Source installation | Fresh source preflight, Go build from cached dependencies, local startup and doctor passed. The indexed-repair build cross-compiled for Linux amd64. The Android toolchain also rebuilt and verified a signed development APK. |
 | Android package | Camera capability selection tests passed on JDK 17. The APK was built, aligned and verified with APK Signature Schemes v2 and v3. Manifest permissions are Camera and Internet. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB with verified Platform Tools listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
@@ -39,7 +40,7 @@ The development APK SHA-256 for this build is `8d865e82c9363f4c9094d9495fc991a4c
 
 ## Measurements
 
-The [Intel Mac benchmark](performance.md) records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. Schema 13 uses an indexed retention path with transactionally maintained byte totals. The repeat still missed 24.7% of scheduled slots. A follow-up trial using opt-in LAN Vision workers encountered an upload timeout. Combined-workload capacity remains open. These runs use generated input.
+The [Intel Mac benchmark](performance.md) records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. Schema 13 uses an indexed retention path with transactionally maintained byte totals. The repeat still missed 24.7% of scheduled slots. The latest ten-minute comparison retained 2,239 of 2,400 slots inline and 2,315 with two native Vision workers. Each run completed recovery and had one rejected upload. Full-target sustained operation remains open. These runs use generated input.
 
 ## Source composition
 
