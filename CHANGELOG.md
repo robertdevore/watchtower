@@ -29,6 +29,7 @@
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
 - Added measured Intel Mac workload profiles, twenty-minute combined capture and recovery trials, and executable fingerprints in benchmark receipts.
 - Improved keyboard focus through Command sign-in, sign-out, and view changes. Added a link to skip directly to the current view.
+- Added station receipt age, recent indexed frame rate, retention and motion indicators to administrator Live view.
 - Added shareable administrator diagnostic receipts with volume and gateway checks.
 - Added administrator-only LAN gateway and native Vision worker health counters with six Vision failure reasons.
 - Added recording filesystem capacity and read-only status, average station CPU and peak resident memory to administrative diagnostics.
