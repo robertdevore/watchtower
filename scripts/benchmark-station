@@ -210,12 +210,31 @@ def live_sample(core_connection, admin, directory, camera, frame, offered_at):
     return elapsed
 
 
+def capture_rejection(response):
+    allowed = {
+        "camera_frame_rate_limited", "capture_plan_expired", "device_unavailable", "frame_policy_changed",
+        "frame_sequence_reused", "frame_workers_busy", "frame_write_failed", "invalid_capture_plan",
+        "invalid_prepared_frame", "media_quota_full", "station_unavailable", "unsupported_jpeg",
+    }
+    if response == b"Camera service busy\n":
+        return "gateway_ingress_busy"
+    if len(response) <= 2048:
+        try:
+            data = json.loads(response)
+            reason = data.get("error") if isinstance(data, dict) else None
+            if isinstance(reason, str) and reason in allowed:
+                return reason
+        except (UnicodeError, ValueError, RecursionError):
+            pass
+    return "unclassified"
+
+
 def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, order):
     upstream = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=6)
     viewer = http.client.HTTPConnection("127.0.0.1", core, timeout=6)
     total = round(duration * fps)
     result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
-              "replies": {}, "upload_transport_errors": {}, "live_transport_errors": {},
+              "replies": {}, "rejection_reasons": {}, "upload_transport_errors": {}, "live_transport_errors": {},
               "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}}
     index = 0
     phase = order / (2 * fps)
@@ -261,6 +280,10 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
                         errors = result["live_transport_errors"]
                         errors[category] = errors.get(category, 0) + 1
                         viewer.close()
+            else:
+                reason = capture_rejection(response)
+                errors = result["rejection_reasons"]
+                errors[reason] = errors.get(reason, 0) + 1
             index += 1
     finally:
         upstream.close()
