@@ -166,7 +166,9 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
         assert database.execute("SELECT json_extract(correlation_groups,'$[0].name') FROM properties WHERE name='Association fixture'").fetchone() == ("Shared UPS",)
-        assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
+        assert database.execute("SELECT name FROM cameras ORDER BY name").fetchall() == [
+            ("File fixture",), ("Media changes fixture",), ("Synthetic evaluation",),
+        ]
         assert database.execute("SELECT count(*) FROM cameras WHERE zone_state<>'{}'").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM cameras WHERE last_upload<>'null'").fetchone() == (0,)
         assert database.execute("SELECT json_type(zones,'$[0].points') FROM cameras WHERE name='Synthetic evaluation'").fetchone() == ("array",)
@@ -385,6 +387,60 @@ def verify_reconciliation(station, env, orphan, evidence):
     portable = station.parent / "reconciled-backup"
     command("./watchtower", "backup", "create", str(portable), env=env, capture_output=True)
     assert not (portable / "media" / batch.parent.name).exists()
+
+
+def verify_media_changes(request, root, admin, black):
+    ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
+    camera = request("/v1/device/claim", 201, {"name": "Media changes fixture", "ticket": ticket,
+                                               "source": "fixture"}, lan=True)
+    camera_id, credential = camera["camera_id"], camera["credential"]
+    zone = {"name": "Media changes zone", "rect": [0, 0, 1000, 1000], "threshold": 25, "minimum": .08}
+    request("/v1/cameras", 200, {"id": camera_id, "action": "approve"}, admin)
+    request("/v1/cameras", 200, {"id": camera_id, "mode": "continuous", "zones": [zone]}, admin)
+    wide_white = fixture("color=white:s=640x360")
+    wide_black = fixture("color=black:s=640x360")
+
+    def status():
+        return request("/v1/device/status", 200, {}, credential, True)["last_upload"]
+
+    def upload(sequence, captured_at, jpeg, expected=201):
+        headers = {"Content-Type": "image/jpeg", "X-Watchtower-Sequence": str(sequence),
+                   "X-Watchtower-Captured-At": str(captured_at)}
+        return request("/v1/device/frame", expected, jpeg, credential, True, headers)
+
+    # A clock stepped backwards and then reported a value outside the supported range.
+    first = upload(1, 2200000000000, black)
+    time.sleep(.2)
+    assert upload(2, 1000, wide_white[:32], 422)["error"] == "unsupported_jpeg"
+    assert status()["id"] == first["id"] and status()["sequence"] == 1
+    second = upload(2, 1000, wide_white)
+    time.sleep(.55)
+    third = upload(3, 9007199254740992, wide_black)
+    assert status() == {**third, "captured_at": 0, "sequence": 3}
+
+    recorded = request("/v1/recordings?camera=" + camera_id, 200, key=admin)["frames"]
+    assert [(frame["id"], frame["captured_at"]) for frame in recorded] == [
+        (third["id"], 0), (second["id"], 1000), (first["id"], 2200000000000),
+    ]
+    assert first["received_at"] < second["received_at"] < third["received_at"]
+    row = next(row for row in request("/v1/cameras", 200, key=admin)["cameras"] if row["id"] == camera_id)
+    assert (row["width"], row["height"]) == (640, 360)
+
+    with sqlite3.connect(root / "state.sqlite") as database:
+        changes = database.execute(
+            """SELECT frame_id,kind,json_extract(detail,'$.direction') FROM events
+               WHERE camera_id=? AND kind IN ('motion','exposure_change')""", (camera_id,),
+        ).fetchall()
+    assert changes == [(third["id"], "exposure_change", "darker")], changes
+    for frame, dimensions in zip(recorded, ("640x360", "640x360", "320x240")):
+        image = root / "media" / (frame["id"] + ".jpg")
+        assert request("/v1/recordings/frame?id=" + frame["id"], 200, key=admin) == image.read_bytes()
+        assert request("/v1/evidence?id=" + frame["id"], 200, key=admin)["verified"]
+        decoded = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=width,height", "-of", "csv=p=0:s=x", str(image),
+                          capture_output=True, text=True).stdout.strip()
+        assert decoded == dimensions, decoded
+    print("Media changes preserved receipt ordering, evidence and playback")
 
 
 def run(service, root, core, gateway, env, black, motion):
@@ -980,6 +1036,7 @@ def run(service, root, core, gateway, env, black, motion):
     corrupted = request("/v1/reports", 200, {"kind": "evidence", "camera_id": camera}, admin)
     assert any(row["frame_id"] == frame and row["result"] != "verified" for row in corrupted["sections"][0]["rows"])
     path.write_bytes(stored)
+    verify_media_changes(request, root, admin, black)
     adapter_credential = json.loads(config.read_text())["credential"]
     print(json.dumps({"fixture": "synthetic", "single_lan_loopback_frame_ms": round(duration * 1000, 1), "result": "passed"}))
     return {"id": frame, "bytes": stored, "admin": admin, "device": adapter_credential}
