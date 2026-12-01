@@ -465,17 +465,21 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             activity = command_summary["activity"]
             indexed = sum(row["accepted_frames"] for row in ingest)
             cpu = end["cpu_seconds"] - first["cpu_seconds"]
-            if cpu < 0 or (cameras and accepted == 0):
-                raise RuntimeError(f"profile {profile.name} had an invalid CPU sample or received no frames")
+            measurement_failures = []
+            if cpu < 0:
+                measurement_failures.append("invalid_cpu_sample")
+            if cameras and accepted == 0:
+                measurement_failures.append("no_accepted_frames")
             motion_events = sum(item["motion_events"] for item in activity)
             if profile.motion and motion_events == 0:
-                raise RuntimeError(f"profile {profile.name} did not exercise motion detection")
+                measurement_failures.append("no_motion_events")
             inference = next((item for item in detectors["metrics"] if item["model"] == "apple-vision"), None)
             if profile.objects and (not inference or inference["successes"] == 0):
-                raise RuntimeError(f"profile {profile.name} recorded no successful Apple Vision samples")
+                measurement_failures.append("no_successful_vision_samples")
 
             result = {
                 "profile": profile.name, "cameras": profile.cameras, "recording_mode": profile.mode,
+                "measurement_failures": measurement_failures,
                 "live_sampling": "independent_exact_frame",
                 "motion": profile.motion, "objects": profile.objects, "target_fps_per_camera": fps if cameras else 0,
                 "configured_seconds": duration, "observed_seconds": round(elapsed, 3), "init_ms": init_ms,
@@ -560,13 +564,13 @@ def main():
             length = arguments.soak_seconds if profile.name == "soak" else arguments.seconds
             report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair, length, arguments.fps))
     print(json.dumps(report, indent=2, sort_keys=True))
-    if any(not profile["station_count_matches_acks"] or
+    if any(profile["measurement_failures"] or not profile["station_count_matches_acks"] or
            (arguments.require_full_cadence and not profile["full_cadence_met"]) or
            profile.get("all_submissions_accepted") is False or
            profile.get("reconnection", {}).get("outage_and_recovery_events") is False or
            any(camera["upload_transport_errors"] or camera["live_transport_errors"] for camera in profile["capture"])
            for profile in report["profiles"]):
-        raise SystemExit("benchmark encountered capture, cadence, transport, or recovery failures; see JSON receipt")
+        raise SystemExit("benchmark encountered measurement, capture, cadence, transport, or recovery failures; see JSON receipt")
 
 
 if __name__ == "__main__":
