@@ -25,21 +25,23 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 - Motion analysis caches the cell ranges for each configured zone after privacy exclusions. Capture still checks the active schedule and applies the zone's thresholds. Configuration changes refresh the ranges, and the station rebuilds them after restart.
 - Kujo labels elevated motion as an inference and links same-camera observed events and retained recordings. It closes measured camera and zone hours after the capture grace interval, adapts from ordinary samples, and keeps reference samples separately from the short-lived observations. Command uses the existing evidence integrity route for the selected recording.
 
+- The station commits the latest upload receipt with the camera sequence. Clients can confirm an ambiguous response through scoped device status, and the benchmark counts recovered confirmations separately.
+
 ## Measured source composition
 
-Counts are from tracked runtime and test files at `2b2ee9c`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher and station distribution tools. Bash includes the extensionless shell scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from tracked runtime and test files at `7225735`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher and station distribution tools. Bash includes the extensionless shell scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
-| Kujo | 32 | 4,977 |
-| Go | 40 | 5,914 |
+| Kujo | 32 | 4,986 |
+| Go | 40 | 5,971 |
 | JavaScript | 6 | 3,018 |
-| Python | 15 | 3,251 |
-| Java | 4 | 875 |
+| Python | 15 | 3,324 |
+| Java | 4 | 914 |
 | Bash | 8 | 629 |
 | Swift | 1 | 158 |
 | CSS | 1 | 124 |
 | SQL | 1 | 51 |
 | HTML | 1 | 37 |
 | XML | 1 | 16 |
-| **Total** | **110** | **19,050** |
+| **Total** | **110** | **19,228** |
