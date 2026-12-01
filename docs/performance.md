@@ -12,7 +12,7 @@ scripts/build-vision
 scripts/benchmark-station --seconds 20 --soak-seconds 600 > build/station-benchmark.json
 ```
 
-Use `--profile idle|recording|multi_recording|motion|object|combined|soak` to run a subset. The target rate defaults to two frames per second per camera. Every camera uses authenticated fixture enrollment and bounded one-frame uploads. Late scheduled slots are skipped. The live timing samples include upload, station processing, and the download of the matching JPEG. They exclude physical exposure, encoding in the camera, browser rendering and physical network transit.
+Use `--profile idle|recording|multi_recording|motion|object|combined|soak` to run a subset. Each new receipt records the final gateway snapshot in `station_gateway`, alongside station counters and client acknowledgments. The target rate defaults to two frames per second per camera. Every camera uses authenticated fixture enrollment and bounded one-frame uploads. Late scheduled slots are skipped. The live timing samples include upload, station processing, and the download of the matching JPEG. They exclude physical exposure, encoding in the camera, browser rendering and physical network transit.
 
 CPU uses the difference between macOS `ps -S` CPU times for the station process tree at the sampling boundaries. A reading of 100% represents one logical CPU. The sum includes exited children accounted for by the parent at each boundary. Peak sampled RSS sums the resident memory of the station processes every two seconds and can count shared pages more than once. Storage growth records changes in logical bytes and allocated filesystem blocks for the temporary station, including media and SQLite. Free and total volume space describe the shared host volume.
 

@@ -103,6 +103,8 @@ Backups contain the administrator token, paired-device credential digests and th
 
 `./watchtower doctor` and Storage & diagnostics report used, total and writer-available bytes from the recording filesystem, including mount read-only status. These counters describe the volume, including other applications’ usage. The media quota tracks indexed recordings. The diagnostic view also shows average Kujo station CPU since startup as a percentage of one logical core, and peak resident memory for that process.
 
+Storage & diagnostics also shows active LAN requests, capacity, busy responses and transport errors to the station. When enabled, native Vision workers show their own slot usage, busy responses and sample outcomes. Active counts are snapshots. Busy and outcome counters accumulate for the life of the gateway. Ingress and native Vision use bounded slots with immediate backpressure.
+
 ### Dedicated media volume
 
 Keep the station data directory on permanent local storage. To dedicate a second volume to recordings, stop Watchtower and mount the intended volume directly at `$WATCHTOWER_DATA/media`. Use an owner-accessible local filesystem that supports mode 0700 directories, mode 0600 files, hard links, and file and directory synchronization. Preserve any existing indexed files when moving to the volume.

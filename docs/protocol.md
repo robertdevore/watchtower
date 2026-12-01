@@ -72,6 +72,8 @@ For a PackWrite review, export `format: "packwrite"` as `MEGA_PROMPT.md` into a 
 
 The administrator’s `GET /v1/diagnostics` includes `media_filesystem` with `total_bytes`, `used_bytes`, `available_bytes` and `read_only`. The field is null when the bound volume or its capacity counters are unavailable. `station_process` supplies `average_cpu_percent_one_core` since startup and `peak_rss_bytes` for the Kujo process. Each reading can be null when unavailable.
 
+The same administrator response includes `gateway.state` as `disabled`, `unavailable` or `online`. An online gateway reports ingress `in_flight`, `capacity` and `busy_responses`, plus `upstream_errors`. When native Vision workers are enabled, `vision_workers` adds the corresponding slot counts and successful or failed sample totals. The gateway rejects work when slots are full. Counters reset at each gateway start.
+
 ## Camera adapter contract
 
 1. Obtain an administrator-issued five-minute ticket.

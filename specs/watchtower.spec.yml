@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "Administrator diagnostics expose live LAN and Vision worker slots and backpressure counters. The camera listener cannot serve diagnostics."
   - "Administrator diagnostics expose recording filesystem capacity and mount read-only state separately from quota, and measured CPU and peak RSS for the Kujo station process."
   - "Offline indexed recording repair verifies the backup, matches the live index size and digest, and preserves changed bytes and the station database."
   - "Offline reconciliation preserves eligible leftover recording bytes in a private batch and leaves indexed, queued, and unknown entries in place."
