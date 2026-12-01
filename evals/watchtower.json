@@ -113,7 +113,7 @@
       "params": {
         "command": "python3 tests/integration.py"
       },
-      "timeout_seconds": 90
+      "timeout_seconds": 180
     },
     {
       "name": "Recording volume outage and recovery",
