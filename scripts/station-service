@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Render an opt-in user service for this Watchtower installation."""
+import argparse
+import ipaddress
+import os
+from pathlib import Path
+import plistlib
+import sys
+from urllib.parse import urlsplit
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LABEL = "org.kujolang.watchtower.station"
+PRIVATE_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+
+
+def absolute_path(value):
+    path = Path(value)
+    if not path.is_absolute() or ".." in path.parts or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise argparse.ArgumentTypeError("use an absolute path without parent traversal or control characters")
+    return path
+
+
+def camera_gateway(value):
+    try:
+        address = urlsplit("//" + value)
+        host = ipaddress.ip_address(address.hostname)
+        private = host.is_loopback or any(host in block for block in PRIVATE_NETWORKS)
+        if private and address.port and address.netloc == value and address.username is None and "%" not in value:
+            return value
+    except (ValueError, TypeError):
+        pass
+    raise argparse.ArgumentTypeError("use a literal private or loopback IP and port, with brackets for IPv6")
+
+
+def unit_value(value):
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def systemd_unit(environment):
+    values = "\n".join("Environment=" + unit_value(name + "=" + value) for name, value in environment.items())
+    return f"""[Unit]
+Description=Watchtower camera station
+
+[Service]
+Type=exec
+ExecStart=:/bin/bash {unit_value(ROOT / 'watchtower')} start
+{values}
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("format", choices=("systemd", "launchd"))
+    parser.add_argument("--data", type=absolute_path, required=True)
+    parser.add_argument("--kujo", type=absolute_path, required=True)
+    parser.add_argument("--port", type=int, default=8780, metavar="1000..65535")
+    parser.add_argument("--lan", type=camera_gateway, default=None)
+    args = parser.parse_args()
+    if not 1000 <= args.port <= 65535:
+        parser.error("--port must be between 1000 and 65535")
+    if not args.kujo.is_file() or not os.access(args.kujo, os.X_OK):
+        parser.error("--kujo must point to an executable")
+    admin = args.data / "admin.token"
+    if not admin.is_file() or admin.is_symlink() or args.data.is_symlink():
+        parser.error("initialize the absolute Watchtower data directory first")
+    native = ROOT / "build/watchtower-native"
+    if not native.is_file() or not os.access(native, os.X_OK):
+        parser.error("use a station bundle or build the native adapter first")
+    environment = {
+        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+        "WATCHTOWER_DATA": str(args.data),
+        "WATCHTOWER_KUJO": str(args.kujo),
+        "WATCHTOWER_PORT": str(args.port),
+        "WATCHTOWER_LAN": args.lan or "",
+        "WATCHTOWER_EVENT_STREAM": "",
+    }
+    if args.format == "systemd":
+        print(systemd_unit(environment), end="")
+    else:
+        plistlib.dump({
+            "Label": LABEL,
+            "ProgramArguments": [str(ROOT / "watchtower"), "start"],
+            "EnvironmentVariables": environment,
+            "RunAtLoad": True,
+            "KeepAlive": {"SuccessfulExit": False},
+            "ThrottleInterval": 5,
+            "Umask": 0o077,
+            "StandardOutPath": str(args.data / "station.log"),
+            "StandardErrorPath": str(args.data / "station-errors.log"),
+        }, sys.stdout.buffer)
+
+
+if __name__ == "__main__":
+    main()
