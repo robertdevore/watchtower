@@ -67,6 +67,7 @@ add_column("cameras", "motion_cells", "TEXT NOT NULL DEFAULT ''")
 add_column("cameras", "zone_state", "TEXT NOT NULL DEFAULT '{}'")
 add_column("cameras", "next_frame_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "motion_analysis_after", "INTEGER NOT NULL DEFAULT 0")
+add_column("cameras", "last_upload", "TEXT NOT NULL DEFAULT 'null'")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
@@ -311,9 +312,12 @@ func claim(db, req) {
 }
 
 func status(db, req) {
-    let row := device(db, req, "id,state,sequence,mode")
+    let row := device(db, req, "id,state,sequence,mode,last_at,last_upload")
     if row == null { return problem(401, "device_required") }
-    return json(200, {"camera_id": row["id"], "state": row["state"], "sequence": row["sequence"], "recording_mode": row["mode"]})
+    mut last_upload := null
+    if row["state"] == "active" && row["last_at"] > 0 { last_upload = parse_json(row["last_upload"]) }
+    return json(200, {"camera_id": row["id"], "state": row["state"], "sequence": row["sequence"],
+        "recording_mode": row["mode"], "last_upload": last_upload})
 }
 
 func camera_rows(db) {
@@ -912,11 +916,13 @@ func frame(db, req, prepared) {
     if emitted>0 { last_motion=now }
     let zone_state := {"motion":motion["state"], "retention":reactive["state"], "objects":tracking["objects"], "measurements":observations,
         "sampled_at":tracking["sampled_at"], "object_signature":tracking["object_signature"], "object_emitted_at":tracking["object_emitted_at"]}
-    db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,next_frame_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=? WHERE id=?",
-        [seq, now, next_at, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells, row["id"]])
+    let receipt := {"id":id,"received_at":now,"recorded":recorded == 1}
+    let last_upload := {"id":id,"received_at":now,"recorded":recorded == 1,"sequence":seq,"captured_at":stamp}
+    db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,next_frame_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=?,last_upload=? WHERE id=?",
+        [seq, now, next_at, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells,to_json(last_upload),row["id"]])
     if new_motion_cells != "" { db_execute(db, "UPDATE cameras SET motion_cells=? WHERE id=?", [new_motion_cells,row["id"]]) }
     observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-commit_at), health)
-    return json(201, {"id": id, "received_at": now, "recorded": recorded == 1})
+    return json(201,receipt)
 }
 
 func accept_frame(req) {

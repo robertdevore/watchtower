@@ -416,7 +416,8 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             Map<String, String> metadata = healthHeaders();
             metadata.put("X-Watchtower-Sequence", String.valueOf(id));
             metadata.put("X-Watchtower-Rotation", String.valueOf((jpegRotation(jpg) + streamRotation) % 360));
-            metadata.put("X-Watchtower-Captured-At", String.valueOf(System.currentTimeMillis()));
+            long capturedAt = System.currentTimeMillis();
+            metadata.put("X-Watchtower-Captured-At", String.valueOf(capturedAt));
             network.execute(() -> {
                 try {
                     if (run != generation) return;
@@ -425,11 +426,9 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                     long receivedAt = SystemClock.elapsedRealtime();
                     if (run != generation) return;
                     if (result.status() == 201) runOnUiThread(() -> frameAcknowledged(run, sentAt, receivedAt, metadata));
-                    else if (result.status() == 401 || result.status() == 403) runOnUiThread(() -> {
-                        if (run != generation) return;
-                        showPairing("Pairing unavailable");
-                        stopCapture("Connection refused · Check camera approval");
-                    });
+                    else if (result.status() == 401 || result.status() == 403) captureRefused(run);
+                    else if ((result.status() == 502 || result.status() == 504) &&
+                            reconcileUpload(run, configuredLink, configuredCredential, id, capturedAt, metadata)) return;
                     else if (result.status() == 409) fail(run, "Frame sequence rejected · Restart the camera to synchronize");
                     else {
                         retryAt = SystemClock.elapsedRealtime() + 1500;
@@ -437,8 +436,10 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                     }
                 } catch (Exception error) {
                     if (run != generation) return;
-                    retryAt = SystemClock.elapsedRealtime() + 1500;
-                    update(run, "Connection interrupted · Retrying");
+                    if (!reconcileUpload(run, configuredLink, configuredCredential, id, capturedAt, metadata)) {
+                        retryAt = SystemClock.elapsedRealtime() + 1500;
+                        update(run, "Connection interrupted · Retrying");
+                    }
                 } finally {
                     busy.set(false);
                 }
@@ -448,6 +449,44 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             fail(run, "Upload worker unavailable");
         } catch (IllegalStateException ignored) {
             // Reader may have closed during a lifecycle transition.
+        }
+    }
+
+    private void captureRefused(int run) {
+        runOnUiThread(() -> {
+            if (run != generation) return;
+            showPairing("Pairing unavailable");
+            stopCapture("Connection refused · Check camera approval");
+        });
+    }
+
+    private boolean reconcileUpload(int run, DeviceLink configuredLink, String configuredCredential,
+                                    long id, long capturedAt, Map<String, String> metadata) {
+        if (run != generation) return true;
+        try {
+            DeviceLink.Reply status = configuredLink.post("/v1/device/status", configuredCredential,
+                    "application/json", new byte[]{'{', '}'}, new LinkedHashMap<>());
+            if (run != generation) return true;
+            if (status.status() == 401 || status.status() == 403 ||
+                    (status.status() == 200 && !"active".equals(status.json().optString("state")))) {
+                captureRefused(run);
+                return true;
+            }
+            JSONObject receipt = status.json().optJSONObject("last_upload");
+            if (status.status() != 200 || status.json().optLong("sequence", -1) != id || receipt == null ||
+                    receipt.optLong("sequence", -1) != id || receipt.optLong("captured_at", -1) != capturedAt ||
+                    receipt.optString("id").isEmpty()) return false;
+            runOnUiThread(() -> {
+                if (run != generation) return;
+                connection.setText(receipt.optBoolean("recorded")
+                        ? "Recording confirmed after connection interruption"
+                        : "Frame acceptance confirmed after connection interruption");
+                state.setText("Streaming");
+                refreshHealth(metadata);
+            });
+            return true;
+        } catch (Exception unavailable) {
+            return false;
         }
     }
 

@@ -56,6 +56,9 @@ if action == "snapshot" {
     if db_query(snapshot, "PRAGMA user_version", [])[0]["user_version"] >= 10 {
         db_execute(snapshot, "UPDATE cameras SET zone_state='{}'", [])
     }
+    if len(db_query(snapshot,"SELECT name FROM pragma_table_info('cameras') WHERE name='last_upload'",[])) > 0 {
+        db_execute(snapshot,"UPDATE cameras SET last_upload='null' WHERE last_upload<>'null'",[])
+    }
     db_execute(snapshot, "VACUUM", [])
     validate(snapshot)
     db_close(snapshot)

@@ -26,6 +26,7 @@ acceptance_criteria:
   - "Command generates administrator-authorized reports, local scheduled results, and redacted exports with source and period metadata."
   - "Command can configure local alert policy, display notifications, group observations, and acknowledge or resolve incidents."
   - "The Kujo server enrolls one-use devices and an administrator explicitly approves capture."
+  - "A device can confirm its most recent committed capture by sequence and capture timestamp after an upload response is lost, without uploading the frame again."
   - "Frames can be received, viewed live, recorded, played from history, redacted, verified and exported."
   - "Motion and object observations remain distinguishable from findings and fixture footage."
   - "Camera and zone motion references adapt only from valid ordinary hourly observations, support UTC weekday matching and operator freeze/reset, and retain their reference when raw coverage ages out."

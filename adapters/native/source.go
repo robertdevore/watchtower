@@ -89,9 +89,17 @@ func source(path, core string) error {
 		req.Header.Set("Content-Type", "image/jpeg")
 		req.Header.Set("Authorization", "Bearer "+config.Credential)
 		req.Header.Set("X-Watchtower-Sequence", strconv.FormatInt(seq, 10))
-		req.Header.Set("X-Watchtower-Captured-At", strconv.FormatInt(time.Now().UnixMilli(), 10))
+		capturedAt := time.Now().UnixMilli()
+		req.Header.Set("X-Watchtower-Captured-At", strconv.FormatInt(capturedAt, 10))
 		res, err := client.Do(req)
 		if err != nil {
+			reply, statusErr := readSourceStatus(ctx, client, base, config.Credential)
+			if statusErr == nil && reply.confirmed(seq, capturedAt) {
+				return true, nil
+			}
+			if errors.Is(statusErr, errDeviceUnavailable) {
+				return false, statusErr
+			}
 			return false, errors.New("core connection interrupted")
 		}
 		defer res.Body.Close()
@@ -174,26 +182,50 @@ func validCredential(value string) bool {
 
 func rejectRedirect(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 
+type sourceStatus struct {
+	State      string
+	Sequence   int64
+	LastUpload *struct {
+		ID         string
+		Sequence   int64
+		CapturedAt int64 `json:"captured_at"`
+	} `json:"last_upload"`
+}
+
+func (status sourceStatus) confirmed(sequence, capturedAt int64) bool {
+	receipt := status.LastUpload
+	return status.Sequence == sequence && receipt != nil && receipt.ID != "" &&
+		receipt.Sequence == sequence && receipt.CapturedAt == capturedAt
+}
+
 func initialSequence(ctx context.Context, client *http.Client, base, credential string) (int64, error) {
+	reply, err := readSourceStatus(ctx, client, base, credential)
+	return reply.Sequence, err
+}
+
+func readSourceStatus(ctx context.Context, client *http.Client, base, credential string) (sourceStatus, error) {
+	var reply sourceStatus
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"status", strings.NewReader("{}"))
 	if err != nil {
-		return 0, err
+		return reply, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+credential)
 	res, err := client.Do(req)
 	if err != nil {
-		return 0, errors.New("could not connect to the Watchtower core")
+		return reply, errors.New("could not connect to the Watchtower core")
 	}
 	defer res.Body.Close()
-	var reply struct {
-		State    string
-		Sequence int64
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return reply, errDeviceUnavailable
 	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 8192)).Decode(&reply) != nil || reply.State != "active" {
-		return 0, errDeviceUnavailable
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 8192)).Decode(&reply) != nil {
+		return reply, errors.New("could not read Watchtower camera status")
 	}
-	return reply.Sequence, nil
+	if reply.State != "active" {
+		return reply, errDeviceUnavailable
+	}
+	return reply, nil
 }
 
 func authorizedLocalURL(uri *url.URL, schemes ...string) bool {

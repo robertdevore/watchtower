@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -91,5 +92,29 @@ func TestCaptureWorkerUsesStationCredentialAndBoundedOutput(t *testing.T) {
 	}
 	if _, err := io.Copy(output, bytes.NewReader(make([]byte, 1))); err == nil {
 		t.Fatal("oversize detector output escaped the bound")
+	}
+}
+
+func TestSourceStatusConfirmsOnlyExactUpload(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/status" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Errorf("unexpected status request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		io.WriteString(w, `{"state":"active","sequence":41,"last_upload":{"id":"frame","sequence":41,"captured_at":1001,"recorded":true}}`)
+	}))
+	defer server.Close()
+
+	reply, err := readSourceStatus(context.Background(), server.Client(), server.URL+"/", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reply.confirmed(41, 1001) || reply.confirmed(42, 1001) || reply.confirmed(41, 1000) {
+		t.Fatal("status did not distinguish the exact upload from unrelated receipts")
+	}
+	reply.LastUpload = nil
+	if reply.confirmed(41, 1001) {
+		t.Fatal("a sequence without a receipt is insufficient")
 	}
 }

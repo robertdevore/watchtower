@@ -2,9 +2,11 @@
 from concurrent.futures import ThreadPoolExecutor
 import base64
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+import runpy
 import socket
 import sqlite3
 import ssl
@@ -120,6 +122,7 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM cameras").fetchone() == (2,)
         assert database.execute("SELECT count(*) FROM cameras WHERE zone_state<>'{}'").fetchone() == (0,)
+        assert database.execute("SELECT count(*) FROM cameras WHERE last_upload<>'null'").fetchone() == (0,)
         assert database.execute("SELECT json_type(zones,'$[0].points') FROM cameras WHERE name='Synthetic evaluation'").fetchone() == ("array",)
         assert database.execute("SELECT coalesce(sum(frames),0) FROM command_ingest").fetchone()[0] > 2
         assert database.execute("SELECT count(*) FROM command_availability").fetchone()[0] > 0
@@ -143,6 +146,7 @@ os._exit(0)
             DROP TABLE motion_baseline_comparisons;
             DROP TABLE motion_baseline_progress;
             ALTER TABLE cameras DROP COLUMN motion_analysis_after;
+            ALTER TABLE cameras DROP COLUMN last_upload;
             PRAGMA user_version=12;
         """)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored))
@@ -809,6 +813,35 @@ def run(service, root, core, gateway, env, black, motion):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
             WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1",
             WATCHTOWER_FINDING_FRAME=adapter_frames[0]["id"]))
+    # Send one real upload without reading the response, then verify its commit independently.
+    status_path = "/v1/device/status"
+    last = request(status_path, 200, {}, key, True)
+    sequence = last["sequence"] + 1
+    captured_at = time.time_ns() // 1_000_000
+    request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
+    time.sleep(.2)
+    reconciler = runpy.run_path(str(ROOT / "scripts/benchmark-station"))["reconcile_upload"]
+    with http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=4) as abandoned:
+        abandoned.request("POST", "/v1/device/frame", black, {
+            "Authorization": "Bearer " + key, "Content-Type": "image/jpeg",
+            "X-Watchtower-Sequence": str(sequence), "X-Watchtower-Captured-At": str(captured_at),
+        })
+        for _ in range(30):
+            reconciled = reconciler(gateway, tls, device, sequence, captured_at)
+            if reconciled["outcome"] == "confirmed":
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("upload was not independently confirmed")
+    assert reconciled == {"sequence": sequence, "outcome": "confirmed", "recorded": True}
+    receipt = request(status_path, 200, {}, key, True)["last_upload"]
+    assert receipt["captured_at"] == captured_at and receipt["sequence"] == sequence
+    assert request("/v1/evidence?id=" + receipt["id"], 200, key=admin)["verified"]
+    assert reconciler(gateway, tls, device, sequence, captured_at - 1)["outcome"] == "unconfirmed"
+    assert reconciler(gateway, tls, device, sequence - 1, captured_at)["outcome"] == "superseded"
+    assert request(status_path, 200, {}, json.loads(config.read_text())["credential"], True)["last_upload"]["id"] != receipt["id"]
+    submit(sequence, black, 409)
+    print("Lost upload response reconciled by device receipt without duplicate recording")
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
     submit(31, black, 403)

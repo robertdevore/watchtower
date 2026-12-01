@@ -192,12 +192,41 @@ def enroll(admin_connection, admin, upstream, name, mode):
     return camera
 
 
-def publish(upstream, camera, seq, jpeg, response_headers=None):
+def publish(upstream, camera, seq, jpeg, response_headers=None, *, captured_at=None):
+    if captured_at is None:
+        captured_at = time.time_ns() // 1_000_000
     return exchange(upstream, "/v1/device/frame", token=camera["credential"], body=jpeg, extra={
         "Content-Type": "image/jpeg",
         "X-Watchtower-Sequence": str(seq),
-        "X-Watchtower-Captured-At": str(time.time_ns() // 1_000_000),
+        "X-Watchtower-Captured-At": str(captured_at),
     }, response_headers=response_headers)
+
+
+def reconcile_upload(gateway, tls, camera, sequence, captured_at):
+    connection = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=2)
+    try:
+        status, response = exchange(connection, "/v1/device/status", token=camera["credential"], body={})
+        if status != 200:
+            return {"sequence": sequence, "outcome": "status_unavailable"}
+        state = json.loads(response)
+        if not isinstance(state, dict):
+            return {"sequence": sequence, "outcome": "status_unavailable"}
+    except (OSError, http.client.HTTPException, json.JSONDecodeError):
+        return {"sequence": sequence, "outcome": "status_unavailable"}
+    finally:
+        connection.close()
+
+    accepted_sequence = state.get("sequence")
+    receipt = state.get("last_upload")
+    if (state.get("state") == "active" and accepted_sequence == sequence and isinstance(receipt, dict)
+            and receipt.get("sequence") == sequence and receipt.get("captured_at") == captured_at
+            and isinstance(receipt.get("id"), str) and receipt["id"]
+            and isinstance(receipt.get("recorded"), bool)):
+        return {"sequence": sequence, "outcome": "confirmed", "recorded": receipt["recorded"]}
+    outcome = "unconfirmed"
+    if type(accepted_sequence) is int and accepted_sequence > sequence:
+        outcome = "superseded"
+    return {"sequence": sequence, "outcome": outcome}
 
 
 def live_sample(core, admin, directory, camera, frame, offered_at):
@@ -296,7 +325,7 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
     total = round(duration * fps)
     result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
               "replies": {}, "rejection_reasons": {}, "upload_transport_errors": {}, "live_transport_errors": {},
-              "write_failure_categories": {},
+              "write_failure_categories": {}, "upload_reconciliations": [],
               "live_samples": {"matched": 0, "superseded": 0, "stale": 0, "busy": 0},
               "ingest_ms": [], "capture_to_live_ms": [], "accepted_per_minute": {}, "_upload_minutes": {}}
     index = 0
@@ -317,13 +346,16 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
             before = time.monotonic()
             jpeg = jpeg_pair[(index // max(1, fps)) % 2]
             response_headers = {}
+            sequence = index + 1
+            captured_at = time.time_ns() // 1_000_000
             try:
-                status, response = publish(upstream, camera, index + 1, jpeg, response_headers)
+                status, response = publish(upstream, camera, sequence, jpeg, response_headers, captured_at=captured_at)
             except (OSError, http.client.HTTPException) as error:
                 category = type(error).__name__
                 errors = result["upload_transport_errors"]
                 errors[category] = errors.get(category, 0) + 1
                 upstream.close()
+                result["upload_reconciliations"].append(reconcile_upload(gateway, tls, camera, sequence, captured_at))
                 index += 1
                 continue
             elapsed = ms(time.monotonic() - before)
@@ -350,6 +382,8 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
                             collect_live_sample(sample, result)
                         sample = viewers.submit(live_sample, core, admin, directory, camera, frame, before)
             else:
+                if status in (502, 504):
+                    result["upload_reconciliations"].append(reconcile_upload(gateway, tls, camera, sequence, captured_at))
                 reason, category = capture_rejection(response)
                 errors = result["rejection_reasons"]
                 errors[reason] = errors.get(reason, 0) + 1
@@ -456,6 +490,8 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             command_summary = json_response(admin_connection, "/v1/command/history", token=admin)
             accepted = sum(item["accepted"] for item in results)
             planned = sum(item["planned"] for item in results)
+            recovered = [receipt for item in results for receipt in item["upload_reconciliations"]
+                         if receipt["outcome"] == "confirmed"]
             full_cadence_met = all(item["accepted"] == item["planned"] for item in results)
             if profile.mode == "continuous":
                 full_cadence_met = full_cadence_met and stats["recorded_frames"] == planned and all(
@@ -501,6 +537,9 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                 "accepted_frames_per_second": round(accepted / elapsed, 3),
                 "station_accepted_frames": indexed,
                 "station_count_matches_acks": indexed == accepted,
+                "recovered_upload_confirmations": len(recovered),
+                "recovered_recording_confirmations": sum(receipt["recorded"] for receipt in recovered),
+                "station_count_matches_confirmations": indexed == accepted + len(recovered),
                 "full_cadence_met": full_cadence_met,
                 "station_gateway": stats.get("gateway"),
                 "recorded_frames": stats["recorded_frames"], "retained_frames_per_second": round(stats["recorded_frames"] / elapsed, 3),
