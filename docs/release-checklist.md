@@ -54,4 +54,16 @@ The verifier checks the complete artifact inventory, station archive checksums a
 - [ ] Complete the legacy MDOT source and license review, supported camera and platform checks, and security and privacy review for the intended distribution.
 - [ ] Review dependency notices, the exact FFmpeg distribution configuration where applicable, model terms, and production signing custody. Publish the reviewed notes, installer instructions, compatibility matrix and artifact digests only after operator authorization.
 
+Run the local Spec and Eval verification from the Watchtower source checkout with `spec` and Kujo on `PATH`. Set `KUJO_EVAL_ROOT` to the absolute path of the Eval source checkout. Isolated imports let Eval use its own modules while its fixture commands run from Watchtower. Use a fresh output directory for each run.
+
+```sh
+spec validate specs/watchtower.spec.yml --strict --json
+mkdir -p build
+eval_output=$(mktemp -d "$PWD/build/release-eval.XXXXXXXX")
+kujo run --isolated-imports "$KUJO_EVAL_ROOT/main.kujo" run evals/watchtower.json \
+  --artifact-checksums --output-dir "$eval_output" --json
+kujo run --isolated-imports "$KUJO_EVAL_ROOT/main.kujo" verify-manifest \
+  --output-dir "$eval_output" --json
+```
+
 Use the [verification report](verification.md) for dated evidence and outstanding release conditions.

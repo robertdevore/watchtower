@@ -168,6 +168,7 @@ Binding stays local to the station and its recording volume. To replace a bound 
 | Source or platform | Evidence |
 | --- | --- |
 | Intel macOS | Kujo core, TLS gateway, Chrome Command, FFmpeg file capture and Apple Vision empty-frame probe tested on this host. |
+| Apple Silicon macOS | The development bundle contains an ARM64 Mach-O adapter that passed architecture and local signature checks. Station runtime on physical Apple Silicon awaits testing. |
 | Android | APK built and signing verified. Physical model, performance, sensor orientation, reconnect and offline proof await an authorized handset. |
 | Local MP4 fixture | Verified through FFmpeg ingest, authenticated device protocol, historical playback and H.264 derivative export. |
 | HTTP JPEG snapshots | Adapter accepts explicit private-IP HTTP(S) URLs without redirects. Hardware verification pending. |

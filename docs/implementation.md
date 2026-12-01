@@ -32,16 +32,27 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 
 - Kujo owns observation cursor paging and camera authorization. The native Go listener flushes bounded Server-Sent Events on a supervised optional loopback port. The routed Kujo handlers return JSON batches for this feed.
 
+## Future expansion
+
+| Planned capability | Extension point and verification priority |
+| --- | --- |
+| iOS Camera and embedded Watchtower Node | Reuse the [device enrollment and upload contract](protocol.md#camera-adapter-contract). Validate camera permissions, key storage, bounded offline buffering, and the lifecycle on each target device. |
+| Mobile Viewer and Relay | Use [scoped viewer sessions and Relay](relay.md) for approved live and historical access. Verify playback and revocation on the supported mobile platforms and the intended private network. |
+| Dedicated Watchtower Station | Start from the [headless bundle](station-bundle.md) and supervised service. Validate interrupted writes, physical storage recovery, upgrades, and sustained capture on the chosen appliance. |
+| Watchtower SDK and additional cameras | Build on the [camera adapter contract](protocol.md#camera-adapter-contract) and [discovery workflow](camera-discovery.md). Add compatibility evidence for each transport and hardware family, including camera boards and network video recorders. |
+| Environmental sensors and local home automation | Use [authorized observation exchange](exchange.md) and [local workflows](workflows.md) to attach door, temperature, and humidity observations to registered property contexts. Verify action approval and scope for each integration. |
+| Inference accelerators | Use the [detector boundary](detectors.md) to evaluate hardware backends against the same masking, sample limits, licensing, and result contracts. Measure end-to-end latency and degradation under load. |
+
 ## Measured source composition
 
-Counts are from the tracked source at `88ae72c` under `src`, `tests`, `adapters`, `apps`, `ui`, and `scripts`, plus the `watchtower` launcher. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Extensionless tools are classified by their shebang, with the sourced `scripts/android-toolchain` counted as Bash. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from the tracked source at `0d72e10` under `src`, `tests`, `adapters`, `apps`, `ui`, and `scripts`, plus the `watchtower` launcher. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Extensionless tools are classified by their shebang, with the sourced `scripts/android-toolchain` counted as Bash. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
-| Kujo | 33 | 5,563 |
-| Go | 49 | 7,193 |
-| JavaScript | 6 | 3,368 |
-| Python | 19 | 4,506 |
+| Kujo | 33 | 5,572 |
+| Go | 49 | 7,261 |
+| JavaScript | 6 | 3,384 |
+| Python | 19 | 4,539 |
 | Java | 6 | 999 |
 | Bash | 9 | 814 |
 | Swift | 1 | 158 |
@@ -49,4 +60,4 @@ Counts are from the tracked source at `88ae72c` under `src`, `tests`, `adapters`
 | SQL | 1 | 53 |
 | HTML | 1 | 38 |
 | XML | 1 | 16 |
-| **Total** | **127** | **22,834** |
+| **Total** | **127** | **22,960** |
