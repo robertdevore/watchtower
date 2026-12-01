@@ -604,6 +604,14 @@ async function storage(id) {
     workspace.append(element('p', workers ? 'Native Vision workers · ' + workers.in_flight + '/' +
       workers.capacity + ' active · ' + workers.busy_responses + ' busy responses · ' +
       workers.sampled + ' samples · ' + workers.failed + ' failed samples' : 'Native Vision workers disabled.', 'metrics'));
+    const visionFailures = {
+      preparation_failed: 'input preparation', model_verification_failed: 'model verification',
+      timeout: 'timeout', canceled: 'canceled', execution_failed: 'detector execution', invalid_output: 'invalid output',
+    };
+    const reasons = Object.entries(visionFailures)
+      .filter(([key]) => workers?.failure_reasons?.[key] > 0)
+      .map(([key, label]) => label + ' (' + workers.failure_reasons[key].toLocaleString() + ')');
+    if (reasons.length) workspace.append(element('p', 'Vision failure reasons · ' + reasons.join(' · '), 'metrics'));
   } else if (gateway?.state === 'unavailable') {
     workspace.append(element('p', 'LAN gateway diagnostics unavailable.', 'metrics'));
   }

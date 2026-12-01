@@ -1496,6 +1496,15 @@ func diagnostic_receipt(db, req) {
             mut load := receipt_load(workers)
             load["sampled"] = workers["sampled"]
             load["failed"] = workers["failed"]
+            let reasons := field(workers,"failure_reasons",null)
+            if reasons != null {
+                mut counts := {}
+                for reason in ["preparation_failed","model_verification_failed","timeout","canceled","execution_failed","invalid_output"] {
+                    let count := field(reasons,reason,0)
+                    if bounded_int(count,0,9007199254740991) { counts[reason] = count }
+                }
+                load["failure_reasons"] = counts
+            }
             transport["vision_workers"] = load
         }
     }

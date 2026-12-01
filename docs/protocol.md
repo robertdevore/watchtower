@@ -103,9 +103,9 @@ For a PackWrite review, export `format: "packwrite"` as `MEGA_PROMPT.md` into a 
 
 The administrator’s `GET /v1/diagnostics` includes `media_filesystem` with `total_bytes`, `used_bytes`, `available_bytes` and `read_only`. The field is null when the bound volume or its capacity counters are unavailable. `station_process` supplies `average_cpu_percent_one_core` since startup and `peak_rss_bytes` for the Kujo process. Each reading can be null when unavailable.
 
-The same administrator response includes `gateway.state` as `disabled`, `unavailable` or `online`. An online gateway reports ingress `in_flight`, `capacity` and `busy_responses`, plus `upstream_errors`. When native Vision workers are enabled, `vision_workers` adds the corresponding slot counts and successful or failed sample totals. The gateway rejects work when slots are full. Counters reset at each gateway start.
+The same administrator response includes `gateway.state` as `disabled`, `unavailable` or `online`. An online gateway reports ingress `in_flight`, `capacity` and `busy_responses`, plus `upstream_errors`. When native Vision workers are enabled, `vision_workers` adds the corresponding slot counts and successful or failed sample totals. Its `failure_reasons` object gives counts for `preparation_failed`, `model_verification_failed`, `timeout`, `canceled`, `execution_failed`, and `invalid_output`. These counts sum to `failed` in the same snapshot. A gateway built before failure classification omits `failure_reasons`. The gateway rejects work when slots are full. Counters reset at each gateway start.
 
-Administrator-only `GET /v1/diagnostic-receipt` returns `watchtower.diagnostic-receipt/v1`. The receipt contains volume state and whole-percent free space, station process and gateway aggregates, pending media removals, and a list of recommended check codes. The server builds this response from selected aggregate fields.
+Administrator-only `GET /v1/diagnostic-receipt` returns `watchtower.diagnostic-receipt/v1`. The receipt contains volume state and whole-percent free space, station process and gateway aggregates, pending media removals, and a list of recommended check codes. The server includes only the listed Vision failure counts and excludes detector output.
 
 ## Camera adapter contract
 

@@ -18,8 +18,9 @@ type gatewayLoad struct {
 
 type workerHealth struct {
 	gatewayLoad
-	Sampled uint64 `json:"sampled"`
-	Failed  uint64 `json:"failed"`
+	Sampled        uint64            `json:"sampled"`
+	Failed         uint64            `json:"failed"`
+	FailureReasons map[string]uint64 `json:"failure_reasons,omitempty"`
 }
 
 type gatewayHealth struct {
@@ -41,11 +42,17 @@ func (c *gatewayCounters) snapshot(worker *captureWorker) gatewayHealth {
 		UpstreamErrors: c.upstream.Load(),
 	}
 	if worker != nil {
-		report.VisionWorkers = &workerHealth{
-			gatewayLoad: gatewayLoad{len(worker.slots), cap(worker.slots), worker.busy.Load()},
-			Sampled:     worker.sampled.Load(),
-			Failed:      worker.failed.Load(),
+		vision := &workerHealth{
+			gatewayLoad:    gatewayLoad{len(worker.slots), cap(worker.slots), worker.busy.Load()},
+			Sampled:        worker.visionCounts[visionSampled].Load(),
+			FailureReasons: make(map[string]uint64, visionOutcomeCount-1),
 		}
+		for reason := visionPreparationFailed; reason < visionOutcomeCount; reason++ {
+			count := worker.visionCounts[reason].Load()
+			vision.FailureReasons[visionFailureNames[reason]] = count
+			vision.Failed += count
+		}
+		report.VisionWorkers = vision
 		report.UpstreamErrors += worker.upstream.Load()
 	}
 	return report

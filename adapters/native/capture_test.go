@@ -46,6 +46,31 @@ esac
 	}
 }
 
+func TestVisionFailuresKeepExistingInferenceState(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, fixture := range []struct {
+		name    string
+		ctx     context.Context
+		plan    capturePlan
+		outcome visionOutcome
+		state   string
+	}{
+		{"invalid preparation", context.Background(), capturePlan{Model: "apple-vision", Analysis: []byte("bad masks")}, visionPreparationFailed, "unavailable"},
+		{"invalid model", context.Background(), capturePlan{Model: "not a digest"}, visionModelVerificationFailed, "integrity_failed"},
+		{"canceled", canceled, capturePlan{Model: "apple-vision"}, visionCanceled, "unavailable"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			var prepared preparedCapture
+			var worker captureWorker
+			if outcome := worker.detect(fixture.ctx, nil, fixture.plan, &prepared); outcome != fixture.outcome ||
+				prepared.State != fixture.state || len(prepared.Detection) != 0 {
+				t.Fatalf("unexpected outcome %d with inference state %q", outcome, prepared.State)
+			}
+		})
+	}
+}
+
 func TestCaptureWorkerUsesStationCredentialAndBoundedOutput(t *testing.T) {
 	secret := strings.Repeat("a", 64)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

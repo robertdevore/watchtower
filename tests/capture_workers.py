@@ -31,7 +31,7 @@ def verify(root, socket_root):
                       'if [ "$1" = jpeg ]; then exit 1; fi\n'
                       f'exec {shlex.quote(str(ROOT / "build" / "watchtower-native"))} "$@"\n')
     native.chmod(0o700)
-    entered, pause = root / "entered", root / "pause"
+    entered, pause, fail = root / "entered", root / "pause", root / "detector-failure"
     detector = build / "watchtower-vision"
     detector.write_text(f"""#!{sys.executable}
 import json, pathlib, sys, time
@@ -42,6 +42,15 @@ sys.stdin.buffer.read()
 pathlib.Path({str(entered)!r}).touch()
 while pathlib.Path({str(pause)!r}).exists():
     time.sleep(.01)
+failure = pathlib.Path({str(fail)!r})
+if failure.exists():
+    mode = failure.read_text()
+    if mode == "timeout":
+        time.sleep(10)
+    if mode == "execution_failed":
+        sys.exit(1)
+    print("private fixture output")
+    sys.exit(0)
 print(json.dumps({{"model":"fixture","detections":[{{"label":"person","confidence":.95,"rect":[200,200,500,500]}}]}}))
 """)
     detector.chmod(0o700)
@@ -54,7 +63,7 @@ print(json.dumps({{"model":"fixture","detections":[{{"label":"person","confidenc
     subprocess.run(["./watchtower", "init"], cwd=checkout, env=env, check=True, stdout=subprocess.DEVNULL)
     service = subprocess.Popen(["./watchtower", "start"], cwd=checkout, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
-        exercise(checkout, station, service, core, lan, entered, pause)
+        exercise(checkout, station, service, core, lan, entered, pause, fail)
         health_socket, = socket_root.glob("watchtower-gateway.*/health.sock")
         assert health_socket.is_socket() and health_socket.parent.stat().st_mode & 0o777 == 0o700
     except BaseException:
@@ -68,7 +77,7 @@ print(json.dumps({{"model":"fixture","detections":[{{"label":"person","confidenc
     assert not list(socket_root.iterdir()), "the station must remove its health socket directory"
 
 
-def exercise(checkout, root, service, core, lan, entered, pause):
+def exercise(checkout, root, service, core, lan, entered, pause, fail):
     admin = (root / "admin.token").read_text().strip()
     tls = None
 
@@ -161,7 +170,9 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         assert set(snapshot) == {"state", "ingress", "vision_workers", "upstream_errors"}
         assert snapshot["state"] == "online" and snapshot["upstream_errors"] == 0
         assert snapshot["ingress"]["capacity"] == 8 and snapshot["ingress"]["in_flight"] >= 1
-        assert snapshot["vision_workers"] == {"capacity":1,"in_flight":1,"busy_responses":1,"sampled":0,"failed":0}
+        assert snapshot["vision_workers"] == {"capacity":1,"in_flight":1,"busy_responses":1,"sampled":0,"failed":0,
+            "failure_reasons":{"preparation_failed":0,"model_verification_failed":0,"timeout":0,
+                               "canceled":0,"execution_failed":0,"invalid_output":0}}
         receipt = request("/v1/diagnostic-receipt", 200, token=admin)
         assert receipt["gateway"] == snapshot
         request("/v1/cameras", 200, {"id":camera, "masks":[[0,0,1000,1000]]}, admin)
@@ -235,7 +246,28 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     timing_headers(between_samples, vision=False)
     workers = request("/v1/diagnostics", 200, token=admin)["gateway"]["vision_workers"]
     assert workers["sampled"] >= 1 and workers["busy_responses"] == 1
+    expected = dict(workers["failure_reasons"])
+    for reason in ("execution_failed", "invalid_output", "timeout"):
+        fail.write_text(reason)
+        ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
+        failing = request("/v1/device/claim", 201, {"ticket":ticket,"name":"Vision failure fixture","source":"fixture"}, gateway=True)
+        camera_id = failing["camera_id"]
+        request("/v1/cameras", 200, {"id":camera_id,"action":"approve"}, admin)
+        request("/v1/cameras", 200, {"id":camera_id,"mode":"continuous"}, admin)
+        posted = request("/v1/device/frame", 201, jpg, failing["credential"], gateway=True, extra={
+            "Content-Type":"image/jpeg", "X-Watchtower-Sequence":"1",
+        })
+        assert posted["recorded"]
+        assert request("/v1/recordings/frame?id=" + posted["id"], 200, token=admin).startswith(b"\xff\xd8")
+        expected[reason] += 1
+    receipt = request("/v1/diagnostic-receipt", 200, token=admin)
+    assert "private fixture output" not in json.dumps(receipt)
+    recorded_workers = receipt["gateway"]["vision_workers"]
+    assert recorded_workers["failure_reasons"] == expected
+    assert recorded_workers["failed"] == sum(expected.values())
+    assert recorded_workers == request("/v1/diagnostics", 200, token=admin)["gateway"]["vision_workers"]
     print("Gateway worker admission, receipt time, policy rechecks, plan reuse and masked commit passed")
+    print("Vision execution, invalid output and timeout classified while recordings were retained")
 
 
 if __name__ == "__main__":

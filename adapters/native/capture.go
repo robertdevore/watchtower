@@ -56,15 +56,39 @@ type ordinaryPlan struct {
 	expires time.Time
 }
 
+type visionOutcome int
+
+const (
+	visionSampled visionOutcome = iota
+	visionPreparationFailed
+	visionModelVerificationFailed
+	visionTimedOut
+	visionCanceled
+	visionExecutionFailed
+	visionInvalidOutput
+	visionOutcomeCount
+)
+
+var visionFailureNames = [visionOutcomeCount]string{
+	visionPreparationFailed:       "preparation_failed",
+	visionModelVerificationFailed: "model_verification_failed",
+	visionTimedOut:                "timeout",
+	visionCanceled:                "canceled",
+	visionExecutionFailed:         "execution_failed",
+	visionInvalidOutput:           "invalid_output",
+}
+
 type captureWorker struct {
-	target                          *url.URL
-	client                          *http.Client
-	key                             string
-	root                            string
-	slots                           chan struct{}
-	busy, sampled, failed, upstream atomic.Uint64
-	plansMu                         sync.Mutex
-	plans                           map[ordinaryPlanKey]ordinaryPlan
+	target       *url.URL
+	client       *http.Client
+	key          string
+	root         string
+	slots        chan struct{}
+	busy         atomic.Uint64
+	upstream     atomic.Uint64
+	visionCounts [visionOutcomeCount]atomic.Uint64
+	plansMu      sync.Mutex
+	plans        map[ordinaryPlanKey]ordinaryPlan
 }
 
 func newCaptureWorker(target *url.URL, transport *http.Transport) (*captureWorker, error) {
@@ -250,13 +274,9 @@ func (c *captureWorker) uploadFrame(w http.ResponseWriter, r *http.Request, raw 
 	var visionElapsed time.Duration
 	if plan.Model != "" {
 		visionStarted := time.Now()
-		c.detect(r.Context(), raw, plan, &prepared)
+		outcome := c.detect(r.Context(), raw, plan, &prepared)
 		visionElapsed = time.Since(visionStarted)
-		if prepared.State == "sampled" {
-			c.sampled.Add(1)
-		} else {
-			c.failed.Add(1)
-		}
+		c.visionCounts[outcome].Add(1)
 	}
 	prepared.PrepareMS = time.Since(started).Milliseconds()
 	data, err := json.Marshal(prepared)
@@ -329,7 +349,7 @@ func warmBuiltinVision(detector string) {
 	_ = warm.Run()
 }
 
-func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan, prepared *preparedCapture) {
+func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan, prepared *preparedCapture) visionOutcome {
 	start := time.Now()
 	defer func() { prepared.Elapsed = time.Since(start).Milliseconds() }()
 	prepared.State = "unavailable"
@@ -337,11 +357,11 @@ func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan
 	if len(plan.Analysis) != 0 {
 		masks, err := readMasks(string(plan.Analysis))
 		if err != nil {
-			return
+			return visionPreparationFailed
 		}
 		frame, err := normalizeFrame(raw, masks, plan.Rotation)
 		if err != nil {
-			return
+			return visionPreparationFailed
 		}
 		analysis = frame.JPEG
 	}
@@ -350,7 +370,7 @@ func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan
 	if plan.Model != "apple-vision" {
 		if !validDigest(plan.Model) || !filepath.IsAbs(c.root) {
 			prepared.State = "integrity_failed"
-			return
+			return visionModelVerificationFailed
 		}
 		check, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 		command := exec.CommandContext(check, "./build/watchtower-native", "model", "verify", c.root, plan.Model)
@@ -359,7 +379,7 @@ func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan
 		cancel()
 		if verified != nil {
 			prepared.State = "integrity_failed"
-			return
+			return visionModelVerificationFailed
 		}
 		timeout = 2500 * time.Millisecond
 		args = []string{"--model", filepath.Join(c.root, "models", plan.Model, "network.mlmodelc")}
@@ -372,8 +392,20 @@ func (c *captureWorker) detect(ctx context.Context, raw []byte, plan capturePlan
 	command.Stdin = bytes.NewReader(analysis)
 	output := &boundedCaptureOutput{}
 	command.Stdout = output
-	if command.Run() == nil && json.Valid(output.data.Bytes()) && strings.HasPrefix(strings.TrimSpace(output.data.String()), "{") {
-		prepared.Detection = output.data.Bytes()
-		prepared.State = "sampled"
+	if err := command.Run(); err != nil {
+		switch run.Err() {
+		case context.DeadlineExceeded:
+			return visionTimedOut
+		case context.Canceled:
+			return visionCanceled
+		default:
+			return visionExecutionFailed
+		}
 	}
+	if !json.Valid(output.data.Bytes()) || !strings.HasPrefix(strings.TrimSpace(output.data.String()), "{") {
+		return visionInvalidOutput
+	}
+	prepared.Detection = output.data.Bytes()
+	prepared.State = "sampled"
+	return visionSampled
 }

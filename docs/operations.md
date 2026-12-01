@@ -148,7 +148,7 @@ Backups contain the administrator token, paired-device credential digests and th
 
 `./watchtower doctor` and Storage & diagnostics report used, total and writer-available bytes from the recording filesystem, including mount read-only status. These counters describe the volume, including other applications’ usage. The media quota tracks indexed recordings. The diagnostic view also shows average Kujo station CPU since startup as a percentage of one logical core, and peak resident memory for that process.
 
-Storage & diagnostics also shows active LAN requests, capacity, busy responses and transport errors to the station. When enabled, native Vision workers show their own slot usage, busy responses and sample outcomes. Active counts are snapshots. Busy and outcome counters accumulate for the life of the gateway. Ingress and native Vision use bounded slots with immediate backpressure.
+Storage & diagnostics also shows active LAN requests, capacity, busy responses and transport errors to the station. When enabled, native Vision workers show their own slot usage, busy responses and sample outcomes. A breakdown appears when a Vision sample fails. Active counts are snapshots. Busy and outcome counters accumulate for the life of the gateway. Ingress and native Vision use bounded slots with immediate backpressure.
 
 Use **Download diagnostic receipt** in Storage & diagnostics or run `./watchtower diagnostic-receipt` to save an administrative support snapshot. It contains aggregate process and gateway counters, volume availability, whole-percent free space, pending removals and suggested checks for detected conditions. It excludes camera identities, media, credentials, host paths, network addresses and configuration.
 

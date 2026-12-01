@@ -304,11 +304,19 @@ async function desktopAlertFixture(page) {
     await newWorkflow.getByRole('button', {name: 'Approve and enable workflow'}).click();
     await newWorkflow.getByRole('button', {name: 'Disable workflow'}).click();
     await newWorkflow.getByRole('button', {name: 'Approve and enable workflow'}).waitFor();
+    await page.route('**/v1/diagnostics', async route => {
+      const response = await route.fetch();
+      const diagnostics = await response.json();
+      diagnostics.gateway.vision_workers = {in_flight: 0, capacity: 2, busy_responses: 0, sampled: 4, failed: 3,
+        failure_reasons: {timeout: 2, invalid_output: 1, canceled: 0}};
+      await route.fulfill({response, json: diagnostics});
+    }, {times: 1});
     await page.getByRole('button', {name: 'Storage & diagnostics', exact: true}).click();
     await page.getByText(/^Recording filesystem ·/).waitFor();
     await page.getByText(/^Station peak resident memory ·/).waitFor();
     await page.getByText(/^Station CPU since start ·/).waitFor();
     await page.getByText(/^LAN gateway ·/).waitFor();
+    await page.getByText('Vision failure reasons · timeout (2) · invalid output (1)', {exact: true}).waitFor();
     const receiptDownload = page.waitForEvent('download');
     await page.getByRole('button', {name: 'Download diagnostic receipt'}).click();
     const receiptFile = await receiptDownload;

@@ -30,7 +30,9 @@ func TestGatewayHealthLifetimeAndCounters(t *testing.T) {
 	counters.busy.Add(2)
 	counters.upstream.Add(1)
 	worker.slots <- struct{}{}
-	worker.failed.Add(1)
+	worker.visionCounts[visionSampled].Add(2)
+	worker.visionCounts[visionTimedOut].Add(1)
+	worker.visionCounts[visionInvalidOutput].Add(3)
 	var encoded bytes.Buffer
 	if err := readGatewayHealth(path, &encoded); err != nil {
 		t.Fatal(err)
@@ -39,8 +41,10 @@ func TestGatewayHealthLifetimeAndCounters(t *testing.T) {
 	if err := json.Unmarshal(encoded.Bytes(), &snapshot); err != nil {
 		t.Fatal(err)
 	}
+	vision := snapshot.VisionWorkers
 	if snapshot.Ingress != (gatewayLoad{1, 8, 2}) || snapshot.UpstreamErrors != 1 ||
-		snapshot.VisionWorkers == nil || *snapshot.VisionWorkers != (workerHealth{gatewayLoad{1, 2, 0}, 0, 1}) {
+		vision == nil || vision.gatewayLoad != (gatewayLoad{1, 2, 0}) || vision.Sampled != 2 || vision.Failed != 4 ||
+		len(vision.FailureReasons) != 6 || vision.FailureReasons["timeout"] != 1 || vision.FailureReasons["invalid_output"] != 3 {
 		t.Fatalf("unexpected gateway health: %s", encoded.Bytes())
 	}
 	listener.Close()
