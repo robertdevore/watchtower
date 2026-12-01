@@ -27,21 +27,41 @@ if (( ready == 0 )); then
     exit 1
 fi
 
+camera_ids=()
 for number in 1 2; do
     offset=$(( number * 45 ))
     scene="color=c=black:s=320x240:r=6,drawbox=x=$offset:y=24:w=110:h=142:c=white:t=fill:enable='between(mod(t+$number,9),3,6)'"
     ffmpeg -v error -f lavfi -i "$scene" -t 45 -threads 1 -c:v mpeg4 "$WATCHTOWER_DATA/$number.mp4"
     result=$(./watchtower adapter-enroll file "$WATCHTOWER_DATA/$number.mp4" "Synthetic bay $number" "$WATCHTOWER_DATA/$number.json")
     camera=$(printf '%s\n' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["camera_id"])')
+    camera_ids+=("$camera")
     ./watchtower camera "{\"id\":\"$camera\",\"action\":\"approve\"}" >/dev/null
     ./watchtower camera "{\"id\":\"$camera\",\"group\":\"Synthetic fixture\",\"mode\":\"continuous\"}" >/dev/null
+    ./watchtower alert-rule "{\"kind\":\"motion\",\"label\":\"Synthetic bay $number motion\",\"camera_id\":\"$camera\",\"cooldown_seconds\":30}" >/dev/null
     (
         while ./watchtower adapter "$WATCHTOWER_DATA/$number.json"; do :; done
     ) >"$WATCHTOWER_DATA/adapter-$number.log" 2>&1 &
     watched+=("$!")
 done
-./watchtower property '{"name":"Synthetic workshop","geometry":[{"label":"Bay 1","rect":[80,120,460,780]},{"label":"Bay 2","rect":[540,120,920,780]}]}' >/dev/null
+workshop=$(python3 - "${camera_ids[@]}" <<'PY'
+import json
+import sys
+
+print(json.dumps({
+    "name": "Synthetic workshop",
+    "geometry": [
+        {"kind": "room", "label": "Bay 1", "rect": [80, 120, 460, 780]},
+        {"kind": "room", "label": "Bay 2", "rect": [540, 120, 920, 780]},
+    ],
+    "cameras": [
+        {"camera_id": camera, "position": [x, 240], "direction": 90, "field_degrees": 60, "reach": 350}
+        for camera, x in zip(sys.argv[1:], (260, 740))
+    ],
+}))
+PY
+)
+./watchtower property "$workshop" >/dev/null
 printf 'Open %s\n' "$(./watchtower dashboard)"
 printf 'Read the demo administrator token from %s/admin.token\n' "$WATCHTOWER_DATA"
-printf 'Use Live view, the Timeline, Events, and Properties. Stop this demo with Ctrl+C.\n'
+printf 'Use Live view, Events, Alerts, the Timeline, and Properties. Stop this demo with Ctrl+C.\n'
 wait "${watched[0]}"
