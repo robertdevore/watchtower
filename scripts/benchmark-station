@@ -455,6 +455,12 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             detectors = json_response(admin_connection, "/v1/detectors", token=admin)
             command_summary = json_response(admin_connection, "/v1/command/history", token=admin)
             accepted = sum(item["accepted"] for item in results)
+            planned = sum(item["planned"] for item in results)
+            full_cadence_met = all(item["accepted"] == item["planned"] for item in results)
+            if profile.mode == "continuous":
+                full_cadence_met = full_cadence_met and stats["recorded_frames"] == planned and all(
+                    item["recording_acks"] == item["planned"] for item in results
+                )
             ingest = command_summary["ingest"]
             activity = command_summary["activity"]
             indexed = sum(row["accepted_frames"] for row in ingest)
@@ -491,6 +497,7 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                 "accepted_frames_per_second": round(accepted / elapsed, 3),
                 "station_accepted_frames": indexed,
                 "station_count_matches_acks": indexed == accepted,
+                "full_cadence_met": full_cadence_met,
                 "station_gateway": stats.get("gateway"),
                 "recorded_frames": stats["recorded_frames"], "retained_frames_per_second": round(stats["recorded_frames"] / elapsed, 3),
                 "media_index_bytes": stats["media_bytes"],
@@ -525,6 +532,8 @@ def main():
     parser.add_argument("--soak-seconds", type=int, default=300, choices=range(8, 3601), metavar="8..3600")
     parser.add_argument("--fps", type=int, default=2, choices=range(1, 5))
     parser.add_argument("--profile", action="append", choices=[profile.name for profile in PROFILES])
+    parser.add_argument("--require-full-cadence", action="store_true",
+                        help="fail on missed capture slots or missing continuous recordings")
     arguments = parser.parse_args()
     if platform.system() != "Darwin":
         parser.error("process sampling uses macOS ps -S")
@@ -552,11 +561,12 @@ def main():
             report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair, length, arguments.fps))
     print(json.dumps(report, indent=2, sort_keys=True))
     if any(not profile["station_count_matches_acks"] or
+           (arguments.require_full_cadence and not profile["full_cadence_met"]) or
            profile.get("all_submissions_accepted") is False or
            profile.get("reconnection", {}).get("outage_and_recovery_events") is False or
            any(camera["upload_transport_errors"] or camera["live_transport_errors"] for camera in profile["capture"])
            for profile in report["profiles"]):
-        raise SystemExit("benchmark encountered capture, transport, or recovery failures; see JSON receipt")
+        raise SystemExit("benchmark encountered capture, cadence, transport, or recovery failures; see JSON receipt")
 
 
 if __name__ == "__main__":
