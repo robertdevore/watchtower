@@ -150,6 +150,20 @@ function panelLayoutEditor(container, panels, active, view, generationId, update
 function commandCenter(id) { return dashboardView(id, 'operations'); }
 function intelligenceView(id) { return dashboardView(id, 'intelligence'); }
 
+function motionFindingCard(finding, names, titleTag) {
+  const card = element('article', undefined, 'setting');
+  const {baseline, support} = finding;
+  card.append(element(titleTag, 'Elevated motion · ' + (names.get(finding.camera_id) || finding.camera_id)),
+    element('p', 'Inference · ' + baseline.similar_window_events + ' motion events against a same-hour median of ' + baseline.median + ' across ' + baseline.sample_count + ' observed days.'),
+    element('p', finding.limitation + ' ' + finding.suggested_verification));
+  const recorded = support.find(row => row.recording_id);
+  if (recorded) card.append(action('Inspect supporting recording', () => {
+    openEvidenceId = recorded.recording_id;
+    return openPanel('evidenceIndex');
+  }));
+  return card;
+}
+
 async function dashboardView(id, mode) {
   heading(mode === 'operations' ? 'Command Center' : 'Intelligence');
   const active = mode === 'operations' ? savedCommandLayouts.find(layout => layout.id === selectedWorkspace) : null;
@@ -282,9 +296,8 @@ function renderCommandPanel(config, snapshot, history) {
     section.append(element('p', snapshot.open_alerts + ' open alerts', 'metrics'),
       commandList(snapshot.alerts, row => [row.severity, row.label, row.camera_name || 'Station', localTime(row.last_seen)].join(' · '), 'No open alerts.'));
   } else if (config.id === 'findings') {
-    section.append(commandList(snapshot.findings, row =>
-      [names.get(row.camera_id) || 'Camera', row.kind.replaceAll('_', ' '), row.baseline.similar_window_events + ' observations', 'historical median ' + row.baseline.median, row.limitation].join(' · '),
-    'No evaluated camera exceeded its baseline in the current UTC hour.'));
+    for (const finding of snapshot.findings) section.append(motionFindingCard(finding, names, 'h3'));
+    if (!snapshot.findings.length) section.append(element('p', 'No evaluated camera reached its baseline threshold in the current UTC hour.'));
     if (history) section.append(baselineChart(history));
   } else if (config.id === 'correlation') {
     section.append(commandList(snapshot.links, row => [row.label, row.camera_name, row.kind.replaceAll('_', ' '),

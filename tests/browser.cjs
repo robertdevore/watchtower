@@ -63,8 +63,15 @@ const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
       await page.getByText(/ms before cursor/).first().waitFor();
       await page.getByText(/No retained frame within/).first().waitFor();
       assert.equal(await page.locator('.command-sync-grid article').count(), 2);
+      await page.getByRole('button', {name: 'Intelligence', exact: true}).click();
+      await page.getByRole('heading', {name: 'Elevated motion · File fixture'}).waitFor();
+      await page.getByRole('button', {name: 'Inspect supporting recording'}).click();
+      await page.getByRole('heading', {name: 'Evidence lineage'}).waitFor();
+      assert.equal(await page.getByLabel('Retained evidence').inputValue(), process.env.WATCHTOWER_FINDING_FRAME);
+      await page.getByRole('button', {name: 'Verify selected evidence'}).click();
+      await page.getByText('SHA-256 verified', {exact: true}).waitFor();
       assert.deepEqual(unexpected, []);
-      process.stdout.write('Browser synchronized playback passed\n');
+      process.stdout.write('Browser synchronized playback and finding evidence passed\n');
       return;
     }
     await page.getByRole('button', {name: 'Cameras', exact: true}).click();

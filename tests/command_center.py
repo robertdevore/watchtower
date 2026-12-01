@@ -1,4 +1,7 @@
 """Verify Command snapshots, measured history, and saved layout boundaries."""
+import json
+import sqlite3
+import time
 
 
 def verify_command_center(request, admin, viewer, camera, frame, payload_bytes):
@@ -51,3 +54,32 @@ def verify_command_center(request, admin, viewer, camera, frame, payload_bytes):
     request("/v1/command/layouts", 400, {**revised, "action": "delete"}, admin)
     request("/v1/command/layouts", 200, {**revised, "action": "delete", "approved": True}, admin)
     print("Command status, measured analytics, evidence lineage and layout authorization passed")
+
+
+def verify_motion_finding(request, station, admin, viewer, camera, frame):
+    hour_ms = 3600000
+    now = int(time.time() * 1000)
+    if hour_ms - now % hour_ms < 2000:
+        time.sleep((hour_ms - now % hour_ms) / 1000 + 0.05)
+        now = int(time.time() * 1000)
+    hour = now // hour_ms
+    observation = "Q" * 22
+    # Seed coverage for the non-fixture comparison path in this disposable station.
+    # The linked JPEG came from the approved file adapter just exercised above.
+    with sqlite3.connect(station / "state.sqlite") as db:
+        assert db.execute("UPDATE cameras SET source='jpeg-adapter' WHERE id=? AND source='fixture'", (camera,)).rowcount == 1
+        db.executemany("INSERT INTO coverage VALUES (?,?,120,2)", [(camera, hour - 24 * day) for day in range(1, 8)])
+        db.execute("INSERT OR REPLACE INTO coverage VALUES (?,?,120,8)", (camera, hour))
+        db.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES (?,?,?,?,'motion',?)",
+                   (observation, camera, now, frame, '{"zone":"Fixture zone","changed_fraction":0.5}'))
+    request("/v1/intelligence", 401, key=viewer)
+    finding, = request("/v1/intelligence", 200, key=admin)["findings"]
+    assert finding["camera_id"] == camera and finding["classification"] == "inferred"
+    assert finding["support"][0]["recording_id"] == frame
+    assert request("/v1/command", 200, key=admin)["findings"][0]["id"] == finding["id"]
+    assert request("/v1/evidence?id=" + frame, 200, key=admin)["verified"]
+    rule = request("/v1/alert-rules", 201, {"kind": "finding", "label": "Motion review fixture", "camera_id": camera}, admin)
+    request("/v1/maintenance", 200, {}, admin)
+    incident, = [item for item in request("/v1/alerts", 200, key=admin)["alerts"] if item["rule_id"] == rule["id"]]
+    assert incident["event_id"] == observation and json.loads(incident["detail"])["finding_id"] == finding["id"]
+    print("Elevated motion finding, authenticated evidence, and finding alert lineage passed")

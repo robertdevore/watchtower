@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 
 from cartographer import floor_plan_png, verify_cartographer
-from command_center import verify_command_center
+from command_center import verify_command_center, verify_motion_finding
 from exchange import verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
 from perimeter import verify_perimeter
@@ -797,9 +797,11 @@ def run(service, root, core, gateway, env, black, motion):
 
     verify_relay(ROOT, root, env, request, viewer, admin=admin, device=key, camera=camera, frame=frame,
                  footage=stored, other_frame=adapter_frames[0]["id"], refresh=refresh_relay_frame)
+    verify_motion_finding(request, root, admin, review["token"], adapter_id, adapter_frames[0]["id"])
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
-            WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1"))
+            WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_SYNC_BROWSER="1",
+            WATCHTOWER_FINDING_FRAME=adapter_frames[0]["id"]))
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
     submit(31, black, 403)

@@ -15,7 +15,7 @@
       "name": "Intelligence evaluation",
       "check": "command_succeeds",
       "params": {
-        "command": "env KUJO_MODULE_PATH=. kujo run tests/intelligence.kujo"
+        "command": "env KUJO_MODULE_PATH=. kujo run --allow-database --allow-fs-read tests/intelligence.kujo"
       },
       "timeout_seconds": 10
     },

@@ -19,6 +19,8 @@
 - Added polygon camera regions, analytic and pixel exclusion, zone schedules and recording rules, calibration metrics, and aggregate presence transitions.
 - Added offline Core ML detector installation, fingerprinted versions, private model selection, and inference diagnostics.
 - Added confirmed ONVIF discovery, camera tags, adapter capability and connection checks, and local camera authentication.
+- Added private certificate trust for HTTPS and RTSPS cameras and playback verification for authenticated RTSP sources.
+- Added stable IDs and supporting event and recording links for inferred elevated motion, with verification from Command.
 - Added a dedicated Android capture screen with display dimming, measured acknowledgments, and camera-capability checks for manual tuning.
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
 - Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.

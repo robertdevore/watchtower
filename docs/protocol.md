@@ -24,6 +24,12 @@ Management requests carry the installation's administrator bearer credential and
 
 Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. Lists cap responses at 250 events or 251 recorded frames, newest first. Multi-camera callers should use camera filters to avoid timestamp ties across pages. Camera POST uses `{id, action}` with approve, disable, enable, revoke or rotate, or setting fields such as name, group, mode, masks and zones. Rotation returns a new device credential to the one administrator request and invalidates the previous credential. The Android app currently supports replacement pairing through its enrollment screen. Evidence protection uses `{id, protected: 1}` or `0`. Acknowledgement uses `{id}`.
 
+### Activity findings
+
+The administrator briefing and Command snapshot return inferred elevated-motion findings for the current UTC hour. A finding keeps the same `id` across updates within that camera and UTC hour. The baseline needs at least seven comparable UTC hours in the previous 28 days, with at least 120 accepted frames in each comparable hour and the current hour. The threshold is three times the median, with a minimum of four motion observations. `confidence: "moderate"` describes this threshold-based inference and is a qualitative label. `severity: "info"` describes the finding. The operator's alert rule sets its own severity.
+
+Each finding includes up to 20 observed motion events, with retained recordings first. A non-null `recording_id` points to a current same-camera index entry. Verify the media with the evidence API before relying on its integrity. `zone` on the finding is null for a camera-wide comparison. Individual supporting events can carry observed zone names. Finding alerts refer to the `finding_id` in their detail and link to a supporting event if one is retained.
+
 ## Viewer sessions
 
 `GET /v1/session` returns the role, label, expiry and permission booleans for an administrator or viewer bearer. Each viewer token is opaque, random, expiring, and usable only through the local Command and management listener. Its stored representation is a digest. Device credentials remain exclusive to the device endpoints.

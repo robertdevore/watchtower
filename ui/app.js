@@ -515,13 +515,7 @@ async function events(id) {
   const list = element('div', undefined, 'stack');
   workspace.append(list);
   if (!observations.events.length) list.append(element('p', 'No events.'));
-  for (const finding of summary?.findings ?? []) {
-    const card = element('article', undefined, 'setting');
-    card.append(element('h2', 'Elevated motion · ' + (names.get(finding.camera_id) || finding.camera_id)),
-      element('p', finding.baseline.similar_window_events + ' events against a same-hour median of ' + finding.baseline.median + ' across ' + finding.baseline.sample_count + ' observed days.'),
-      element('small', finding.limitation));
-    list.append(card);
-  }
+  for (const finding of summary?.findings ?? []) list.append(motionFindingCard(finding, names, 'h2'));
   for (const observation of observations.events) {
     const detail = JSON.parse(observation.detail);
     const row = element('article', undefined, 'record');

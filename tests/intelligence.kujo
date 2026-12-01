@@ -1,10 +1,46 @@
-from src.intelligence import quiet_baseline
+from src.intelligence import quiet_baseline, motion_findings
 from src.presence import scoped_detections
 
 assert(quiet_baseline([1, 2, 1], 100)["state"] == "collecting", "minimum comparable periods")
 let stable := quiet_baseline([1000, 1, 1, 2, 2, 2, 3], 2)
 assert(stable["median"] == 2 && stable["elevated"] == false, "outliers do not define ordinary activity")
 assert(quiet_baseline([1000, 1, 1, 2, 2, 2, 3], 8)["elevated"] == true, "elevated repeated activity")
+
+let db := db_connect("sqlite", ":memory:")
+for sql in split(read_file("src/schema.sql"), ";") {
+    if len(trim(sql)) > 0 { db_execute(db, sql, []) }
+}
+let hour := 1000
+let hour_start := hour * 3600000
+for source in ["adapter", "fixture", "revoked", "sparse"] {
+    mut kind := "rtsp"
+    if source == "fixture" { kind = "fixture" }
+    mut state := "active"
+    if source == "revoked" { state = "revoked" }
+    db_execute(db, "INSERT INTO cameras(id,name,source,credential,state) VALUES (?,?,?,?,?)", [source, source, kind, source, state])
+    for day in [1,2,3,4,5,6,7] {
+        db_execute(db, "INSERT INTO coverage VALUES (?,?,120,2)", [source, hour - day * 24])
+    }
+    mut count := 120
+    if source == "sparse" { count = 119 }
+    db_execute(db, "INSERT INTO coverage VALUES (?,?,?,8)", [source, hour, count])
+}
+db_execute(db, "INSERT INTO frames VALUES ('retained','adapter',?,?,'x',1,1,0,'[]'),('buffered','adapter',?,?,'x',1,0,0,'[]'),('foreign','fixture',?,?,'x',1,1,0,'[]')", [hour_start, hour_start, hour_start, hour_start, hour_start, hour_start])
+let recording := to_json({"zone":"Workshop"})
+db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES ('recorded','adapter',?,'retained','motion',?),('buffer','adapter',?,'buffered','motion','{}'),('cross','adapter',?,'foreign','motion','{}'),('after','adapter',?,'retained','motion','{}'),('before','adapter',?,'retained','motion','{}')", [hour_start + 1, recording, hour_start + 2, hour_start + 3, hour_start + 5, hour_start - 1])
+let findings := motion_findings(db, hour_start + 4, null)
+assert(len(findings) == 1 && findings[0]["camera_id"] == "adapter", "insufficient coverage, revoked and fixture cameras are excluded")
+let finding := findings[0]
+assert(finding["classification"] == "inferred" && finding["zone"] == null, "camera-wide inference")
+assert(len(finding["support"]) == 3 && finding["supporting_event_id"] == "recorded", "bounded in-window events favor retained evidence")
+assert(finding["support"][0]["zone"] == "Workshop" && finding["support"][0]["recording_id"] == "retained", "zone and recording provenance")
+assert(finding["support"][1]["recording_id"] == null && finding["support"][2]["recording_id"] == null, "foreign and buffered frames are not recording evidence")
+assert(motion_findings(db, hour_start + 3, "adapter")[0]["id"] == finding["id"], "stable ID within the camera hour")
+assert(motion_findings(db, hour_start + 4, "sparse") == [], "camera filter respected")
+db_execute(db, "DELETE FROM frames WHERE id='retained'", [])
+assert(motion_findings(db, hour_start + 4, "adapter")[0]["support"][2]["recording_id"] == null, "expired recording reference is cleared")
+db_close(db)
+
 let bounds := [{"name": "Drive", "rect": [0, 0, 500, 1000]}, {"name": "Garage", "rect": [500, 0, 1000, 1000]}]
 let objects := scoped_detections([{"label": "person", "confidence": 0.68, "rect": [0, 0, 300, 300]}, {"label": "animal", "confidence": 0.2, "rect": [500, 0, 900, 400]}], bounds, [])
 assert(len(objects) == 1 && objects[0]["zones"] == ["Drive"], "threshold and region membership")

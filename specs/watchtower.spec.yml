@@ -28,6 +28,7 @@ acceptance_criteria:
   - "The Kujo server enrolls one-use devices and an administrator explicitly approves capture."
   - "Frames can be received, viewed live, recorded, played from history, redacted, verified and exported."
   - "Motion and object observations remain distinguishable from findings and fixture footage."
+  - "Inferred elevated motion has a stable camera-hour ID and links to scoped supporting events and presently indexed recordings. Command verifies a selected recording through the existing evidence path."
   - "The device credential and management interface stay separate."
   - "A local owner can recover or rotate the administrator credential under the offline station lock, and retired administrator tokens fail after restart."
   - "The Android capture screen keeps Stop available and reports pairing, station, JPEG format, upload acknowledgment rate, and available power and thermal status. The display dimming override is cleared when capture stops."

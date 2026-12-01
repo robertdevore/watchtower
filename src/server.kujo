@@ -11,7 +11,7 @@ from workflows import workflow_types, workflow_options, workflow_boundary, workf
 from motion import compile_motion_cells, measure_motion_cells, motion_observations
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
-from intelligence import quiet_baseline
+from intelligence import motion_findings
 
 let root := env("WATCHTOWER_DATA")
 let port := to_int(env("WATCHTOWER_PORT"))
@@ -1234,7 +1234,7 @@ func command_snapshot(db, req) {
     let ingress := one(db, "SELECT coalesce(sum(frames),0) AS accepted_frames FROM command_ingest WHERE hour=?", [to_int(floor(at / 3600000.0))])
     let gateway := env("WATCHTOWER_LAN")
     return json(200, {"schema": "watchtower.command/v1", "at": at, "camera_counts": counts, "cameras": rows, "events": recent, "alerts": open_alerts,
-        "open_alerts": open_count, "findings": findings(db, at, null), "links": linked, "storage": {"bytes": stored_bytes(db), "quota_bytes": settings(db)["quota_bytes"]},
+        "open_alerts": open_count, "findings": motion_findings(db, at, null), "links": linked, "storage": {"bytes": stored_bytes(db), "quota_bytes": settings(db)["quota_bytes"]},
         "network": {"scope": "loopback", "device_tls_configured": (gateway != null && gateway != ""), "last_maintenance": maintenance, "current_hour_accepted_frames": ingress["accepted_frames"]}})
 }
 
@@ -1573,31 +1573,10 @@ func briefing(db, req) {
         "from": since, "to": now,
         "motion": db_query(db, "SELECT camera_id,count(*) AS events,min(time) AS first_at,max(time) AS last_at FROM events WHERE kind='motion' AND time>=? GROUP BY camera_id", [since]),
         "detections": db_query(db, "SELECT camera_id,count(*) AS sampled_events FROM events WHERE kind='object' AND time>=? GROUP BY camera_id", [since]),
-        "findings": findings(db, now, null),
+        "findings": motion_findings(db, now, null),
         "recording": db_query(db, "SELECT camera_id,count(*) AS frames,min(received_at) AS first_at,max(received_at) AS last_at FROM frames WHERE recorded=1 AND received_at>=? GROUP BY camera_id", [since]),
         "method": "Counts of observed motion events and retained frames. Endpoints of a group do not establish continuous coverage."
     })
-}
-
-func findings(db, now, scope) {
-    let hour := to_int(floor(now / 3600000.0))
-    mut answer := []
-    for camera in camera_rows(db) {
-        if camera["source"] == "fixture" || (scope != null && camera["id"] != scope) { continue }
-        let id := camera["id"]
-        let history := db_query(db, "SELECT motion_events FROM coverage WHERE camera_id=? AND hour<? AND hour>=? AND hour%24=? AND frames>=120 ORDER BY hour DESC LIMIT 28", [id, hour, hour - 672, hour % 24])
-        mut samples := []
-        for bin in history { samples = push(samples, bin["motion_events"]) }
-        let current := one(db, "SELECT frames,motion_events FROM coverage WHERE camera_id=? AND hour=?", [id, hour])
-        if current != null && current["frames"] >= 120 {
-            let baseline := quiet_baseline(samples, current["motion_events"])
-            if baseline["state"] == "mature" && baseline["elevated"] {
-                let evidence := db_query(db, "SELECT id,frame_id,time FROM events WHERE camera_id=? AND kind='motion' AND time>=? ORDER BY time DESC LIMIT 20", [id, hour * 3600000])
-                answer = push(answer, {"camera_id": id, "kind": "elevated_motion", "method": "same_utc_hour_median", "baseline": baseline, "support": evidence, "limitation": "Lighting, weather or camera movement may increase counts."})
-            }
-        }
-    }
-    return answer
 }
 
 let report_formats := {"json": "application/json", "markdown": "text/markdown; charset=utf-8", "csv": "text/csv; charset=utf-8", "html": "text/html; charset=utf-8", "packwrite": "text/markdown; charset=utf-8"}
@@ -1887,7 +1866,7 @@ func apply_workflow(db, plan, boundary, at) {
         if options["redaction"] == "identifiers" { document = redact_report(document, 400) }
     } else {
         let activity := build_report(db, root, "daily-activity", camera, start, boundary, at)
-        document = {"schema": "watchtower.intelligence-briefing/v1", "activity": activity, "findings": findings(db, at, camera), "findings_as_of": at}
+        document = {"schema": "watchtower.intelligence-briefing/v1", "activity": activity, "findings": motion_findings(db, at, camera), "findings_as_of": at}
     }
     if byte_length(to_json(document)) > 450000 { throw("workflow_result_limit") }
     return {"status": "complete", "result": document}
@@ -1968,10 +1947,10 @@ func maintain(db, req) {
     }
     if one(db, "SELECT id FROM alert_rules WHERE kind='finding' AND enabled=1 LIMIT 1", []) != null {
         mut elevated := []
-        for insight in findings(db, now, null) {
+        for insight in motion_findings(db, now, null) {
             let camera := insight["camera_id"]
             elevated = push(elevated, camera)
-            signal_alert(db, "finding", camera, insight["kind"], now, null, {"kind": insight["kind"], "method": insight["method"]})
+            signal_alert(db, "finding", camera, insight["kind"], now, insight["supporting_event_id"], {"kind": insight["kind"], "method": insight["method"], "finding_id": insight["id"]})
         }
         let opened := db_query(db, "SELECT DISTINCT a.camera_id FROM alerts a JOIN alert_rules r ON a.rule_id=r.id WHERE a.resolved_at IS NULL AND r.kind='finding'", [])
         for entry in opened {
