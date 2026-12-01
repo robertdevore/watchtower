@@ -623,7 +623,6 @@ def run(service, root, core, gateway, env, black, motion):
     rule("thermal", "Thermal threshold", camera_id=camera, threshold=3, severity="critical")
     offline_rule = rule("camera_offline", "Camera availability", camera_id=camera, cooldown_seconds=1)
     rule("storage", "Storage health")
-    rule("recording_failure", "Recording writes", camera_id=camera)
     rule("summary", "Daily summary", severity="info")
     now = int(time.time() * 1000)
     mute = request("/v1/alert-windows", 201, {
@@ -667,21 +666,66 @@ def run(service, root, core, gateway, env, black, motion):
     submit(13, black)
     assert next(row for row in alerts("camera_offline", "resolved") if row["rule_id"] == offline_rule)["resolution"] == "camera_recovered"
 
-    request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
+    def write_events(kind):
+        return [event for event in request("/v1/events", 200, key=admin)["events"]
+                if event["camera_id"] == camera and event["kind"] == kind]
+
+    def command_camera():
+        return next(row for row in request("/v1/command", 200, key=admin)["cameras"] if row["id"] == camera)
+
+    request("/v1/cameras", 200, {"id": camera, "mode": "off"}, admin)
     media = root / "media"
     disconnected_media = root / "disconnected-media"
     time.sleep(.2)
     media.rename(disconnected_media)
     try:
         assert submit(14, motion, 507)["error"] == "frame_write_failed"
-        assert len(alerts("recording_failure")) == 1
+        assert not write_events("recording_write_failure"), "live-only failure isn't a recording incident"
+        request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
+        assert submit(14, motion, 507)["error"] == "frame_write_failed"
+        failure, = write_events("recording_write_failure")
+        assert failure["frame_id"] == "" and not failure["footage_available"]
+        assert command_camera()["recording_failure_at"] == failure["time"]
+        assert json.loads(failure["detail"])["reason"] == "frame_write_failed"
+        assert not alerts("recording_failure"), "evidence is recorded without a rule"
+        rule("recording_failure", "Recording writes", camera_id=camera)
+        assert submit(14, motion, 507)["error"] == "frame_write_failed"
+        assert write_events("recording_write_failure") == [failure]
+        incident_alert, = alerts("recording_failure")
+        assert incident_alert["event_id"] == failure["id"]
         assert any(row["group_key"] == "write" for row in alerts("storage"))
     finally:
         disconnected_media.rename(media)
-    submit(14, motion)
+    retained = submit(14, motion)
+    recovered, = write_events("recording_write_recovered")
+    assert recovered["frame_id"] == retained["id"] and recovered["footage_available"]
+    assert json.loads(recovered["detail"])["failure_event_id"] == failure["id"]
+    assert command_camera()["recording_failure_at"] is None
+    interrupted = request("/v1/analyst", 200, {"camera_id": camera,
+                          "question": "Show recording interruptions last 24 hours"}, admin)
+    assert interrupted["count"] == 1 and interrupted["evidence"][0]["event_id"] == failure["id"]
+    outages = request("/v1/analyst", 200, {"camera_id": camera, "question": "Show camera outages last 24 hours"}, admin)
+    assert {event["kind"] for event in outages["evidence"]} == {"camera_stale", "camera_restored"}
     assert alerts("recording_failure", "resolved")[0]["resolution"] == "write_recovered"
     assert not alerts("storage")
+    report = request("/v1/reports", 200, {"kind": "infrastructure", "camera_id": camera}, admin)
+    writes = next(section["rows"] for section in report["sections"]
+                  if section["name"] == "Observed recording write failures and recoveries")
+    assert {row["event_id"] for row in writes} == {failure["id"], recovered["id"]}
+    with sqlite3.connect(root / "state.sqlite") as database:
+        quota = database.execute("SELECT quota_bytes FROM settings WHERE id=1").fetchone()[0]
+        database.execute("UPDATE settings SET quota_bytes=0 WHERE id=1")
+    try:
+        time.sleep(.16)
+        assert submit(15, motion, 507)["error"] == "media_quota_full"
+        quota_failure = next(event for event in write_events("recording_write_failure") if event["id"] != failure["id"])
+        assert json.loads(quota_failure["detail"])["reason"] == "media_quota_full"
+    finally:
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("UPDATE settings SET quota_bytes=? WHERE id=1", (quota,))
     verify_workflows(request, submit, root, env, admin, review["token"], camera, frame, black)
+    assert any(json.loads(event["detail"])["failure_event_id"] == quota_failure["id"]
+               for event in write_events("recording_write_recovered"))
     verify_perimeter(request, submit, admin, camera, black, motion)
     zone_cli = command("./watchtower", "zones", camera, env=env, capture_output=True, text=True)
     assert json.loads(zone_cli.stdout)["schema"] == "watchtower.zone-diagnostics/v1"

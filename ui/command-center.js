@@ -260,8 +260,9 @@ function renderCommandPanel(config, snapshot, history) {
   } else if (config.id === 'camera-health') {
     section.append(commandList(snapshot.cameras, camera => {
       const health = JSON.parse(camera.health);
-      const state = camera.state === 'active' ? (snapshot.at - camera.last_at <= 4000 ? 'Receiving frames' : 'Offline') : camera.state;
+      const state = camera.state === 'active' ? (snapshot.at - camera.last_at <= 4000 ? 'Receiving frames' : 'No recent accepted frames') : camera.state;
       let label = camera.name + ' · ' + state + ' · ' + camera.mode;
+      if (camera.recording_failure_at) label += ' · Recording write recovery pending since ' + localTime(camera.recording_failure_at);
       if (camera.source === 'fixture') label += ' · Synthetic fixture';
       if (health.battery_percent >= 0) label += ' · Battery ' + health.battery_percent + '%';
       if (health.thermal >= 0) label += ' · Thermal ' + health.thermal + '/6';

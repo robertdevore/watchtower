@@ -2,7 +2,8 @@ let questions := [
     ["package", "^(was (a |any )?(package|parcel) delivered|did (a |any )?(package|parcel) arrive|were (any )?(packages|parcels) detected)$"],
     ["animals", "^(how many animal detections (occurred|were there|were recorded)|were any animals detected|show animal detections)$"],
     ["motion", "^(when was (motion|movement) detected|was (motion|movement) detected|show (motion|movement))$"],
-    ["interruptions", "^(which cameras experienced recording interruptions|were there (any )?recording interruptions|show (camera outages|recording interruptions))$"],
+    ["interruptions", "^(which cameras experienced recording interruptions|were there (any )?recording interruptions|show recording interruptions)$"],
+    ["outages", "^show camera outages$"],
     ["activity", "^(what activity (occurred|was detected|was observed)|summarize activity( across (my |all )?(registered |authorized )?cameras)?|show activity)$"]
 ]
 
@@ -20,7 +21,7 @@ export func analyst_question(value, context) {
             let followup := substring(question,len(prefix),len(question))
             if type_of(context) != "dict" || has_key(context,"period") == 0 || has_key(context,"intent") == 0 ||
                 !contains(periods, context["period"]) ||
-                !contains(["package","animals","motion","interruptions","activity"], context["intent"]) { return null }
+                !contains(["package","animals","motion","interruptions","outages","activity"], context["intent"]) { return null }
             if contains(periods,followup) {
                 return {"intent":context["intent"],"period":followup,"location":"","inherit_camera":true}
             }
@@ -83,8 +84,9 @@ func analyst_period(period, at) {
 func event_statement(intent) {
     let source := "SELECT e.id AS event_id,NULL AS alert_id,e.camera_id,e.time,e.kind,e.frame_id,1 AS observations,NULL AS classes,NULL AS model,json_extract(e.detail,'$.zone') AS zone FROM events e JOIN scope c ON c.id=e.camera_id WHERE e.time>=? AND e.time<?"
     if intent == "motion" { return source + " AND e.kind='motion'" }
+    if intent == "outages" { return source + " AND e.kind IN ('camera_stale','camera_restored')" }
     if intent == "interruptions" {
-        return source + " AND e.kind IN ('camera_stale','camera_restored') UNION ALL SELECT a.event_id,a.id,a.camera_id,a.opened_at,'recording_write_failure',NULL,1,NULL,NULL,NULL FROM alerts a JOIN scope c ON c.id=a.camera_id JOIN alert_rules r ON r.id=a.rule_id WHERE r.kind='recording_failure' AND a.opened_at>=? AND a.opened_at<?"
+        return source + " AND e.kind='recording_write_failure' UNION ALL SELECT NULL,a.id,a.camera_id,a.opened_at,'recording_write_failure',NULL,1,NULL,NULL,NULL FROM alerts a JOIN scope c ON c.id=a.camera_id JOIN alert_rules r ON r.id=a.rule_id WHERE r.kind='recording_failure' AND a.event_id IS NULL AND a.opened_at>=? AND a.opened_at<?"
     }
     mut classes := ""
     if intent == "package" { classes = " AND lower(json_extract(d.value,'$.label')) IN ('package','parcel')" }
@@ -131,9 +133,10 @@ export func analyst_answer(db, query, camera, session, at) {
         limitations = push(limitations,"Object events reflect sampled, coalesced model observations. Counts can include repeat sightings and are not counts of unique objects.")
     }
     if intent == "interruptions" {
-        summary = "Stored camera outage, recovery, and recording write alerts"
-        limitations = push(limitations,"Camera outages do not establish when footage was lost. Write alerts require a recording failure rule and are matched by the opening time of the incident.")
+        summary = "Observed recording write interruptions"
+        limitations = push(limitations,"Counts use the first observed failed write per interruption, or the opening time of a historical write alert. Missing camera input and intentional recording pauses are outside this count.")
     }
+    if intent == "outages" { summary = "Observed camera outages and recoveries" }
     if count == 0 { limitations = push(limitations,"No matching stored observations were found in this scope.") }
     if matched > 50 { limitations = push(limitations,"The latest 50 citations are shown. Choose a narrower period or camera for more detail.") }
     return {"schema":"watchtower.analyst/v1","source":"local_station_records",

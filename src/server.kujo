@@ -528,6 +528,22 @@ func recording_event(db, camera, at, frame_id, kind, detail) {
     return id
 }
 
+func recording_transition(db, camera, at, frame_id, kind, detail) {
+    let prior := one(db, "SELECT id,kind FROM events WHERE camera_id=? AND kind IN ('recording_write_failure','recording_write_recovered') ORDER BY time DESC,rowid DESC LIMIT 1", [camera])
+    if prior != null && prior["kind"] == kind { return prior["id"] }
+    if kind == "recording_write_recovered" {
+        if prior == null { return null }
+        detail["failure_event_id"] = prior["id"]
+    }
+    return recording_event(db, camera, at, frame_id, kind, detail)
+}
+
+func record_frame_write_failure(db, camera, at, reason) {
+    let detail := {"reason":reason}
+    let event := recording_transition(db, camera, at, "", "recording_write_failure", detail)
+    signal_alert(db, "recording_failure", camera, "write", at, event, detail)
+}
+
 func publish_frame(id, jpg) {
     if media_identity != "" {
         let result := spawn_process(["build/watchtower-native", "publish-media", root, id],
@@ -784,13 +800,14 @@ func frame(db, req, prepared) {
         db_execute(db, "ROLLBACK TO frame_retention", [])
         db_execute(db, "RELEASE frame_retention", [])
         report_quota(db, now, false, limits)
+        if recorded == 1 { record_frame_write_failure(db, row["id"], commit_at, "media_quota_full") }
         return problem(507, "media_quota_full")
     }
     if !online || !publish_frame(id, jpg) {
         db_execute(db, "ROLLBACK TO frame_retention", [])
         db_execute(db, "RELEASE frame_retention", [])
         signal_alert(db, "storage", null, "write", now, null, {"reason": "frame_write_failed"})
-        if recorded == 1 { signal_alert(db, "recording_failure", row["id"], "write", now, null, {"reason": "frame_write_failed"}) }
+        if recorded == 1 { record_frame_write_failure(db, row["id"], commit_at, "frame_write_failed") }
         return problem(507, "frame_write_failed")
     }
     db_execute(db, "RELEASE frame_retention", [])
@@ -799,8 +816,9 @@ func frame(db, req, prepared) {
     if reactive["eligible"] { buffer_mode = mode }
     db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode) VALUES(?,?,?,?,?,?,?,?,?)",
         [id, row["id"], now, stamp, digest, jpg_size, recorded, to_json(masks["pixels"]), buffer_mode])
+    if recorded == 1 { recording_transition(db, row["id"], commit_at, id, "recording_write_recovered", {}) }
     observe_alert_health(db, row["id"], health, now)
-    db_execute(db, "UPDATE alerts SET resolved_at=?,resolution='write_recovered' WHERE resolved_at IS NULL AND group_key='write' AND rule_id IN (SELECT id FROM alert_rules WHERE kind IN ('storage','recording_failure')) AND (camera_id IS NULL OR (?=1 AND camera_id=?))", [now, recorded, row["id"]])
+    db_execute(db, "UPDATE alerts SET resolved_at=max(?,last_seen),resolution='write_recovered' WHERE resolved_at IS NULL AND group_key='write' AND rule_id IN (SELECT id FROM alert_rules WHERE kind IN ('storage','recording_failure')) AND (camera_id IS NULL OR (?=1 AND camera_id=?))", [now, recorded, row["id"]])
     let hour := to_int(floor(now / 3600000.0))
     for observation in motion["events"] {
         let event := recording_event(db, row["id"], now, id, "motion", observation)
@@ -1132,7 +1150,7 @@ func command_snapshot(db, req) {
     let freshness := at - 4000
     let counts := one(db, "SELECT count(*) AS registered,coalesce(sum(CASE WHEN c.state='active' AND c.last_at>=? THEN 1 ELSE 0 END),0) AS online,coalesce(sum(CASE WHEN c.state='active' AND c.last_at<? THEN 1 ELSE 0 END),0) AS offline,coalesce(sum(CASE WHEN c.state='disabled' THEN 1 ELSE 0 END),0) AS disabled,coalesce(sum(CASE WHEN c.state='pending' THEN 1 ELSE 0 END),0) AS pending,coalesce(sum(CASE WHEN c.state='active' AND c.last_at>=? AND f.recorded=1 THEN 1 ELSE 0 END),0) AS recording FROM cameras c LEFT JOIN frames f ON f.id=c.last_frame WHERE c.state<>'revoked'",
         [freshness, freshness, freshness])
-    let rows := db_query(db, "SELECT c.id,c.name,c.state,c.source,c.mode,c.last_at,c.outage,c.health,coalesce(f.recorded,0) AS last_recorded FROM cameras c LEFT JOIN frames f ON f.id=c.last_frame WHERE c.state<>'revoked' ORDER BY c.name,c.id LIMIT 100", [])
+    let rows := db_query(db, "SELECT c.id,c.name,c.state,c.source,c.mode,c.last_at,c.outage,c.health,coalesce(f.recorded,0) AS last_recorded,e.time AS recording_failure_at FROM cameras c LEFT JOIN frames f ON f.id=c.last_frame LEFT JOIN events e ON e.kind='recording_write_failure' AND e.id=(SELECT prior.id FROM events prior WHERE prior.camera_id=c.id AND prior.kind IN ('recording_write_failure','recording_write_recovered') ORDER BY prior.time DESC,prior.rowid DESC LIMIT 1) WHERE c.state<>'revoked' ORDER BY c.name,c.id LIMIT 100", [])
     let recent := db_query(db, "SELECT e.id,e.time,e.kind,e.camera_id,c.name AS camera_name FROM events e JOIN cameras c ON c.id=e.camera_id ORDER BY e.time DESC,e.id LIMIT 12", [])
     let open_alerts := db_query(db, "SELECT a.id,a.severity,a.opened_at,a.last_seen,a.acknowledged_at,a.camera_id,c.name AS camera_name,r.label,r.kind FROM alerts a JOIN alert_rules r ON r.id=a.rule_id LEFT JOIN cameras c ON c.id=a.camera_id WHERE a.resolved_at IS NULL ORDER BY a.last_seen DESC,a.id LIMIT 12", [])
     let open_count := one(db, "SELECT count(*) AS n FROM alerts WHERE resolved_at IS NULL", [])["n"]

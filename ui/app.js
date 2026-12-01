@@ -525,7 +525,7 @@ async function events(id) {
   for (const observation of observations.events) {
     const detail = JSON.parse(observation.detail);
     const row = element('article', undefined, 'record');
-    const labels = {object: 'Object observations', camera_stale: 'Camera stopped sending frames', camera_restored: 'Camera resumed'};
+    const labels = {object: 'Object observations', camera_stale: 'Camera stopped sending frames', camera_restored: 'Camera resumed', recording_write_failure: 'Recording write failed', recording_write_recovered: 'Recording write recovered'};
     const transition = ['object_enter', 'object_exit', 'package_presence_changed', 'equipment_presence_changed'].includes(observation.kind);
     const title = observation.kind === 'motion' ? detail.zone : (labels[observation.kind] || observation.kind.replaceAll('_', ' '));
     row.append(element('h2', title), element('span', names.get(observation.camera_id) || observation.camera_id),
@@ -934,7 +934,7 @@ const analystKinds = {
   recording_write_failure: 'Recording write failure',
 };
 const analystErrors = {
-  analyst_question_unsupported: 'Try an activity, movement, package, animal detection, or recording interruption question.',
+  analyst_question_unsupported: 'Try an activity, movement, package, animal detection, camera outage, or recording interruption question.',
   analyst_camera_unavailable: 'Choose a camera you can review or use its exact registered name.',
   analyst_camera_ambiguous: 'More than one camera has that name. Select the intended camera.',
 };

@@ -46,6 +46,8 @@ The optional HTTPS listener admits the configured socket peer and host. It serve
 
 Analyst uses recording review permission and current camera grants. It returns scoped observation and recording references from local storage. [Questions, follow-ups, and response details](analyst.md)
 
+When a frame intended for retention fails with `frame_write_failed` or `media_quota_full`, the station records a `recording_write_failure` event even without a notification rule. Retries share the first failure event until a retained write succeeds and records `recording_write_recovered` with the retained frame and failure event ID. Camera Health shows when an observed write failure is awaiting recovery. Camera input staleness has its own event history.
+
 ## Alert API
 
 Administrator access is required. `GET /v1/alerts?state=active|resolved|all` returns up to 100 incidents, newest first. `GET /v1/alerts/count` returns unread count and latest notice metadata. To change an active incident, POST `{"id":"...","action":"acknowledge"}`, `resolve`, or `false_positive` to `/v1/alerts`.
