@@ -8,7 +8,7 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Enrollment and authorization | Passed concurrent ticket consumption, pending denial, revocation, separate admin/device permissions and gateway route isolation. |
 | Administrator credential lifecycle | Passed idempotent setup, refusal of online or unconfirmed rotation, private-file and symlink checks, offline replacement and recovery, and denial of retired tokens after restart. Restored recordings and camera access remained available. |
 | Private Relay | Passed loopback TLS, private listener and socket-peer validation, restricted viewer API, credential rotation and revocation, cross-camera refusal, and Chrome review and recording citations. An isolated OpenSSH forward passed with host-key verification and independent Relay TLS trust. Deployment over external private networks remains unverified. |
-| Scoped viewer access | Passed role authorization, cross-camera lookup denial, token rotation, revocation, expiry, and separate bounds for recording playback and export. Chrome exercised administrator issuance and viewer playback. |
+| Scoped viewer access | Passed role authorization, cross-camera lookup denial, token rotation, revocation, expiry, and separate bounds for recording playback and export. Chrome exercised administrator issuance, viewer playback, keyboard sign-in, and focus recovery after token rejection. |
 | Camera discovery and adapters | Passed synthetic WS-Discovery scope and reply validation, a local authenticated Media v1 fixture, confirmed loopback administration, camera tags, Chrome discovery consent controls, and a file-to-JPEG probe. Physical multicast and commercial cameras remain untested. |
 | Capture and storage | Passed FFmpeg MP4 ingestion, authenticated synthetic frame upload, freshness expiry and resumed uploads, recording, pre-event promotion, privacy masking and paused-frame isolation. |
 | Backup, restore and reconciliation | Passed an offline database and media round trip, WAL recovery, storage discrepancy reporting, concurrent station exclusion, and tamper refusal on macOS fixtures. |
@@ -27,13 +27,13 @@ Development build on 2026-11-30. The working station and APK are ready for super
 | Android package | Built and verified with APK Signature Schemes v2 and v3. Build artifact is `build/watchtower-camera.apk`. |
 | Physical Android | Pending. ADB with verified Platform Tools listed no devices. No installation, on-device capture, physical LAN playback, reconnect or WAN-off test occurred. |
 | Existing MDOT command center | Existing checkout was unavailable in the searched inventory. Source-level reuse decisions await its repository or path. |
-| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its eleven synthetic and procedure checks. |
+| Specs and evals | Kujo Spec strict validation passed. Kujo Eval passed its twelve synthetic and procedure checks. |
 
 The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9f5da53a4d77cc5d12e370b2d8531504`. A rebuild may use a different development signing key or zip timestamps.
 
 ## Measurements
 
-The [Intel Mac benchmark](performance.md) records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. These runs use generated input. Physical-camera latency and published capacity limits remain open.
+The [Intel Mac benchmark](performance.md) records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. Schema 13 uses an indexed retention path with transactionally maintained byte totals. The repeat still missed 24.7% of scheduled slots, so combined-workload capacity remains open. These runs use generated input.
 
 ## Source composition
 

@@ -111,6 +111,8 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
+        assert database.execute("PRAGMA user_version").fetchone() == (13,)
+        assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         assert database.execute("SELECT count(*) FROM frames WHERE recorded<>1").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM viewer_sessions").fetchone() == (0,)
         assert database.execute("SELECT count(*) FROM tickets").fetchone() == (0,)
@@ -126,6 +128,15 @@ os._exit(0)
         assert database.execute("SELECT name FROM properties WHERE id=?", ("Q" * 22,)).fetchone() == ("Crash committed fixture",)
         assert database.execute("SELECT f.width,f.height FROM property_floor_plans f JOIN properties p ON f.property_id=p.id WHERE p.name='Synthetic layout'").fetchone() == (64, 48)
 
+    # Exercise a restored pre-index station with its original recordings.
+    with sqlite3.connect(restored / "state.sqlite") as database:
+        database.executescript("""
+            DROP TRIGGER frames_total_insert;
+            DROP TRIGGER frames_total_delete;
+            DROP TRIGGER frames_total_resize;
+            DROP TABLE media_totals;
+            PRAGMA user_version=12;
+        """)
     restored_port = port()
     restored_env = dict(env, WATCHTOWER_DATA=str(restored), WATCHTOWER_PORT=str(restored_port))
     restored_env.pop("WATCHTOWER_LAN", None)
@@ -173,6 +184,9 @@ os._exit(0)
                 time.sleep(.05)
         else:
             raise RuntimeError("restored station did not become ready")
+        with sqlite3.connect(restored / "state.sqlite") as database:
+            assert database.execute("PRAGMA user_version").fetchone() == (13,)
+            assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         for rejected_token in (evidence["admin"], rotated, recovered):
             rejected = urllib.request.Request(base + "/v1/cameras", headers={"Authorization": "Bearer " + rejected_token})
             try:

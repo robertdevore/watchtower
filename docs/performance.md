@@ -33,7 +33,7 @@ The core and TLS gateway became ready in 663–1,717 ms across the six fresh sta
 
 The two-camera continuous profile accepted every scheduled slot. The short combined profile accepted 75 of 80 and its upload acknowledgment p95 rose from 208 to 536 ms. Four to eight live samples per active short profile make the short live p95 sensitive to individual samples. These runs cover the stated workload and do not establish a camera capacity limit.
 
-## Ten-minute combined run
+## Baseline ten-minute combined run
 
 Two cameras offered 2,400 slots at a combined target of 4 FPS. In 600.9 seconds they submitted and retained 1,735 frames, or 2.89 FPS. The bounded clients skipped 665 slots (27.7%) while prior requests were still in flight. All submitted requests returned 201. The first minute accepted 234 frames and the final minute accepted 131. Upload acknowledgment p50 was 593 ms and p95 was 1,167 ms. Across 174 matching live samples, p50 was 873 ms and p95 was 1,636 ms.
 
@@ -41,4 +41,18 @@ The station averaged 57.0% of one logical core, reached 98.1 MiB peak sampled RS
 
 After the final acknowledgment, the paused camera first returned stale after 3.87 seconds. The harness waited through the outage threshold and reconnected with a new TLS connection. The first matching live JPEG returned in 1.59 seconds from reconnection start. The station recorded both outage and recovery events. [Ten-minute measurements](benchmarks/intel-mac-2026-11-30-soak.json)
 
-The combined run shows an unresolved capacity issue for this workload. The frame route currently runs normalization, optional Vision inference, and retention accounting inside a SQLite write transaction. Retention recomputes the sum of indexed frame bytes on each accepted frame. These are candidate contributors to the observed latency and slowdown. The runs did not isolate their individual cost from host contention. Physical-camera end-to-end latency, production scenes and codec sizes, and multi-hour stability still require separate measurement.
+The baseline ran normalization, optional Vision inference, and retention in a SQLite write transaction. Per-frame retention summed indexed bytes and scanned unprotected rows even below quota. The baseline could not isolate their costs from host contention. Physical-camera latency, production scenes and codec sizes, and multi-hour stability still require measurement.
+
+## Retention index update
+
+Schema 13 seeds the total of indexed frame bytes during migration. SQLite triggers update it in the same transaction as frame insertion, resize, or deletion. When there is quota headroom, the expiry query separately seeks expired buffered and retained rows using the existing retention index. When over quota, it reads the oldest unprotected candidates in the existing order. Both paths share the 256-candidate bound.
+
+SQLite's query plan changes from a seek on `protected` followed by a scan to seeks on `protected`, `recorded`, and the time cutoff for the below-quota case. Normalization and optional Vision remain inline with the capture transaction.
+
+In an isolated, in-memory SQLite check with a warm cache and 2,400 unexpired rows, the median time for quota lookup and expiry selection was 599 μs before the update and 10 μs after it. At 24,000 rows the medians were 6,528 μs and 10 μs. This measures SQL work without camera ingestion, file I/O, or inference.
+
+The ten-minute repeat at `6bae691` targeted the same 2,400 slots on the same Intel Mac. It retained 1,808 frames (3.00 FPS), up from 1,735 (2.89 FPS) in the baseline. The clients skipped 592 slots (24.7%); all submitted requests returned 201. The final minute retained 95 frames. Upload acknowledgment median improved from 593 to 460 ms, while p95 increased from 1,167 to 1,251 ms. Live JPEG p95 increased from 1,636 to 1,808 ms across 182 samples. CPU averaged 54.4% of one logical core, peak sampled RSS was 86.8 MiB, and all 278 Vision attempts succeeded. The station recorded an outage and recovery after the timed run; the first matching live JPEG arrived 2.46 seconds after reconnection started. [Retention-index run](benchmarks/intel-mac-2026-11-30-retention-index-soak.json)
+
+The update removes indexed-media growth from the below-quota SQL path. The repeated run still missed the 4 FPS target and showed a sustained slowdown. Host load varied between the runs, so the end-to-end differences do not isolate the index change's contribution. The combined-workload release gate remains open.
+
+An exploratory Kujo 1.10.0 loopback probe ran 2,400 requests against a JSON-only route. The VM route's p95 rose from 3.0 ms in the first 600 to 6.4 ms in the last 600. Interpreter p95 was 1.9 and 2.0 ms at the same points. A separate 20-second combined station run with the interpreter retained 74 of 80 slots, compared with 76 of 80 in the indexed VM run. These short checks leave the sustained capture bottleneck open.

@@ -21,4 +21,6 @@
 - Added confirmed ONVIF discovery, camera tags, adapter capability and connection checks, and local camera authentication.
 - Added host, media, Vision, and Android toolchain preflight checks and an installation and upgrade guide.
 - Added measured Intel Mac workload profiles and a ten-minute combined capture and recovery benchmark.
+- Improved keyboard focus through Command sign-in, sign-out, and access-token rejection.
+- Added transactional media byte accounting, bounded indexed expiry, and a release checklist with a per-scenario physical receipt.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.
