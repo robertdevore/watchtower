@@ -15,6 +15,8 @@ scripts/build-native
 
 In another terminal, use `./watchtower dashboard` for the URL and `./watchtower token` for the administrator token. Visit the URL on the same computer and unlock Command. Stop the foreground service with Ctrl+C.
 
+For installation using a prebuilt native adapter, see the [headless station bundle](docs/installation.md#headless-station-bundle).
+
 Run `scripts/demo` for two explicitly labeled synthetic cameras in a separate data directory. Run `./watchtower --help` for CLI commands.
 The [demonstration guide](docs/demo.md) covers the synthetic and physical walkthroughs.
 

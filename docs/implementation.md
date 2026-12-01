@@ -26,19 +26,19 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 
 ## Measured source composition
 
-Counts are from tracked runtime and test files at `d6fb4f0`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher. Bash includes the extensionless launch and build scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from tracked runtime and test files at `a591099`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher and station bundle builder. Bash includes the extensionless shell scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
 | Kujo | 31 | 4,660 |
 | Go | 34 | 4,839 |
 | JavaScript | 6 | 2,929 |
-| Python | 13 | 2,929 |
+| Python | 14 | 3,082 |
 | Java | 4 | 875 |
-| Bash | 8 | 600 |
+| Bash | 8 | 607 |
 | Swift | 1 | 158 |
 | CSS | 1 | 124 |
 | SQL | 1 | 44 |
 | HTML | 1 | 37 |
 | XML | 1 | 16 |
-| **Total** | **101** | **17,211** |
+| **Total** | **102** | **17,371** |

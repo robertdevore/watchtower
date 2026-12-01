@@ -27,7 +27,7 @@ Build a local archive from the current Git commit with Go and Python 3. Choose `
 scripts/package-station linux amd64
 ```
 
-The archive and its SHA-256 file are written to `build/`. Use `--output-dir /absolute/workspace` to stage and write both files on another volume. The packaged native executable uses a baseline CPU target. Archive metadata is normalized for repeatable builds using the same commit and Go toolchain. Deployment requires the separately installed Kujo runtime, Bash, and OpenSSL. See the [bundle installation guide](station-bundle.md).
+The archive and its SHA-256 file are written to `build/`. Use `--output-dir /absolute/workspace` to stage and write both files on another volume. The packaged native executable uses a baseline CPU target. Archive metadata is normalized for repeatable builds in the same environment from the same commit. Deployment requires the separately installed Kujo runtime, Bash, and OpenSSL. See the [bundle installation guide](station-bundle.md).
 
 ## Android camera
 
