@@ -27,7 +27,7 @@ from cartographer import floor_plan_png, verify_cartographer, verify_property_co
 from event_stream import verify_event_stream
 from command_center import verify_command_center, verify_motion_finding
 from exchange import verify_clip_exchange, verify_exchange_exports, verify_overwatch_correlation
-from workflows import verify_workflows
+from workflows import verify_scheduled_backup_restart, verify_workflows
 from perimeter import verify_perimeter
 from relay import verify_relay
 
@@ -118,6 +118,7 @@ def main():
             if service.poll() is None:
                 service.terminate()
                 service.communicate(timeout=10)
+        verify_scheduled_backup_restart(station, env)
         verify_backup(station, env, evidence)
 
 def verify_backup(station, env, evidence):

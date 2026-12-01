@@ -364,11 +364,24 @@ func verifyCredentials(root string, entries map[string]receipt) error {
 }
 
 func readBackup(runtime, root, stage string) (storageReport, error) {
+	return readBackupWithin(context.Background(), runtime, root, stage, 0)
+}
+
+func readBackupWithin(ctx context.Context, runtime, root, stage string, maxBytes int64) (storageReport, error) {
 	manifest, err := loadManifest(root)
 	if err != nil {
 		return storageReport{}, err
 	}
+	if maxBytes > 0 {
+		maxBytes -= manifest.Files[databaseName].Bytes
+		if maxBytes < 1 {
+			return storageReport{}, errors.New("scheduled backup database byte limit exceeded")
+		}
+	}
 	for name, expected := range manifest.Files {
+		if err := ctx.Err(); err != nil {
+			return storageReport{}, err
+		}
 		var destination string
 		if stage != "" {
 			destination = filepath.Join(stage, name)
@@ -392,7 +405,7 @@ func readBackup(runtime, root, stage string) (storageReport, error) {
 		return storageReport{}, err
 	}
 	defer media.Close()
-	report, err := walkMedia(context.Background(), runtime, "backup-index", filepath.Join(databaseRoot, databaseName), media, target, false, 0, false)
+	report, err := walkMedia(ctx, runtime, "backup-index", filepath.Join(databaseRoot, databaseName), media, target, false, maxBytes, false)
 	if err != nil {
 		return report, err
 	}
@@ -575,12 +588,32 @@ func scheduledBackup(runtime, root, run string) error {
 	if err := publishDirectory(stage, destination); err != nil {
 		return err
 	}
+	return writeScheduledBackupReceipt(run, report)
+}
+
+func writeScheduledBackupReceipt(run string, report storageReport) error {
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"schema": backupSchema, "recordings_verified": report.Verified, "directory": "backups/" + run})
 }
 
 func backupCommand(runtime, action, root, destination string) error {
 	if action == "scheduled-create" {
 		return scheduledBackup(runtime, root, destination)
+	}
+	if action == "scheduled-verify" {
+		if !frameID.MatchString(destination) {
+			return errors.New("invalid scheduled backup identifier")
+		}
+		parent := filepath.Join(root, "backups")
+		if err := privateDirectory(parent); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		report, err := readBackupWithin(ctx, runtime, filepath.Join(parent, destination), "", scheduledBackupLimit)
+		if err != nil {
+			return err
+		}
+		return writeScheduledBackupReceipt(destination, report)
 	}
 	if action == "create" || action == "audit" {
 		lock, err := lockStation(root)

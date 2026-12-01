@@ -1,11 +1,14 @@
 """Exercise administrator approval, calendar capture, run results and backup."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
 import subprocess
 import time
+
+from core_install import station
 
 
 def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, jpeg):
@@ -139,6 +142,46 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
     listing = request("/v1/workflows", 200, key=admin)["workflows"]
     assert all(row["permission"] == "administrator" and row["limits"] for row in listing)
     print("Workflow approval, recording windows, scoped results, deduplication and scheduled backup passed")
+
+
+def verify_scheduled_backup_restart(root, env):
+    with closing(sqlite3.connect(root / "state.sqlite")) as db:
+        published, receipt = db.execute(
+            "SELECT r.id,r.result FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id "
+            "WHERE w.kind='backup' AND r.status='complete'",
+        ).fetchone()
+        missing, = db.execute(
+            "SELECT r.id FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id "
+            "WHERE w.kind='backup' AND r.status='failed'",
+        ).fetchone()
+
+    def replay_restart(run_id, expected):
+        # Model interruption after the run was claimed and before the terminal record committed.
+        with closing(sqlite3.connect(root / "state.sqlite")) as db, db:
+            db.execute("UPDATE workflow_runs SET status='running',finished_at=NULL,result=NULL,error=NULL WHERE id=?",
+                       (run_id,))
+        with station(env, "http://127.0.0.1:" + env["WATCHTOWER_PORT"]):
+            with closing(sqlite3.connect(root / "state.sqlite")) as db:
+                status, result, error, finished_at = db.execute(
+                    "SELECT status,result,error,finished_at FROM workflow_runs WHERE id=?", (run_id,),
+                ).fetchone()
+            assert finished_at and status == expected, (status, error)
+            if expected == "complete":
+                assert error is None and json.loads(result) == json.loads(receipt)
+            else:
+                assert result is None and error == "station_restarted"
+
+    replay_restart(published, "complete")
+    replay_restart(missing, "interrupted")
+    assert not (root / "backups" / missing).exists()
+    archived_frame = next((root / "backups" / published / "media").glob("*.jpg"))
+    original = archived_frame.read_bytes()
+    try:
+        archived_frame.write_bytes(b"damaged scheduled backup fixture")
+        replay_restart(published, "interrupted")
+    finally:
+        archived_frame.write_bytes(original)
+    print("Scheduled backup restart recovered only the verified published archive")
 
 
 def attach_runledger_receipt(checkout, root, env, receipt):
