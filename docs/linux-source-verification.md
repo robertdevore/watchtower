@@ -21,3 +21,9 @@ python3 tests/core_install.py /absolute/synthetic.jpg
 ```
 
 Physical V4L2 cameras, removable-media interruption and recovery, Linux motion and sustained-workload performance, and other Linux distributions and architectures await testing.
+
+## Linux ARM64 bundle under emulation
+
+The verified Linux ARM64 bundle from `8ce7b38b47e8` ran the ARM64 native adapter and Kujo 1.10.0 under QEMU user-mode emulation. The container used an x86-64 Linux kernel, shell, and Python harness, with the Ubuntu Base 24.04.5 ARM64 libraries for Kujo. Both release archives matched upstream checksums. The container used loopback networking and had no Go, FFmpeg, or ffprobe on the runtime PATH. [Ubuntu Base release files](https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/) · [Kujo 1.10.0 release](https://github.com/kujolang/kujo/releases/tag/v1.10.0)
+
+The same core acceptance fixture passed through TLS capture and backup, restore, and playback. Its normalized JPEG SHA-256 matched the x86-64 result above. Physical ARM deployment and performance await hardware.
