@@ -1,6 +1,7 @@
 """Exercise the staged gateway's privacy, admission, and policy rechecks."""
 from concurrent.futures import ThreadPoolExecutor
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -128,7 +129,7 @@ def exercise(checkout, root, service, core, lan, entered, pause):
 
     def timing_headers(headers, *, vision):
         stages = dict(stage.strip().split(";dur=") for stage in headers["server-timing"].split(","))
-        expected = {"body", "plan", "jpeg", "store", "store_wait", "store_work", "gateway"}
+        expected = {"body", "plan", "jpeg", "store", "store_prepare", "store_wait", "store_work", "gateway"}
         if vision:
             expected.add("vision")
         assert set(stages) == expected and all(0 <= float(value) < 10000 for value in stages.values())
@@ -205,6 +206,8 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     protected = upload(5, 201)
     assert protected["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) == masked
     assert (root / "media" / (protected["id"] + ".jpg")).read_bytes() == masked
+    evidence = request("/v1/evidence?id=" + protected["id"], 200, token=admin)
+    assert evidence["verified"] and evidence["frame"]["digest"] == hashlib.sha256(masked).hexdigest()
     request("/v1/storage", 200, {"object_enabled":1}, admin)
     time.sleep(.15)
     revoked, _ = change_during_sample(

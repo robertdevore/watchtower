@@ -269,11 +269,19 @@ func field(data, key, fallback) {
     return fallback
 }
 
-func device(db, req, columns) {
+let capture_limits := "settings.retention_hours,settings.quota_bytes,settings.motion_enabled,settings.object_enabled,settings.object_model,settings.object_interval_ms,settings.object_confidence_percent"
+
+func device_record(db, req, columns, with_limits) {
     let secret := bearer(req)
     if header(req, "host") != host || len(secret) == 0 { return null }
-    return one(db, "SELECT " + columns + " FROM cameras WHERE credential=? AND state<>'revoked'", [sha256(secret)])
+    let credential := sha256(secret)
+    if with_limits {
+        return one(db, "SELECT " + columns + "," + capture_limits + " FROM cameras CROSS JOIN settings WHERE cameras.credential=? AND cameras.state<>'revoked' AND settings.id=1", [credential])
+    }
+    return one(db, "SELECT " + columns + " FROM cameras WHERE credential=? AND state<>'revoked'", [credential])
 }
+
+func device(db, req, columns) { return device_record(db,req,columns,false) }
 
 func audit(db, camera, action) {
     db_execute(db, "INSERT INTO audit(time,camera_id,action) VALUES(?,?,?)", [current_timestamp(), camera, action])
@@ -498,7 +506,7 @@ func int_header(req, key, fallback, lo, hi) {
     return number
 }
 
-func settings(db) { return one(db, "SELECT retention_hours,quota_bytes,motion_enabled,object_enabled,object_model,object_interval_ms,object_confidence_percent FROM settings WHERE id=1", []) }
+func settings(db) { return one(db, "SELECT " + capture_limits + " FROM settings WHERE id=1", []) }
 
 func media_online() {
     try {
@@ -509,10 +517,10 @@ func media_online() {
     } except error { return false }
 }
 
-func expire(db, now, limits, reserve) {
+func expire(db, now, limits, reserve, online) {
     let retained_cutoff := now - limits["retention_hours"] * 3600000
     mut bytes := stored_bytes(db)
-    if !media_online() { return bytes + reserve <= limits["quota_bytes"] }
+    if !online { return bytes + reserve <= limits["quota_bytes"] }
     let candidates := retention_candidates(db, now - 15000, retained_cutoff, bytes + reserve > limits["quota_bytes"])
     mut removed := 0
     for frame in candidates {
@@ -736,42 +744,64 @@ func media_policy(row) {
     return sha256(to_json([row["id"], row["masks"], row["exclusions"], row["capture_policy_at"]]))
 }
 
-func vision_due(row, limits, zones, detector, at) {
-    return detector != null && len(zones)>0 && limits["object_enabled"] == 1 && at-row["last_inference"] >= limits["object_interval_ms"]
+func vision_due(row, zones, detector, at) {
+    return detector != null && len(zones)>0 && row["object_enabled"] == 1 && at-row["last_inference"] >= row["object_interval_ms"]
 }
 
-func vision_policy(row, limits, zones) {
+func vision_policy(row, zones) {
     mut names := []
     for zone in zones { names = push(names,zone["name"]) }
-    return sha256(to_json([row["last_inference"],row["zones"],names,limits["object_model"],limits["object_interval_ms"],limits["object_confidence_percent"]]))
+    return sha256(to_json([row["last_inference"],row["zones"],names,row["object_model"],row["object_interval_ms"],row["object_confidence_percent"]]))
 }
 
 func capture_plan(db, req) {
     let at := current_timestamp()
-    let row := device(db, req, "id,state,sequence,last_at,next_frame_at,masks,exclusions,zones,last_inference,capture_policy_at")
+    let row := device_record(db,req,"cameras.id,state,sequence,last_at,next_frame_at,masks,exclusions,zones,last_inference,capture_policy_at",true)
     let rejected := frame_rejection(row, req)
     if rejected != null { return rejected }
     if next_frame_slot(at, row["last_at"], row["next_frame_at"]) == 0 { return problem(429, "camera_frame_rate_limited") }
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
-    let limits := settings(db)
     let zones := active_zones(parse_json(row["zones"]), at)
-    let detector := detector_named(detectors, limits["object_model"])
+    let detector := detector_named(detectors, row["object_model"])
     let rotation := int_header(req, "x-watchtower-rotation", 0, 0, 270)
     mut plan := {"pixels":masks["pixels"],"rotation":rotation,"media_policy":media_policy(row),
         "model":"","vision_policy":"","received_at":at,"reuse_ms":2000}
-    if vision_due(row, limits, zones, detector, at) {
+    if vision_due(row, zones, detector, at) {
         plan["model"] = detector["id"]
-        plan["vision_policy"] = vision_policy(row, limits, zones)
+        plan["vision_policy"] = vision_policy(row, zones)
         plan["reuse_ms"] = 0
         if len(masks["analytics"]) > len(masks["pixels"]) { plan["analysis"] = masks["analytics"] }
-    } else if detector != null && limits["object_enabled"] == 1 && len(zones)>0 {
-        plan["reuse_ms"] = to_int(min(2000,row["last_inference"] + limits["object_interval_ms"] - at))
+    } else if detector != null && row["object_enabled"] == 1 && len(zones)>0 {
+        plan["reuse_ms"] = to_int(min(2000,row["last_inference"] + row["object_interval_ms"] - at))
     }
     return json(200,plan)
 }
 
-func frame(db, req, prepared) {
-    let row := device(db, req, "*")
+# Worker payload preparation is independent of authorization and the current database policy.
+# The commit still checks both before any bytes are published.
+func prepare_worker_media(document) {
+    let normalized := field(document,"frame",null)
+    let input_bytes := field(document,"input_bytes",0)
+    let prepare_ms := field(document,"prepare_ms",0)
+    if type_of(normalized) != "dict" || !valid_string(field(normalized,"jpeg",""),1,1398104) ||
+        !bounded_int(field(normalized,"width",0),16,1920) ||
+        !bounded_int(field(normalized,"height",0),12,1920) ||
+        normalized["width"] * normalized["height"] > 2073600 ||
+        type_of(field(normalized,"grid",null)) != "array" || len(normalized["grid"]) != 192 ||
+        !bounded_int(input_bytes,1,max_frame) || !bounded_int(prepare_ms,0,10000) {
+        return null
+    }
+    try {
+        let jpeg := decode_base64(normalized["jpeg"])
+        let size := len(jpeg)
+        if size < 1 || size > max_frame { return null }
+        return {"normalized":normalized,"jpeg":jpeg,"bytes":size,"digest":sha256(jpeg),
+            "input_bytes":input_bytes,"prepare_ms":prepare_ms}
+    } except error { return null }
+}
+
+func frame(db, req, prepared, worker_media) {
+    let row := device_record(db,req,"cameras.*",true)
     let commit_at := current_timestamp()
     let reused := prepared != null && field(prepared,"reused_plan",false) == true
     mut now := commit_at
@@ -790,14 +820,17 @@ func frame(db, req, prepared) {
     let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
     let rotation := int_header(req, "x-watchtower-rotation", 0, 0, 270)
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
-    let limits := settings(db)
+    let limits := row
     let configured := parse_json(row["zones"])
     let zones := active_zones(configured, commit_at)
     let selected_detector := detector_named(detectors,limits["object_model"])
-    let due := vision_due(row,limits,zones,selected_detector,now)
+    let due := vision_due(row,zones,selected_detector,now)
     if reused && due { return problem(429,"capture_plan_refresh") }
     mut bytes := null
     mut normalized := null
+    mut jpg := null
+    mut jpg_size := 0
+    mut digest := ""
     mut input_bytes := 0
     mut prepare_ms := 0
     if prepared == null {
@@ -806,18 +839,17 @@ func frame(db, req, prepared) {
         input_bytes = artifact["bytes"]
         normalized = normalize_jpeg(bytes, masks["pixels"], rotation)
         if normalized == null { return problem(422, "unsupported_jpeg") }
+        jpg = decode_base64(normalized["jpeg"])
+        jpg_size = len(jpg)
+        digest = sha256(jpg)
     } else {
-        normalized = field(prepared,"frame",null)
-        input_bytes = field(prepared,"input_bytes",0)
-        prepare_ms = field(prepared,"prepare_ms",0)
-        if type_of(normalized) != "dict" || !valid_string(field(normalized,"jpeg",""),1,1398104) ||
-            !bounded_int(field(normalized,"width",0),16,1920) ||
-            !bounded_int(field(normalized,"height",0),12,1920) ||
-            normalized["width"] * normalized["height"] > 2073600 ||
-            type_of(field(normalized,"grid",null)) != "array" || len(normalized["grid"]) != 192 ||
-            !bounded_int(input_bytes,1,max_frame) || !bounded_int(prepare_ms,0,10000) {
-            return problem(422,"invalid_prepared_frame")
-        }
+        if worker_media == null { return problem(422,"invalid_prepared_frame") }
+        normalized = worker_media["normalized"]
+        jpg = worker_media["jpeg"]
+        jpg_size = worker_media["bytes"]
+        digest = worker_media["digest"]
+        input_bytes = worker_media["input_bytes"]
+        prepare_ms = worker_media["prepare_ms"]
     }
     mut prior := parse_json(row["zone_state"])
     let valid_previous := row["last_grid"] != null && now-row["last_at"]<4000 &&
@@ -843,10 +875,8 @@ func frame(db, req, prepared) {
         "thermal": int_header(req, "x-watchtower-thermal", -1, 0, 6),
         "frame_bytes": input_bytes
     }
-    let jpg := decode_base64(normalized["jpeg"])
-    let jpg_size := len(jpg)
     mut inference := {"state": "disabled", "objects": [], "model": ""}
-    let scan := due && (prepared == null || field(prepared,"vision_policy","") == vision_policy(row,limits,zones))
+    let scan := due && (prepared == null || field(prepared,"vision_policy","") == vision_policy(row,zones))
     let inference_started := current_timestamp()
     mut inference_elapsed := 0
     if scan && prepared != null {
@@ -881,7 +911,7 @@ func frame(db, req, prepared) {
     if !calendar["paused"] && (mode == "continuous" || (mode == "scheduled" && scheduled) || reactive["retain"]) { recorded = 1 }
     db_execute(db, "SAVEPOINT frame_retention", [])
     let online := media_online()
-    if online && !expire(db, commit_at, limits, jpg_size) {
+    if online && !expire(db, commit_at, limits, jpg_size, online) {
         db_execute(db, "ROLLBACK TO frame_retention", [])
         db_execute(db, "RELEASE frame_retention", [])
         report_quota(db, now, false, limits)
@@ -899,7 +929,6 @@ func frame(db, req, prepared) {
         return json(507,{"error":"frame_write_failed","write_category":write_category})
     }
     db_execute(db, "RELEASE frame_retention", [])
-    let digest := sha256(jpg)
     mut buffer_mode := ""
     if reactive["eligible"] { buffer_mode = mode }
     db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -945,7 +974,7 @@ func frame(db, req, prepared) {
 }
 
 func accept_frame(req) {
-    return connected(func(db, request) { return frame(db,request,null) }, req, true)
+    return connected(func(db, request) { return frame(db,request,null,null) }, req, true)
 }
 
 func gateway_prepare(req) {
@@ -955,14 +984,18 @@ func gateway_prepare(req) {
 
 func gateway_commit(req) {
     if !capture_authorized(req) { return problem(404,"route_unavailable") }
-    let started := current_timestamp()
+    let started := performance_now()
     let prepared := read_json_limited(req,1500000)
+    let worker_media := prepare_worker_media(prepared)
+    let prepared_at := performance_now()
     return connected(func(db, request) {
-        let acquired := current_timestamp()
-        let result := frame(db,request,prepared)
-        let wait_ms := to_int(max(0,acquired-started))
-        let work_ms := to_int(max(0,current_timestamp()-acquired))
-        return set_header(result,"Server-Timing","store_wait;dur=" + to_string(wait_ms) + ", store_work;dur=" + to_string(work_ms))
+        let acquired := performance_now()
+        let result := frame(db,request,prepared,worker_media)
+        let prepare_ms := to_int(max(0,prepared_at-started))
+        let wait_ms := to_int(max(0,acquired-prepared_at))
+        let work_ms := to_int(max(0,performance_now()-acquired))
+        return set_header(result,"Server-Timing","store_prepare;dur=" + to_string(prepare_ms) +
+            ", store_wait;dur=" + to_string(wait_ms) + ", store_work;dur=" + to_string(work_ms))
     },req,true)
 }
 
@@ -1466,7 +1499,7 @@ func storage(db, req) {
     }
     let at := current_timestamp()
     let limits := settings(db)
-    let within_quota := expire(db, at, limits, 0)
+    let within_quota := expire(db, at, limits, 0, media_online())
     report_quota(db, at, within_quota, limits)
     audit(db, null, "storage_policy_applied")
     return json(200, {"settings": settings(db), "media_bytes": stored_bytes(db), "media_available": media_online(), "within_quota": within_quota})
@@ -1983,7 +2016,7 @@ func apply_workflow(db, plan, boundary, at) {
     if kind == "evidence-verification" { return scheduled_evidence(db, camera, at, options["limit"]) }
     if kind == "retention" || kind == "storage-maintenance" {
         let limits := settings(db)
-        let within := expire(db, at, limits, 0)
+        let within := expire(db, at, limits, 0, media_online())
         report_quota(db, at, within, limits)
         mut status := "complete"
         if !within { status = "degraded" }
@@ -2071,7 +2104,7 @@ func run_due_backup(db, req) {
 func maintain(db, req) {
     let now := current_timestamp()
     let limits := settings(db)
-    let within := expire(db, now, limits, 0)
+    let within := expire(db, now, limits, 0, media_online())
     report_quota(db, now, within, limits)
     let stale := db_query(db, "SELECT id,last_frame,last_at,mode,outage FROM cameras WHERE state='active' AND last_at>0 AND last_at<?", [now - 12000])
     mut newly_stale := 0

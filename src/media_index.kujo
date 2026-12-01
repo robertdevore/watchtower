@@ -23,8 +23,6 @@ export func retention_candidates(db, buffer_cutoff, retained_cutoff, over_quota)
     if over_quota {
         return db_query(db, columns + " ORDER BY recorded,received_at LIMIT 256", [])
     }
-    let buffered := db_query(db, columns + " AND recorded=0 AND received_at<? ORDER BY received_at LIMIT 256", [buffer_cutoff])
-    if len(buffered) == 256 { return buffered }
-    let retained := db_query(db, columns + " AND recorded=1 AND received_at<? ORDER BY received_at LIMIT ?", [retained_cutoff, 256-len(buffered)])
-    return concat(buffered,retained)
+    return db_query(db, columns + " AND recorded=0 AND received_at<? UNION ALL " + columns +
+        " AND recorded=1 AND received_at<? ORDER BY recorded,received_at LIMIT 256", [buffer_cutoff,retained_cutoff])
 }

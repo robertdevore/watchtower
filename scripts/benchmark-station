@@ -289,7 +289,7 @@ def capture_rejection(response):
     return "unclassified", None
 
 
-CAPTURE_TIMING_NAMES = frozenset({"body", "plan", "jpeg", "vision", "store", "store_wait", "store_work", "gateway"})
+CAPTURE_TIMING_NAMES = frozenset({"body", "plan", "jpeg", "vision", "store", "store_prepare", "store_wait", "store_work", "gateway"})
 
 
 def upload_timing(headers, elapsed, delay):
