@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Stage one exact revision's station archives and signed Android development build."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGETS = (("darwin", "amd64"), ("darwin", "arm64"), ("linux", "amd64"), ("linux", "arm64"))
+ANDROID_SOURCES = (
+    "LICENSE", "apps/android-camera", "tests/android",
+    "scripts/android-toolchain", "scripts/build-android", "scripts/verify-android-apk",
+)
+
+
+def output(*command, cwd=ROOT):
+    return subprocess.check_output(command, cwd=cwd, text=True).strip()
+
+
+def digest(path):
+    with path.open("rb") as data:
+        checksum = sha256()
+        for block in iter(lambda: data.read(131072), b""):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
+def station_bundle(candidate, commit, platform, arch):
+    archive = Path(output("scripts/package-station", platform, arch, "--output-dir", candidate))
+    root = archive.name.removesuffix(".tar.gz")
+    with tarfile.open(archive) as bundle:
+        receipt = json.load(bundle.extractfile(root + "/bundle.json"))
+        binary = bundle.extractfile(root + "/build/watchtower-native").read()
+    if (receipt["source_commit"], receipt["os"], receipt["arch"]) != (commit, platform, arch):
+        raise RuntimeError("Station bundle metadata does not match the selected revision or target")
+    if receipt["native_sha256"] != sha256(binary).hexdigest():
+        raise RuntimeError("Station native binary checksum mismatch")
+    if (archive.parent / (archive.name + ".sha256")).read_text().split()[0] != digest(archive):
+        raise RuntimeError("Station archive checksum mismatch")
+    return {"archive": archive.name, **receipt}
+
+
+def android_artifacts(scratch, candidate, commit):
+    source = scratch / "android-source"
+    source.mkdir()
+    data = subprocess.check_output(["git", "archive", commit, *ANDROID_SOURCES], cwd=ROOT)
+    subprocess.run(["tar", "-xf", "-", "-C", source], input=data, check=True)
+    env = dict(os.environ)
+    configured_key = env.get("WATCHTOWER_DEBUG_KEYSTORE")
+    key = Path(configured_key).expanduser().resolve() if configured_key else ROOT / "build/debug.keystore"
+    if configured_key or key.is_file():
+        env["WATCHTOWER_DEBUG_KEYSTORE"] = str(key)
+    subprocess.run(["scripts/build-android"], cwd=source, env=env, check=True)
+    apk = source / "build/watchtower-camera.apk"
+    sideload = source / "build/watchtower-camera-sideload.zip"
+    receipt = json.loads(output("scripts/verify-android-apk", apk, cwd=source))
+    with zipfile.ZipFile(sideload) as distribution:
+        expected = ["INSTALL.md", "LICENSE", "verification.json", apk.name]
+        if sorted(distribution.namelist()) != expected:
+            raise RuntimeError("Unexpected Android sideload archive contents")
+        if distribution.read(apk.name) != apk.read_bytes():
+            raise RuntimeError("Sideload APK does not match the signed standalone APK")
+        if json.loads(distribution.read("verification.json")) != receipt:
+            raise RuntimeError("Sideload metadata does not match the verified APK")
+    for path in (apk, sideload):
+        shutil.copyfile(path, candidate / path.name)
+    return {"apk": apk.name, "sideload": sideload.name, "signing": "development", **receipt}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "build")
+    args = parser.parse_args()
+    destination = args.output_dir.resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT, check=True)
+    commit = output("git", "rev-parse", "HEAD")
+    candidate_name = f"watchtower-candidate-{commit[:12]}"
+    result = destination / candidate_name
+    if result.exists():
+        raise SystemExit(f"Candidate already exists: {result}")
+    with tempfile.TemporaryDirectory(prefix=".watchtower-candidate-", dir=destination) as work:
+        scratch = Path(work)
+        candidate = scratch / candidate_name
+        candidate.mkdir()
+        android = android_artifacts(scratch, candidate, commit)
+        station = [station_bundle(candidate, commit, platform, arch) for platform, arch in TARGETS]
+        manifest = {
+            "schema": "watchtower.release-candidate/v1",
+            "source_commit": commit,
+            "android": android,
+            "stations": station,
+        }
+        (candidate / "candidate.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        checksums = "".join(f"{digest(path)}  {path.name}\n" for path in sorted(candidate.iterdir()))
+        (candidate / "SHA256SUMS").write_text(checksums)
+        candidate.rename(result)
+    print(result)
+
+
+if __name__ == "__main__":
+    main()
