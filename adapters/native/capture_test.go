@@ -26,6 +26,11 @@ func TestCaptureWorkerUsesStationCredentialAndBoundedOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("WATCHTOWER_CAPTURE_KEY", "")
+	t.Setenv("WATCHTOWER_FRAME_WORKERS", "")
+	if worker, err := newCaptureWorker(target, &http.Transport{}); worker != nil || err != nil {
+		t.Fatalf("capture workers must be disabled by default: %v", err)
+	}
+	t.Setenv("WATCHTOWER_FRAME_WORKERS", "1")
 	if _, err := newCaptureWorker(target, &http.Transport{}); err == nil {
 		t.Fatal("capture worker accepted an empty station credential")
 	}

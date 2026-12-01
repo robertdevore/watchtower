@@ -407,6 +407,7 @@ def main():
                        "macos": platform.mac_ver()[0], "architecture": platform.machine(),
                        "logical_cpus": os.cpu_count(), "ram_bytes": int(command("sysctl", "-n", "hw.memsize",
                                                                                  capture_output=True, text=True).stdout)},
+              "lan_frame_workers": int(os.environ.get("WATCHTOWER_FRAME_WORKERS") or 0),
               "input": {"kind": "generated fixture over loopback TLS", "width": 320, "height": 240,
                         "jpeg_bytes": [len(jpeg) for jpeg in jpeg_pair]},
               "profiles": []}

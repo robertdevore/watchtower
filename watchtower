@@ -219,8 +219,10 @@ HELP
         options=(run --isolated-imports --scheduler-no-timeout --untrusted --allow-net-server --allow-database --allow-env-read --allow-clock --allow-random --allow-fs-read --allow-fs-write --allow-fs-delete --allow-process-exec)
         unset WATCHTOWER_CAPTURE_KEY
         if [[ -n "${WATCHTOWER_LAN:-}" ]]; then
-            WATCHTOWER_CAPTURE_KEY=$(openssl rand -hex 32)
-            export WATCHTOWER_CAPTURE_KEY
+            if [[ "${WATCHTOWER_FRAME_WORKERS:-0}" != 0 ]]; then
+                WATCHTOWER_CAPTURE_KEY=$(openssl rand -hex 32)
+                export WATCHTOWER_CAPTURE_KEY
+            fi
             cert="$WATCHTOWER_DATA/device.crt"
             key="$WATCHTOWER_DATA/device.key"
             if [[ -L "$cert" || -L "$key" ]]; then

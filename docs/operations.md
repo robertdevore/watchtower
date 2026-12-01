@@ -38,7 +38,7 @@ Use [Perimeter](perimeter.md) to configure camera-image regions, tune motion sam
 
 See [Local object detectors](detectors.md) for the built-in macOS adapter, offline installation of compatible Core ML detectors, confidence and interval configuration, and hardware and inference diagnostics.
 
-The LAN gateway runs scheduled Vision samples in up to two concurrent native workers by default. Set `WATCHTOWER_FRAME_WORKERS` to an integer from 1 to 4 before starting the station to change that bound. A camera receives HTTP 429 when all workers are busy and can retry with a fresh frame.
+The station processes Vision samples inline by default. To try native workers for scheduled LAN Vision samples, set `WATCHTOWER_FRAME_WORKERS` to an integer from 1 to 4 before starting the station. Use 0 to process samples inline. A camera receives HTTP 429 when all workers are busy and can retry with a fresh frame.
 
 The activity briefing reports observed motion and object event counts. Candidate elevated-motion findings use the median of seven or more sufficiently sampled same-hour UTC buckets in the previous 28 days. Review cited events and competing explanations before interpreting a finding. Samples with reduced coverage can change the comparison.
 

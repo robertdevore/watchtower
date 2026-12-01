@@ -180,7 +180,7 @@ func gateway(bind, upstream, cert, key string) error {
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
-			if r.URL.Path == "/v1/device/frame" {
+			if capture != nil && r.URL.Path == "/v1/device/frame" {
 				capture.ServeHTTP(w, r)
 				return
 			}

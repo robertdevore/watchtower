@@ -47,17 +47,17 @@ type captureWorker struct {
 }
 
 func newCaptureWorker(target *url.URL, transport *http.Transport) (*captureWorker, error) {
+	value := os.Getenv("WATCHTOWER_FRAME_WORKERS")
+	if value == "" || value == "0" {
+		return nil, nil
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil || count < 1 || count > 4 {
+		return nil, errors.New("WATCHTOWER_FRAME_WORKERS must be between 0 and 4")
+	}
 	key := os.Getenv("WATCHTOWER_CAPTURE_KEY")
 	if !validDigest(key) {
 		return nil, errors.New("start the gateway with the Watchtower station launcher")
-	}
-	count := 2
-	if value := os.Getenv("WATCHTOWER_FRAME_WORKERS"); value != "" {
-		var err error
-		count, err = strconv.Atoi(value)
-		if err != nil || count < 1 || count > 4 {
-			return nil, errors.New("WATCHTOWER_FRAME_WORKERS must be between 1 and 4")
-		}
 	}
 	return &captureWorker{
 		target: target, client: &http.Client{Transport: transport, CheckRedirect: rejectRedirect},
