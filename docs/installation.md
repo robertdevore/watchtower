@@ -4,7 +4,7 @@ The source build runs a Kujo station, a small native media and TLS adapter, and 
 
 ## Station
 
-Install Kujo 1.10.0, Go 1.23 or newer, Bash, OpenSSL, FFmpeg, and ffprobe. FFmpeg must provide MJPEG and `libx264` for the media adapter and clip paths. The first build can fetch the Go dependency pinned by `adapters/native/go.sum`. Prepare the runtime, compiler, sources, and module cache in advance for an offline build. The installed station runs locally without fetching dependencies.
+Install Kujo 1.10.0, Go 1.23 or newer, Bash, and OpenSSL. The first build can fetch the Go dependencies pinned by `adapters/native/go.sum`. Prepare the runtime, compiler, sources, and module cache in advance for an offline build. The installed station runs locally without fetching dependencies.
 
 ```sh
 ./watchtower preflight station
@@ -14,6 +14,8 @@ scripts/build-native
 ```
 
 The preflight reports platform, CPU, disk space, and tool capability without starting a listener. To use a separate local volume, set an absolute `WATCHTOWER_DATA` before initialization and use the same value for subsequent commands. Set `WATCHTOWER_PORT` consistently if using a nondefault management port. Use `./watchtower dashboard` and `./watchtower token` on the workstation to unlock Command. Set the retention window and quota in **Storage & diagnostics** before leaving recording active. The station starts in the foreground and can run under a local service supervisor as the station account. Keep its working checkout and state directory accessible to that account.
+
+Android uploads, HTTP(S) snapshot and MJPEG adapters, live view, and JPEG evidence work with the core station tools. Install FFmpeg for file, RTSP, and webcam adapters, the synthetic demo, or H.264 clip export. Run `./watchtower preflight media` to verify FFmpeg has the MJPEG and `libx264` encoders. Install `ffprobe` if you run the integration suite, which uses it to inspect exported clips.
 
 For Apple Vision on macOS, run `./watchtower preflight vision`, then `scripts/build-vision` before starting the station. Capture, motion detection, and local playback also work without this adapter. See [local detector setup](detectors.md).
 
