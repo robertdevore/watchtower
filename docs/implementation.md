@@ -22,6 +22,7 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 - The Kujo core already exposes TLS socket primitives alongside its routed HTTP server. An integrated TLS listener with upload and authorization parity would reduce the amount of custom gateway code.
 - Inline JPEG normalization uses a bounded child process. With native LAN workers enabled, the gateway normalizes JPEGs within its HTTP admission limit and runs scheduled Vision samples in separate bounded slots. Kujo issues the preparation policy and rechecks it in the recording transaction. See the [performance report](performance.md).
 - Station handlers lease a SQLite connection from a bounded Kujo pool. Each lease applies the station's foreign-key and write-wait policy. A failed handler closes the connection before returning its lease, so an unfinished transaction cannot reach a later request.
+- Motion analysis caches the cell ranges for each configured zone after privacy exclusions. Capture still checks the active schedule and applies the zone's thresholds. Configuration changes refresh the ranges, and the station rebuilds them after restart.
 
 ## Measured source composition
 

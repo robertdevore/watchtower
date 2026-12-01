@@ -450,11 +450,17 @@ def run(service, root, core, gateway, env, black, motion):
     submit(1, b"invalid JPEG", 422)
     blacks = submit(1, black)
     assert blacks["recorded"] is False
+    # An older station or a restart can leave the compiled zone cell cache empty.
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("UPDATE cameras SET motion_cells='' WHERE id=?", (camera,))
     time.sleep(.23)
     start = time.perf_counter()
     moving = submit(2, motion)
     duration = time.perf_counter() - start
     assert moving["recorded"] is True
+    with sqlite3.connect(root / "state.sqlite") as database:
+        cached, = database.execute("SELECT motion_cells FROM cameras WHERE id=?", (camera,)).fetchone()
+        assert json.loads(cached)["Near wall"]
     submit(2, motion, 409)
     observed_headers = {}
     request("/v1/live?camera=" + camera, 401, response_headers=observed_headers)

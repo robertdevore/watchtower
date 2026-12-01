@@ -7,7 +7,7 @@ from presence import scoped_detections, presence_sample, retain_active_presence,
 from command_center import command_panels, layout_panels, observe_ingest, sample_command, dashboard_history
 from cartographer import property_geometry, property_cameras, property_sensors, property_observations
 from workflows import workflow_types, workflow_options, workflow_boundary, workflow_window, recording_workflow, recording_calendar
-from motion import measure_regions, motion_observations
+from motion import compile_motion_cells, measure_motion_cells, motion_observations
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
 from intelligence import quiet_baseline
@@ -61,13 +61,14 @@ add_column("cameras", "outage", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "capture_policy_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "exclusions", "TEXT NOT NULL DEFAULT '[]'")
 add_column("cameras", "excluded_cells", "TEXT NOT NULL DEFAULT ''")
+add_column("cameras", "motion_cells", "TEXT NOT NULL DEFAULT ''")
 add_column("cameras", "zone_state", "TEXT NOT NULL DEFAULT '{}'")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "revision", "INTEGER NOT NULL DEFAULT 1")
 if storage_version < 13 { install_media_index(setup_db) }
-db_execute(setup_db, "UPDATE cameras SET zone_state='{}' WHERE zone_state<>'{}'", [])
+db_execute(setup_db, "UPDATE cameras SET zone_state='{}',motion_cells='' WHERE zone_state<>'{}' OR motion_cells<>''", [])
 db_execute(setup_db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='station_restarted' WHERE status='running'", [current_timestamp()])
 let detectors := discover_models(root)
 let vision_available := len(detectors) > 0
@@ -260,10 +261,10 @@ func field(data, key, fallback) {
     return fallback
 }
 
-func device(db, req) {
+func device(db, req, columns) {
     let secret := bearer(req)
     if header(req, "host") != host || len(secret) == 0 { return null }
-    return one(db, "SELECT * FROM cameras WHERE credential=? AND state<>'revoked'", [sha256(secret)])
+    return one(db, "SELECT " + columns + " FROM cameras WHERE credential=? AND state<>'revoked'", [sha256(secret)])
 }
 
 func audit(db, camera, action) {
@@ -305,7 +306,7 @@ func claim(db, req) {
 }
 
 func status(db, req) {
-    let row := device(db, req)
+    let row := device(db, req, "id,state,sequence,mode")
     if row == null { return problem(401, "device_required") }
     return json(200, {"camera_id": row["id"], "state": row["state"], "sequence": row["sequence"], "recording_mode": row["mode"]})
 }
@@ -327,6 +328,11 @@ func cameras(db, req, session) {
 }
 
 func bounded_int(value, lo, hi) { return type_of(value) == "int" && value >= lo && value <= hi }
+
+func configured_motion_cells(configured, excluded) {
+    if len(configured) == 0 { return compile_motion_cells(active_zones([],0), excluded) }
+    return compile_motion_cells(configured, excluded)
+}
 
 func configuration(db, req) {
     let data := read_json_limited(req, 65536)
@@ -389,18 +395,23 @@ func configuration(db, req) {
         if zones == null { return problem(400, "invalid_zone") }
         encoded_zones = to_json(zones)
     }
-    if encoded_masks != row["masks"] || encoded_zones != row["zones"] || encoded_exclusions != row["exclusions"] {
+    let geometry_changed := encoded_masks != row["masks"] || encoded_zones != row["zones"] || encoded_exclusions != row["exclusions"]
+    if geometry_changed {
         db_execute(db, "UPDATE cameras SET last_at=0,last_grid=NULL,last_inference=0,zone_state='{}' WHERE id=?", [id])
     }
-    if mode != row["mode"] || encoded_masks != row["masks"] || encoded_zones != row["zones"] || encoded_exclusions != row["exclusions"] {
+    if mode != row["mode"] || geometry_changed {
         db_execute(db, "UPDATE cameras SET capture_policy_at=?,last_motion=0,last_object=0,zone_state='{}' WHERE id=?", [current_timestamp(), id])
     }
     mut cells := row["excluded_cells"]
     if cells == "" || encoded_masks != row["masks"] || encoded_exclusions != row["exclusions"] {
         cells = to_json(grid_exclusions(compiled_exclusions(masks, exclusions)["analytics"]))
     }
-    db_execute(db, "UPDATE cameras SET name=?,group_name=?,tags=?,mode=?,masks=?,zones=?,exclusions=?,excluded_cells=?,schedule_start=?,schedule_end=? WHERE id=?",
-        [trim(name), trim(group_name), to_json(tags), mode, encoded_masks, encoded_zones, encoded_exclusions, cells, schedule_start, schedule_end, id])
+    mut motion_cells := row["motion_cells"]
+    if geometry_changed || motion_cells == "" {
+        motion_cells = to_json(configured_motion_cells(parse_json(encoded_zones), parse_json(cells)))
+    }
+    db_execute(db, "UPDATE cameras SET name=?,group_name=?,tags=?,mode=?,masks=?,zones=?,exclusions=?,excluded_cells=?,motion_cells=?,schedule_start=?,schedule_end=? WHERE id=?",
+        [trim(name), trim(group_name), to_json(tags), mode, encoded_masks, encoded_zones, encoded_exclusions, cells, motion_cells, schedule_start, schedule_end, id])
     audit(db, id, "configured")
     return json(200, {"id": id})
 }
@@ -462,7 +473,7 @@ func zone_diagnostics(db, req) {
 
 func approve_upload(req) {
     return connected(func(db, request) {
-        let row := device(db, request)
+        let row := device(db, request, "state")
         return row != null && row["state"] == "active" && header(request, "content-type") == "image/jpeg"
     }, req, false) == true
 }
@@ -710,7 +721,7 @@ func vision_policy(row, limits, zones) {
 
 func capture_plan(db, req) {
     let at := current_timestamp()
-    let row := device(db, req)
+    let row := device(db, req, "id,state,sequence,last_at,masks,exclusions,zones,last_inference,capture_policy_at")
     let rejected := frame_rejection(row, req, at)
     if rejected != null { return rejected }
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
@@ -729,7 +740,7 @@ func capture_plan(db, req) {
 }
 
 func frame(db, req, prepared) {
-    let row := device(db, req)
+    let row := device(db, req, "*")
     let commit_at := current_timestamp()
     mut now := commit_at
     if prepared != null {
@@ -777,8 +788,14 @@ func frame(db, req, prepared) {
     mut encoded_cells := row["excluded_cells"]
     if encoded_cells == "" { encoded_cells = to_json(grid_exclusions(masks["analytics"])) }
     mut observations := []
+    mut new_motion_cells := ""
     if limits["motion_enabled"] == 1 && valid_previous {
-        observations = measure_regions(parse_json(row["last_grid"]), normalized["grid"], zones, parse_json(encoded_cells))
+        mut compiled := {}
+        if row["motion_cells"] == "" {
+            compiled = configured_motion_cells(configured, parse_json(encoded_cells))
+            new_motion_cells = to_json(compiled)
+        } else { compiled = parse_json(row["motion_cells"]) }
+        observations = measure_motion_cells(parse_json(row["last_grid"]), normalized["grid"], zones, compiled)
     }
     let motion := motion_reducer(zones, motion_observations(observations), zone_field(prior, "motion", {}), now)
     let stamp := int_header(req, "x-watchtower-captured-at", 0, 1, 9007199254740991)
@@ -878,6 +895,7 @@ func frame(db, req, prepared) {
         "sampled_at":tracking["sampled_at"], "object_signature":tracking["object_signature"], "object_emitted_at":tracking["object_emitted_at"]}
     db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=? WHERE id=?",
         [seq, now, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells, row["id"]])
+    if new_motion_cells != "" { db_execute(db, "UPDATE cameras SET motion_cells=? WHERE id=?", [new_motion_cells,row["id"]]) }
     observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-commit_at), health)
     return json(201, {"id": id, "received_at": now, "recorded": recorded == 1})
 }
