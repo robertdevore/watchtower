@@ -89,12 +89,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("os", choices=("darwin", "linux"))
     parser.add_argument("arch", choices=("amd64", "arm64"))
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "build")
     args = parser.parse_args()
-    env = dict(os.environ, CGO_ENABLED="0", GOOS=args.os, GOARCH=args.arch)
+    env = dict(os.environ, CGO_ENABLED="0", GOOS=args.os, GOARCH=args.arch,
+               GOAMD64="v1", GOARM64="v8.0", GOFLAGS="", GOWORK="off")
     commit = output("git", "rev-parse", "HEAD")
     epoch = int(output("git", "show", "-s", "--format=%ct", commit))
-    build = ROOT / "build"
-    build.mkdir(exist_ok=True)
+    build = args.output_dir.resolve()
+    build.mkdir(parents=True, exist_ok=True)
     name = f"watchtower-station-{args.os}-{args.arch}-{commit[:12]}"
     with tempfile.TemporaryDirectory(prefix=".station-package-", dir=build) as work:
         scratch = Path(work)
