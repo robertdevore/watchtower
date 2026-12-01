@@ -26,6 +26,8 @@ Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. 
 
 For camera configuration, `retention_hours` accepts an integer from 1 to 8,760, or `null` to inherit the station setting. Omitting it preserves the camera's existing policy. The full administrator camera list returns the stored override. The byte quota and protected-recording behavior apply across all cameras.
 
+An administrator can POST `{"id":"EVENT_ID","retention_hours":48}` to `/v1/events/retention` to set the age limit of that event's retained, same-camera frame. Send `null` to clear that event's override. The administrator event list reports the individual override. For a shared frame, the longest explicit override controls age expiry. The fallback follows the camera or station policy.
+
 ### Activity findings
 
 The administrator briefing and Command snapshot return inferred elevated-motion findings for the current UTC hour. A finding keeps the same `id` within its camera, scope and UTC hour. A zone finding uses observed motion only from that zone. The threshold is three times the median, with a minimum of four observations. `confidence: "moderate"` is a qualitative label for this comparison. The operator's alert rule sets its own severity.

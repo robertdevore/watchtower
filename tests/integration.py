@@ -164,7 +164,8 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (15,)
+        assert database.execute("PRAGMA user_version").fetchone() == (16,)
+        assert database.execute("SELECT hours FROM event_recording_retention").fetchall() == [(48,)]
         assert database.execute("SELECT retention_hours FROM cameras WHERE name='Synthetic evaluation'").fetchone() == (72,)
         assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         assert database.execute("SELECT count(*) FROM frames WHERE recorded<>1").fetchone() == (0,)
@@ -202,6 +203,7 @@ os._exit(0)
             ALTER TABLE cameras DROP COLUMN last_upload;
             DROP INDEX cameras_retention_override;
             ALTER TABLE cameras DROP COLUMN retention_hours;
+            DROP TABLE event_recording_retention;
             PRAGMA user_version=12;
         """)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored))
@@ -256,7 +258,7 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (15,)
+            assert database.execute("PRAGMA user_version").fetchone() == (16,)
             assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         for rejected_token in (evidence["admin"], rotated, recovered):
@@ -369,6 +371,16 @@ def verify_camera_retention(base, restored, token, jpeg):
             path.chmod(0o600)
             database.execute("INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,protected,masks) "
                              "VALUES(?,?,?,?,?,?,1,?,'[]')", (frame, camera, timestamp, timestamp, digest, len(jpeg), protected))
+        first, second = token_urlsafe(16), token_urlsafe(16)
+        frame, camera, timestamp, _ = frames[0]
+        for event in (first, second):
+            database.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES (?,?,?,?,'motion','{}')",
+                             (event, camera, timestamp, frame))
+    post("/v1/events/retention", {"id": first, "retention_hours": 3})
+    post("/v1/events/retention", {"id": second, "retention_hours": 1})
+    assert post("/v1/maintenance", {})["within_quota"]
+    assert (restored / "media" / (frame + ".jpg")).read_bytes() == jpeg
+    post("/v1/events/retention", {"id": first, "retention_hours": None})
     assert post("/v1/maintenance", {})["within_quota"]
     with sqlite3.connect(restored / "state.sqlite") as database:
         for index, (frame, _, _, _) in enumerate(frames):
@@ -376,6 +388,7 @@ def verify_camera_retention(base, restored, token, jpeg):
             path = restored / "media" / (frame + ".jpg")
             if index == 0:
                 assert indexed is None and not path.exists()
+                assert database.execute("SELECT 1 FROM event_recording_retention WHERE frame_id=?", (frame,)).fetchone() is None
             else:
                 assert indexed == (1,) and path.read_bytes() == jpeg
     print("Camera retention expired only the eligible unprotected recording")
@@ -699,6 +712,10 @@ def run(service, root, core, gateway, env, black, motion):
     assert len(events) == 1 and events[0]["frame_id"] == moving["id"]
     assert json.loads(events[0]["detail"])["zone"] == "Near wall"
     request("/v1/events/ack", 200, {"id": events[0]["id"]}, admin)
+    request("/v1/events/retention", 401, {"id": events[0]["id"], "retention_hours": 48}, key)
+    request("/v1/events/retention", 400, {"id": events[0]["id"], "retention_hours": 0}, admin)
+    request("/v1/events/retention", 200, {"id": events[0]["id"], "retention_hours": 48}, admin)
+    assert request("/v1/events", 200, key=admin)["events"][0]["retention_hours"] == 48
     assert request("/v1/intelligence", 200, key=admin)["motion"][0]["events"] == 1
     motion_alert, = [row for row in alerts("motion") if row["rule_id"] == motion_rule]
     zone_alert, = alerts("zone")

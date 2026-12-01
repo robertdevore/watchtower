@@ -594,6 +594,20 @@ async function events(id) {
       await request('events/ack', {id: observation.id});
       await openPanel('events');
     }));
+    if (isAdministrator() && observation.footage_available) {
+      const retention = element('details');
+      retention.append(element('summary', 'Recording retention'));
+      const hours = input(retention, 'Retention hours (blank uses camera policy)', observation.retention_hours ?? '');
+      hours.type = 'number';
+      hours.min = 1;
+      hours.max = 8760;
+      retention.append(action('Save event retention', async () => {
+        if (!hours.reportValidity()) return;
+        await request('events/retention', {id: observation.id, retention_hours: hours.value === '' ? null : hours.valueAsNumber});
+        if (current(id)) message('Event retention saved.');
+      }));
+      row.append(retention);
+    }
     list.append(row);
   }
 }

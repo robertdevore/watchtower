@@ -21,19 +21,33 @@ export func stored_bytes(db) {
 export func retention_candidates(db, now, default_hours, over_quota) {
     let buffer_cutoff := now - 15000
     if over_quota {
-        return db_query(db, "SELECT f.id,f.bytes,f.received_at,f.recorded, CASE WHEN f.recorded=0 THEN f.received_at<? ELSE f.received_at<?-coalesce(c.retention_hours,?)*3600000 END AS expired FROM frames f CROSS JOIN cameras c ON c.id=f.camera_id WHERE f.protected=0 ORDER BY f.recorded,f.received_at LIMIT 256", [buffer_cutoff,now,default_hours])
+        return db_query(db, "SELECT f.id,f.bytes,f.received_at,f.recorded, CASE WHEN f.recorded=0 THEN f.received_at<? ELSE coalesce((SELECT max(expires_at) FROM event_recording_retention WHERE frame_id=f.id), f.received_at+coalesce(c.retention_hours,?)*3600000)<? END AS expired FROM frames f CROSS JOIN cameras c ON c.id=f.camera_id WHERE f.protected=0 ORDER BY f.recorded,f.received_at LIMIT 256", [buffer_cutoff,default_hours,now])
     }
     let expired := "SELECT id,bytes,received_at,recorded,1 AS expired FROM frames WHERE protected=0"
     let buffered := expired + " AND recorded=0 AND received_at<? UNION ALL "
-    if len(db_query(db, "SELECT 1 FROM cameras WHERE retention_hours IS NOT NULL LIMIT 1", [])) == 0 {
+    let overrides := len(db_query(db, "SELECT 1 FROM event_recording_retention LIMIT 1", [])) != 0
+    let camera_policies := len(db_query(db, "SELECT 1 FROM cameras WHERE retention_hours IS NOT NULL LIMIT 1", [])) != 0
+    if !overrides && !camera_policies {
         return db_query(db, buffered + expired + " AND recorded=1 AND received_at<? ORDER BY recorded,received_at LIMIT 256", [buffer_cutoff,now-default_hours*3600000])
     }
     mut selected := db_query(db, expired + " AND recorded=0 AND received_at<? ORDER BY received_at LIMIT 256", [buffer_cutoff])
     if len(selected) == 256 { return selected }
+    mut exclude := ""
+    if overrides {
+        let due := db_query(db,"SELECT f.id,f.bytes,f.received_at,f.recorded,1 AS expired FROM event_recording_retention r CROSS JOIN frames f ON f.id=r.frame_id WHERE r.expires_at<? AND f.protected=0 AND f.recorded=1 AND r.event_id=(SELECT event_id FROM event_recording_retention WHERE frame_id=f.id ORDER BY expires_at DESC,event_id LIMIT 1) ORDER BY r.expires_at,r.event_id LIMIT ?",[now,256-len(selected)])
+        for frame in due { selected = push(selected,frame) }
+        if len(selected) == 256 { return selected }
+        exclude = " AND NOT EXISTS(SELECT 1 FROM event_recording_retention WHERE frame_id=f.id)"
+    }
+    if !camera_policies {
+        let due := db_query(db,"SELECT f.id,f.bytes,f.received_at,f.recorded,1 AS expired FROM frames f WHERE f.protected=0 AND f.recorded=1 AND f.received_at<?" + exclude + " ORDER BY f.received_at LIMIT ?",[now-default_hours*3600000,256-len(selected)])
+        for frame in due { selected = push(selected,frame) }
+        return selected
+    }
     # Probe each camera's time range before fetching a bounded batch of expired recordings.
-    let policies := db_query(db, "SELECT c.id, ?-coalesce(c.retention_hours,?)*3600000 AS cutoff FROM cameras c WHERE EXISTS(SELECT 1 FROM frames f INDEXED BY frames_camera_time WHERE f.camera_id=c.id AND f.received_at<?-coalesce(c.retention_hours,?)*3600000 AND f.recorded=1 AND f.protected=0) ORDER BY c.id LIMIT 256", [now,default_hours,now,default_hours])
+    let policies := db_query(db, "SELECT c.id, ?-coalesce(c.retention_hours,?)*3600000 AS cutoff FROM cameras c WHERE EXISTS(SELECT 1 FROM frames f INDEXED BY frames_camera_time WHERE f.camera_id=c.id AND f.received_at<?-coalesce(c.retention_hours,?)*3600000 AND f.recorded=1 AND f.protected=0" + exclude + ") ORDER BY c.id LIMIT 256", [now,default_hours,now,default_hours])
     for policy in policies {
-        let due := db_query(db, "SELECT id,bytes,received_at,recorded,1 AS expired FROM frames INDEXED BY frames_camera_time WHERE camera_id=? AND received_at<? AND recorded=1 AND protected=0 ORDER BY received_at LIMIT ?", [policy["id"],policy["cutoff"],256-len(selected)])
+        let due := db_query(db, "SELECT f.id,f.bytes,f.received_at,f.recorded,1 AS expired FROM frames f INDEXED BY frames_camera_time WHERE f.camera_id=? AND f.received_at<? AND f.recorded=1 AND f.protected=0" + exclude + " ORDER BY f.received_at LIMIT ?", [policy["id"],policy["cutoff"],256-len(selected)])
         for frame in due { selected = push(selected,frame) }
         if len(selected) == 256 { break }
     }

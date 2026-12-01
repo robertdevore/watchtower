@@ -7,6 +7,9 @@ CREATE INDEX IF NOT EXISTS frames_camera_time ON frames(camera_id,received_at DE
 CREATE INDEX IF NOT EXISTS frames_retention ON frames(protected,recorded,received_at);
 CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, camera_id TEXT NOT NULL REFERENCES cameras(id), time INTEGER NOT NULL, frame_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS events_time ON events(time DESC);
+CREATE TABLE IF NOT EXISTS event_recording_retention (event_id TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE, frame_id TEXT NOT NULL REFERENCES frames(id) ON DELETE CASCADE, hours INTEGER NOT NULL CHECK(hours BETWEEN 1 AND 8760), expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS event_retention_frame ON event_recording_retention(frame_id,expires_at DESC,event_id);
+CREATE INDEX IF NOT EXISTS event_retention_due ON event_recording_retention(expires_at,event_id);
 CREATE INDEX IF NOT EXISTS events_feed_camera ON events(camera_id);
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, time INTEGER NOT NULL, camera_id TEXT, action TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS properties (id TEXT PRIMARY KEY, name TEXT NOT NULL, geometry TEXT NOT NULL, updated_at INTEGER NOT NULL);
