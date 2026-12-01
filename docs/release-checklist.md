@@ -10,6 +10,8 @@ The builder extracts Android source from the selected Git commit, verifies the A
 
 The candidate builder verifies the exact project license in the signed APK, sideload ZIP, and station archives. It checks the Android compiler notice in both Android artifacts and checks archived Go and module notices against the station manifest. Record the redistribution review before publishing. [Distribution and dependency license review](distribution-licenses.md)
 
+For direct distribution, configure the approved Android release signer and run `scripts/prepare-release-candidate --release`. The builder writes a separate candidate directory ending in `-release` and records the signing mode and certificate fingerprint in `candidate.json`. Use the operator's approved fingerprint and complete the physical acceptance checks before publication. [Release signing setup](installation.md#release-signing-for-direct-distribution)
+
 ## Acceptance evidence
 
 | Criterion | Evidence and release status |

@@ -48,6 +48,22 @@ scripts/verify-android-apk /absolute/watchtower-camera.apk EXPECTED_APK_SHA256 E
 
 The verifier checks alignment, v2 and v3 signatures, package metadata, and the camera and Internet permission list. Without expected digests it reports the APK's observed identity and metadata. A private keystore under `build/` signs development builds. Keep the signing identity for updates to existing development installations. Before a distribution release, use a dedicated signing identity under operator control. [Android apksigner](https://developer.android.com/tools/apksigner) · [Android signing guidance](https://developer.android.com/studio/publish/app-signing)
 
+### Release signing for direct distribution
+
+Use a dedicated operator-controlled Android signing key and retain a protected backup for future updates. Keep the keystore and password files outside the checkout. Give the signing process an absolute path to each file. Password files contain one password on the first line and should be readable only by the signing account. The key password file is optional when the key and keystore share a password.
+
+```sh
+export WATCHTOWER_ANDROID_RELEASE_KEYSTORE=/absolute/private/watchtower-release.p12
+export WATCHTOWER_ANDROID_RELEASE_ALIAS=watchtower-release
+export WATCHTOWER_ANDROID_RELEASE_STORE_PASSWORD_FILE=/absolute/private/store-password
+export WATCHTOWER_ANDROID_RELEASE_SIGNER_SHA256=APPROVED_LOWERCASE_CERTIFICATE_SHA256
+scripts/build-android --release
+```
+
+When the key has a separate password, set `WATCHTOWER_ANDROID_RELEASE_KEY_PASSWORD_FILE` to its absolute path. Obtain the approved certificate SHA-256 independently of the APK build. The build verifies the signer against that value before writing the APK and sideload ZIP to `build/android-release/`. The release path requires an existing key and refuses a debuggable APK. Build the matching station archives and full release candidate with `scripts/prepare-release-candidate --release`. [Android apksigner](https://developer.android.com/tools/apksigner)
+
+Keep the same approved signer for updates on the direct distribution channel. A development installation signed by a different key requires a documented migration. Uninstalling removes local pairing and app settings. Google Play distribution requires its own release process. [Android signing guidance](https://developer.android.com/studio/publish/app-signing)
+
 Use the [Android pairing guide](../README.md#pair-android) with a camera you control. The station listens on loopback by default. Opt into the device gateway on the authorized private interface using `WATCHTOWER_LAN`, compare the TLS fingerprint on the station, and approve the new device in Command. The [supervised acceptance procedure](../specs/android-acceptance.md) covers capture, permissions, reconnect and offline operation.
 
 ## Upgrade and recovery

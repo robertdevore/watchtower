@@ -1,6 +1,6 @@
-# Watchtower Camera development build
+# Install Watchtower Camera
 
-Use this package for supervised testing with an Android phone or tablet you control. You need an Android 8.0 or newer device with a camera, Android Platform Tools on your workstation, and a running Watchtower station.
+Use this package with an Android phone or tablet you control. Use development-signed builds for supervised testing. You need an Android 8.0 or newer device with a camera, Android Platform Tools on your workstation, and a running Watchtower station.
 
 1. Extract the ZIP. Confirm the APK SHA-256 and signer fingerprint against values supplied by the operator through a trusted channel. The build includes a verification receipt.
 2. Connect the Android device over USB. Enable USB debugging and approve the workstation on the device. Run `adb devices -l` to identify the authorized device, then run `adb -s SERIAL install -r watchtower-camera.apk`.

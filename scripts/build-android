@@ -2,6 +2,37 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+output=build
+expected_signer=
+case "$#:${1:-}" in
+    0:)
+        keystore=${WATCHTOWER_DEBUG_KEYSTORE:-"$PWD/build/debug.keystore"}
+        signer_options=(--ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android)
+        ;;
+    1:--release)
+        output=build/android-release
+        keystore=${WATCHTOWER_ANDROID_RELEASE_KEYSTORE:-}
+        alias=${WATCHTOWER_ANDROID_RELEASE_ALIAS:-}
+        store_password=${WATCHTOWER_ANDROID_RELEASE_STORE_PASSWORD_FILE:-}
+        key_password=${WATCHTOWER_ANDROID_RELEASE_KEY_PASSWORD_FILE:-}
+        expected_signer=${WATCHTOWER_ANDROID_RELEASE_SIGNER_SHA256:-}
+        if [[ "$keystore" != /* || ! -f "$keystore" || ! -r "$keystore" || -z "$alias" ||
+            "$store_password" != /* || ! -f "$store_password" || ! -r "$store_password" ||
+            ( -n "$key_password" && ( "$key_password" != /* || ! -f "$key_password" || ! -r "$key_password" ) ) ||
+            ! "$expected_signer" =~ ^[a-f0-9]{64}$ ]]; then
+            echo 'Release signing requires an existing absolute keystore path, alias, absolute password file paths, and the approved signer SHA-256.' >&2
+            exit 1
+        fi
+        signer_options=(--ks-key-alias "$alias" --ks-pass "file:$store_password" --debuggable-apk-permitted false)
+        if [[ -n "$key_password" && ! "$key_password" -ef "$store_password" ]]; then
+            signer_options+=(--key-pass "file:$key_password")
+        fi
+        ;;
+    *)
+        echo 'Usage: scripts/build-android [--release]' >&2
+        exit 2
+        ;;
+esac
 source scripts/android-toolchain
 android_toolchain
 app=apps/android-camera
@@ -19,19 +50,19 @@ cp "$app/LICENSE-R8" "$work/assets/LICENSE-R8"
 "$tools/aapt2" link -I "$jar" --manifest "$app/AndroidManifest.xml" -A "$work/assets" -o "$work/unsigned.apk"
 (cd "$work/dex" && zip -q "$work/unsigned.apk" classes.dex)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
-keystore=${WATCHTOWER_DEBUG_KEYSTORE:-"$PWD/build/debug.keystore"}
-if [[ ! -f "$keystore" ]]; then
+if [[ -z "$expected_signer" && ! -f "$keystore" ]]; then
     keytool -genkeypair -noprompt -keystore "$keystore" -storepass android -keypass android -alias androiddebugkey -dname 'CN=Watchtower Development' -keyalg RSA -keysize 2048 -validity 3650 >&2
 fi
-"$tools/apksigner" sign --ks "$keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$work/watchtower-camera.apk" "$work/aligned.apk"
+"$tools/apksigner" sign --ks "$keystore" "${signer_options[@]}" --out "$work/watchtower-camera.apk" "$work/aligned.apk"
 mkdir "$work/sideload"
 mv "$work/watchtower-camera.apk" "$work/sideload/watchtower-camera.apk"
-scripts/verify-android-apk "$work/sideload/watchtower-camera.apk" > "$work/sideload/verification.json"
+scripts/verify-android-apk "$work/sideload/watchtower-camera.apk" "" "$expected_signer" > "$work/sideload/verification.json"
 cp "$app/SIDELOAD.md" "$work/sideload/INSTALL.md"
 cp LICENSE "$work/sideload/LICENSE"
 cp "$app/LICENSE-R8" "$work/sideload/LICENSE-R8"
 (cd "$work/sideload" && zip -q -X "$work/watchtower-camera-sideload.zip" watchtower-camera.apk verification.json INSTALL.md LICENSE LICENSE-R8)
-mv "$work/sideload/watchtower-camera.apk" build/watchtower-camera.apk
-mv "$work/watchtower-camera-sideload.zip" build/watchtower-camera-sideload.zip
-shasum -a 256 build/watchtower-camera.apk
-shasum -a 256 build/watchtower-camera-sideload.zip
+mkdir -p "$output"
+mv "$work/sideload/watchtower-camera.apk" "$output/watchtower-camera.apk"
+mv "$work/watchtower-camera-sideload.zip" "$output/watchtower-camera-sideload.zip"
+shasum -a 256 "$output/watchtower-camera.apk"
+shasum -a 256 "$output/watchtower-camera-sideload.zip"
