@@ -39,6 +39,7 @@ Watchtower commands
   export ID DIRECTORY      Export a verified JPEG and evidence manifest
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
   status | doctor          Read service diagnostics
+  diagnostic-receipt       Print shareable aggregate station diagnostics
   command                  Read Command Center status
   command-layouts | command-layout JSON  Inspect or save Command Center layouts
   viewers | viewer JSON   List, create, rotate or revoke scoped viewer sessions

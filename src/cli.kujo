@@ -164,6 +164,7 @@ let routes := {
     "viewers": ["GET", "/v1/viewer-sessions"],
     "viewer": ["POST", "/v1/viewer-sessions"],
     "doctor": ["GET", "/v1/diagnostics"],
+    "diagnostic-receipt": ["GET", "/v1/diagnostic-receipt"],
     "pair": ["POST", "/v1/pairing"],
     "cameras": ["GET", "/v1/cameras"],
     "adapter-capabilities": ["GET", "/v1/camera-adapters"],
@@ -223,6 +224,7 @@ if len(command) > 1 {
     }
 }
 if action == "workflow-receipt" && len(command) != 2 { invalid("expected_workflow_run_id") }
+if action == "diagnostic-receipt" && len(command) != 1 { invalid("unexpected_diagnostic_receipt_arguments") }
 if action == "zones" && len(command) != 2 { invalid("expected_camera_id") }
 let cli_result := call(route[0], target, body, token)
 print(cli_result["_body"])

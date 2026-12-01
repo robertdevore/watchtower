@@ -555,6 +555,10 @@ async function storage(id) {
   heading('Storage & diagnostics');
   const [data, detector] = await Promise.all([request('diagnostics'), request('detectors')]);
   if (!current(id)) return;
+  workspace.append(action('Download diagnostic receipt', async () => {
+    const receipt = await request('diagnostic-receipt', undefined, true);
+    if (current(id)) downloadReport(receipt, 'watchtower-diagnostic-receipt.json');
+  }));
   if (data.media_available === false) workspace.append(element('p', 'Recording volume unavailable. Reconnect it to resume recording and retention.', 'metrics'));
   const volume = data.media_filesystem;
   if (volume) {

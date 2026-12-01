@@ -1231,6 +1231,49 @@ func diagnostics(db, req) {
     })
 }
 
+func receipt_load(load) {
+    return {"capacity":load["capacity"],"in_flight":load["in_flight"],"busy_responses":load["busy_responses"]}
+}
+
+func diagnostic_receipt(db, req) {
+    let mounted := media_online()
+    mut volume := {"state":"unavailable","free_percent":null}
+    mut actions := []
+    if mounted {
+        let disk := diagnostics_filesystem()
+        if disk == null { volume["state"] = "capacity_unavailable" }
+        else {
+            volume["state"] = "read_write_mount"
+            volume["free_percent"] = to_int(floor(100.0 * disk["available_bytes"] / disk["total_bytes"]))
+            if disk["read_only"] {
+                volume["state"] = "read_only_mount"
+                actions = push(actions,"check_recording_volume_mount_permissions")
+            }
+            if disk["available_bytes"] == 0 { actions = push(actions,"free_space_on_recording_volume") }
+        }
+    } else { actions = push(actions,"reconnect_recording_volume") }
+    let gateway := diagnostics_gateway()
+    mut transport := {"state":gateway["state"]}
+    if gateway["state"] == "unavailable" { actions = push(actions,"check_local_gateway_status") }
+    if gateway["state"] == "online" {
+        transport["ingress"] = receipt_load(gateway["ingress"])
+        transport["upstream_errors"] = gateway["upstream_errors"]
+        transport["vision_workers"] = null
+        let workers := gateway["vision_workers"]
+        if workers != null {
+            mut load := receipt_load(workers)
+            load["sampled"] = workers["sampled"]
+            load["failed"] = workers["failed"]
+            transport["vision_workers"] = load
+        }
+    }
+    let process := diagnostics_process()
+    let pending := one(db, "SELECT count(*) AS count FROM media_purge", [])["count"]
+    return json(200, {"schema":"watchtower.diagnostic-receipt/v1","recording_volume":volume,
+        "station_process":{"average_cpu_percent_one_core":process["average_cpu_percent_one_core"],"peak_rss_bytes":process["peak_rss_bytes"]},
+        "gateway":transport,"pending_media_removals":pending,"recommended_checks":actions})
+}
+
 func storage(db, req) {
     let data := read_json(req)
     let existing := settings(db)
@@ -1938,6 +1981,7 @@ server = server.route("GET", "/v1/command/layouts", admin_route(command_layouts,
 server = server.route("POST", "/v1/command/layouts", admin_route(save_command_layout, true))
 server = server.route("GET", "/v1/command/evidence", admin_route(command_evidence, false))
 server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics, false))
+server = server.route("GET", "/v1/diagnostic-receipt", admin_route(diagnostic_receipt, false))
 server = server.route("GET", "/v1/detectors", admin_route(detector_status, false))
 server = server.route("POST", "/v1/storage", admin_route(storage, true))
 server = server.route("GET", "/v1/properties/floor-plan", admin_route(get_floor_plan, false))
