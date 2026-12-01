@@ -732,11 +732,14 @@ func capture_plan(db, req) {
     let detector := detector_named(detectors, limits["object_model"])
     let rotation := int_header(req, "x-watchtower-rotation", 0, 0, 270)
     mut plan := {"pixels":masks["pixels"],"rotation":rotation,"media_policy":media_policy(row),
-        "model":"","vision_policy":"","received_at":at}
+        "model":"","vision_policy":"","received_at":at,"reuse_ms":2000}
     if vision_due(row, limits, zones, detector, at) {
         plan["model"] = detector["id"]
         plan["vision_policy"] = vision_policy(row, limits, zones)
+        plan["reuse_ms"] = 0
         if len(masks["analytics"]) > len(masks["pixels"]) { plan["analysis"] = masks["analytics"] }
+    } else if detector != null && limits["object_enabled"] == 1 && len(zones)>0 {
+        plan["reuse_ms"] = min(2000,row["last_inference"] + limits["object_interval_ms"] - at)
     }
     return json(200,plan)
 }
@@ -744,6 +747,7 @@ func capture_plan(db, req) {
 func frame(db, req, prepared) {
     let row := device(db, req, "*")
     let commit_at := current_timestamp()
+    let reused := prepared != null && field(prepared,"reused_plan",false) == true
     mut now := commit_at
     if prepared != null {
         now = field(prepared,"received_at",0)
@@ -753,6 +757,10 @@ func frame(db, req, prepared) {
     if rejected != null { return rejected }
     let next_at := next_frame_slot(now, row["last_at"], row["next_frame_at"])
     if next_at == 0 { return problem(429, "camera_frame_rate_limited") }
+    if prepared != null && field(prepared,"media_policy","") != media_policy(row) {
+        if reused { return problem(429,"capture_plan_refresh") }
+        return problem(429,"frame_policy_changed")
+    }
     let seq := int_header(req, "x-watchtower-sequence", 0, 1, 9007199254740991)
     let rotation := int_header(req, "x-watchtower-rotation", 0, 0, 270)
     let masks := compiled_exclusions(parse_json(row["masks"]), parse_json(row["exclusions"]))
@@ -761,6 +769,7 @@ func frame(db, req, prepared) {
     let zones := active_zones(configured, commit_at)
     let selected_detector := detector_named(detectors,limits["object_model"])
     let due := vision_due(row,limits,zones,selected_detector,now)
+    if reused && due { return problem(429,"capture_plan_refresh") }
     mut bytes := null
     mut normalized := null
     mut input_bytes := 0
@@ -772,7 +781,6 @@ func frame(db, req, prepared) {
         normalized = normalize_jpeg(bytes, masks["pixels"], rotation)
         if normalized == null { return problem(422, "unsupported_jpeg") }
     } else {
-        if field(prepared,"media_policy","") != media_policy(row) { return problem(429,"frame_policy_changed") }
         normalized = field(prepared,"frame",null)
         input_bytes = field(prepared,"input_bytes",0)
         prepare_ms = field(prepared,"prepare_ms",0)

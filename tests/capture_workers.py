@@ -129,6 +129,7 @@ def exercise(checkout, root, service, core, lan, entered, pause):
         if vision:
             expected.add("vision")
         assert set(stages) == expected and all(0 <= float(value) < 10000 for value in stages.values())
+        return stages
 
     def change_during_sample(change, expected, seq=1):
         entered.unlink(missing_ok=True)
@@ -182,16 +183,27 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     time.sleep(.16)
     ordinary_headers = {}
     ordinary = upload(2, 201, ordinary_headers)
-    timing_headers(ordinary_headers, vision=False)
+    assert float(timing_headers(ordinary_headers, vision=False)["plan"]) > 0
     assert ordinary["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) == masked
     assert not request("/v1/detectors", 200, token=admin)["metrics"]
+    time.sleep(.15)
+    cached_headers = {}
+    cached = upload(3, 201, cached_headers)
+    assert float(timing_headers(cached_headers, vision=False)["plan"]) == 0
+    assert cached["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) == masked
+    request("/v1/cameras", 200, {"id":camera, "masks":[]}, admin)
+    time.sleep(.15)
+    refreshed_headers = {}
+    refreshed = upload(4, 201, refreshed_headers)
+    assert float(timing_headers(refreshed_headers, vision=False)["plan"]) > 0
+    assert refreshed["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) != masked
     request("/v1/storage", 200, {"object_enabled":1}, admin)
     time.sleep(.15)
     revoked, _ = change_during_sample(
-        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=3
+        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=5
     )
     assert revoked["error"] == "device_unavailable"
-    assert len(list((root / "media").glob("*.jpg"))) == 2
+    assert len(list((root / "media").glob("*.jpg"))) == 4
 
     ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
     narrow = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Rotated fixture", "source":"fixture"}, gateway=True)
@@ -205,7 +217,7 @@ def exercise(checkout, root, service, core, lan, entered, pause):
     assert entered.exists()
     workers = request("/v1/diagnostics", 200, token=admin)["gateway"]["vision_workers"]
     assert workers["sampled"] >= 1 and workers["busy_responses"] == 1
-    print("Gateway worker admission, receipt time, policy rechecks and masked commit passed")
+    print("Gateway worker admission, receipt time, policy rechecks, plan reuse and masked commit passed")
 
 
 if __name__ == "__main__":

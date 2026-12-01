@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -25,6 +27,7 @@ type capturePlan struct {
 	VisionPolicy string          `json:"vision_policy"`
 	Model        string          `json:"model"`
 	ReceivedAt   int64           `json:"received_at"`
+	ReuseMS      int64           `json:"reuse_ms"`
 }
 
 type preparedCapture struct {
@@ -37,6 +40,20 @@ type preparedCapture struct {
 	Elapsed      int64           `json:"inference_elapsed"`
 	State        string          `json:"inference_state"`
 	Detection    json.RawMessage `json:"detection,omitempty"`
+	ReusedPlan   bool            `json:"reused_plan,omitempty"`
+}
+
+const ordinaryPlanMaxLifetime = 2 * time.Second
+const ordinaryPlanCapacity = 64
+
+type ordinaryPlanKey struct {
+	credential [sha256.Size]byte
+	rotation   string
+}
+
+type ordinaryPlan struct {
+	plan    capturePlan
+	expires time.Time
 }
 
 type captureWorker struct {
@@ -46,6 +63,8 @@ type captureWorker struct {
 	root                            string
 	slots                           chan struct{}
 	busy, sampled, failed, upstream atomic.Uint64
+	plansMu                         sync.Mutex
+	plans                           map[ordinaryPlanKey]ordinaryPlan
 }
 
 func newCaptureWorker(target *url.URL, transport *http.Transport) (*captureWorker, error) {
@@ -64,6 +83,7 @@ func newCaptureWorker(target *url.URL, transport *http.Transport) (*captureWorke
 	return &captureWorker{
 		target: target, client: &http.Client{Transport: transport, CheckRedirect: rejectRedirect},
 		key: key, root: os.Getenv("WATCHTOWER_DATA"), slots: make(chan struct{}, count),
+		plans: make(map[ordinaryPlanKey]ordinaryPlan),
 	}, nil
 }
 
@@ -114,6 +134,41 @@ func captureTiming(name string, duration time.Duration) string {
 	return name + ";dur=" + strconv.FormatFloat(float64(duration)/float64(time.Millisecond), 'f', 3, 64)
 }
 
+func (c *captureWorker) takeOrdinaryPlan(key ordinaryPlanKey, now time.Time) (capturePlan, bool) {
+	c.plansMu.Lock()
+	defer c.plansMu.Unlock()
+	entry, ok := c.plans[key]
+	if !ok || !now.Before(entry.expires) {
+		delete(c.plans, key)
+		return capturePlan{}, false
+	}
+	entry.plan.ReceivedAt = now.UnixMilli()
+	return entry.plan, true
+}
+
+func (c *captureWorker) rememberOrdinaryPlan(key ordinaryPlanKey, plan capturePlan, fetched time.Time) {
+	if plan.Model != "" || plan.ReuseMS < 1 || plan.ReuseMS > ordinaryPlanMaxLifetime.Milliseconds() {
+		return
+	}
+	now := time.Now()
+	expires := fetched.Add(time.Duration(plan.ReuseMS) * time.Millisecond)
+	if !now.Before(expires) {
+		return
+	}
+	c.plansMu.Lock()
+	defer c.plansMu.Unlock()
+	if len(c.plans) >= ordinaryPlanCapacity {
+		for key, entry := range c.plans {
+			if !now.Before(entry.expires) {
+				delete(c.plans, key)
+			}
+		}
+	}
+	if len(c.plans) < ordinaryPlanCapacity {
+		c.plans[key] = ordinaryPlan{plan: plan, expires: expires}
+	}
+}
+
 func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	if r.Header.Get("Content-Type") != "image/jpeg" {
@@ -126,23 +181,45 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bodyRead := time.Since(started)
+	key := ordinaryPlanKey{
+		credential: sha256.Sum256([]byte(r.Header.Get("Authorization"))),
+		rotation:   r.Header.Get("X-Watchtower-Rotation"),
+	}
+	plan, reused := c.takeOrdinaryPlan(key, time.Now())
+	if !reused {
+		c.uploadFrame(w, r, raw, started, bodyRead, key, capturePlan{}, false)
+		return
+	}
+	if c.uploadFrame(w, r, raw, started, bodyRead, key, plan, true) {
+		c.plansMu.Lock()
+		delete(c.plans, key)
+		c.plansMu.Unlock()
+		c.uploadFrame(w, r, raw, started, bodyRead, key, capturePlan{}, false)
+	}
+}
+
+// uploadFrame returns true only when the station declined a reused plan before making changes.
+func (c *captureWorker) uploadFrame(w http.ResponseWriter, r *http.Request, raw []byte, started time.Time,
+	bodyRead time.Duration, key ordinaryPlanKey, plan capturePlan, reused bool) bool {
 	planStarted := time.Now()
-	status, body, _, err := c.exchange(r, "/_capture/prepare", nil, 65536)
-	planElapsed := time.Since(planStarted)
-	if err != nil {
-		c.upstream.Add(1)
-		captureError(w, http.StatusBadGateway, "station_unavailable")
-		return
-	}
-	if status != http.StatusOK {
-		captureResponse(w, status, body)
-		return
-	}
-	var plan capturePlan
-	if json.Unmarshal(body, &plan) != nil || !validDigest(plan.MediaPolicy) ||
-		plan.ReceivedAt <= 0 || (plan.Model != "" && !validDigest(plan.VisionPolicy)) {
-		captureError(w, http.StatusBadGateway, "invalid_capture_plan")
-		return
+	var planElapsed time.Duration
+	if !reused {
+		status, body, _, err := c.exchange(r, "/_capture/prepare", nil, 65536)
+		planElapsed = time.Since(planStarted)
+		if err != nil {
+			c.upstream.Add(1)
+			captureError(w, http.StatusBadGateway, "station_unavailable")
+			return false
+		}
+		if status != http.StatusOK {
+			captureResponse(w, status, body)
+			return false
+		}
+		if json.Unmarshal(body, &plan) != nil || !validDigest(plan.MediaPolicy) ||
+			plan.ReceivedAt <= 0 || (plan.Model != "" && !validDigest(plan.VisionPolicy)) {
+			captureError(w, http.StatusBadGateway, "invalid_capture_plan")
+			return false
+		}
 	}
 	if plan.Model != "" {
 		select {
@@ -151,24 +228,24 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			c.busy.Add(1)
 			captureError(w, http.StatusTooManyRequests, "frame_workers_busy")
-			return
+			return false
 		}
 	}
 	masks, err := readMasks(string(plan.Pixels))
 	if err != nil {
 		captureError(w, http.StatusBadGateway, "invalid_capture_plan")
-		return
+		return false
 	}
 	jpegStarted := time.Now()
 	frame, err := normalizeFrame(raw, masks, plan.Rotation)
 	jpegElapsed := time.Since(jpegStarted)
 	if err != nil {
 		captureError(w, http.StatusUnprocessableEntity, "unsupported_jpeg")
-		return
+		return false
 	}
 	prepared := preparedCapture{
 		Frame: frame, MediaPolicy: plan.MediaPolicy, VisionPolicy: plan.VisionPolicy,
-		InputBytes: len(raw), ReceivedAt: plan.ReceivedAt, State: "disabled",
+		InputBytes: len(raw), ReceivedAt: plan.ReceivedAt, State: "disabled", ReusedPlan: reused,
 	}
 	var visionElapsed time.Duration
 	if plan.Model != "" {
@@ -185,7 +262,7 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data, err := json.Marshal(prepared)
 	if err != nil {
 		captureError(w, http.StatusBadGateway, "invalid_prepared_frame")
-		return
+		return false
 	}
 	storeStarted := time.Now()
 	status, body, coreTiming, err := c.exchange(r, "/_capture/commit", data, 8192)
@@ -193,9 +270,20 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		c.upstream.Add(1)
 		captureError(w, http.StatusBadGateway, "station_unavailable")
-		return
+		return false
+	}
+	if reused && status == http.StatusTooManyRequests {
+		var failure struct {
+			Code string `json:"error"`
+		}
+		if json.Unmarshal(body, &failure) == nil && failure.Code == "capture_plan_refresh" {
+			return true
+		}
 	}
 	if status == http.StatusCreated {
+		if !reused {
+			c.rememberOrdinaryPlan(key, plan, planStarted)
+		}
 		stages := []string{
 			captureTiming("body", bodyRead), captureTiming("plan", planElapsed),
 			captureTiming("jpeg", jpegElapsed), captureTiming("store", storeElapsed),
@@ -210,6 +298,7 @@ func (c *captureWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server-Timing", strings.Join(stages, ", "))
 	}
 	captureResponse(w, status, body)
+	return false
 }
 
 type boundedCaptureOutput struct{ data bytes.Buffer }

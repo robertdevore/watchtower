@@ -98,6 +98,8 @@ Per-camera admission replenishes one frame every 140 ms and allows one additiona
 
 Successful worker-mode LAN uploads include a `Server-Timing` header with numeric millisecond durations for reading the body, fetching the station plan, JPEG normalization, the store round trip, and the gateway handler. Frames scheduled for Vision include its duration. Store wait includes the station's JSON decode, SQLite connection setup, and write-lock acquisition. Store work measures the frame handler inside the transaction before the final database commit.
 
+The gateway can reuse a successful ordinary preparation plan for up to two seconds for the same credential and rotation. A reused plan records `plan;dur=0.000`. The station rechecks device authorization, receipt order, cadence, privacy policy, and inference eligibility before storing. If the cached privacy policy changed or inference is due, the gateway requests a fresh plan and tries once more before replying.
+
 Use `./watchtower adapter-enroll KIND INPUT NAME /absolute/private-config.json` to enroll a file, snapshot, mjpeg, rtsp, avfoundation or v4l2 adapter. Approve the resulting ID, then run `./watchtower adapter /absolute/private-config.json`. Treat that file as a credential. Before starting a network adapter, confirm the exact authorized private source. Scope RTSP sources to your isolated camera network and treat upstream redirects and media decoders as part of that trust boundary.
 
 ## Command Center
