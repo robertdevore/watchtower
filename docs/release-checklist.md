@@ -2,6 +2,12 @@
 
 Development builds are available for supervised testing. Verify the checklist against one release candidate commit and record the tool versions, fixture or device used, verdict, and an evidence path. The physical handset, legacy MDOT source audit, and published capacity remain open.
 
+## Assemble a local candidate
+
+Use a clean tracked checkout and set up Go, Python 3, JDK 17, Android API 35, and Android Build Tools. Run `scripts/prepare-release-candidate` to assemble macOS and Linux station bundles for x86-64 and ARM64, the signed development APK and sideload ZIP, `candidate.json`, and `SHA256SUMS` under `build/watchtower-candidate-COMMIT/`. Set `--output-dir /absolute/path` to assemble the candidate on another volume.
+
+The builder extracts Android source from the selected Git commit, verifies the APK and sideload ZIP, and checks each station archive's source revision, target, and digests. It reuses the configured development keystore or the checkout's existing development keystore when available. The candidate records the signer fingerprint and contains no signing key. Keep the candidate private until release authorization and physical acceptance are recorded.
+
 ## Acceptance evidence
 
 | Criterion | Evidence and release status |

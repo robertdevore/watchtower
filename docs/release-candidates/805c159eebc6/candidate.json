@@ -1,0 +1,79 @@
+{
+  "android": {
+    "apk": "watchtower-camera.apk",
+    "apk_sha256": "47ae3da273f1a6b5704a7d1b33bb1cdd89b70767240dd225b76bd7461bf62e85",
+    "min_sdk": 26,
+    "package": "org.kujolang.watchtower",
+    "permissions": [
+      "android.permission.CAMERA",
+      "android.permission.INTERNET"
+    ],
+    "schema": "watchtower.android-apk/v1",
+    "sideload": "watchtower-camera-sideload.zip",
+    "signature_schemes": [
+      2,
+      3
+    ],
+    "signer_sha256": "88932d21b65d493de057431662244ae5f4b1edbe1ecede0363165c0e647e3861",
+    "signing": "development",
+    "target_sdk": 35,
+    "version_code": 1,
+    "version_name": "0.1.0"
+  },
+  "schema": "watchtower.release-candidate/v1",
+  "source_commit": "805c159eebc6c205c19db6b913a14a0e41861f1a",
+  "stations": [
+    {
+      "arch": "amd64",
+      "archive": "watchtower-station-darwin-amd64-805c159eebc6.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/icholy/digest": "v1.2.0",
+        "golang.org/x/sys": "v0.30.0"
+      },
+      "native_sha256": "79615de545c6173f28aff17c1ff5b3216175dadbf7833dc08f6752ad71b29b5e",
+      "os": "darwin",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "805c159eebc6c205c19db6b913a14a0e41861f1a"
+    },
+    {
+      "arch": "arm64",
+      "archive": "watchtower-station-darwin-arm64-805c159eebc6.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/icholy/digest": "v1.2.0",
+        "golang.org/x/sys": "v0.30.0"
+      },
+      "native_sha256": "f23b27d565cfec88a0b1c64f5a845bea3322d46cfcb3ca34a43923094808314a",
+      "os": "darwin",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "805c159eebc6c205c19db6b913a14a0e41861f1a"
+    },
+    {
+      "arch": "amd64",
+      "archive": "watchtower-station-linux-amd64-805c159eebc6.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/icholy/digest": "v1.2.0",
+        "golang.org/x/sys": "v0.30.0"
+      },
+      "native_sha256": "4fe0a213bc2f98d510e7f90d355e560fdca73a6d4ce2ca92e53d8abea1b7d33f",
+      "os": "linux",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "805c159eebc6c205c19db6b913a14a0e41861f1a"
+    },
+    {
+      "arch": "arm64",
+      "archive": "watchtower-station-linux-arm64-805c159eebc6.tar.gz",
+      "go": "go1.27.4",
+      "modules": {
+        "github.com/icholy/digest": "v1.2.0",
+        "golang.org/x/sys": "v0.30.0"
+      },
+      "native_sha256": "a6097b8f6f7f9c62c6a0a4a6bd68e4d47341b3ba4f02fc6c7d7ccdcab6b947d3",
+      "os": "linux",
+      "schema": "watchtower.station-bundle/v1",
+      "source_commit": "805c159eebc6c205c19db6b913a14a0e41861f1a"
+    }
+  ]
+}
