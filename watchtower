@@ -86,9 +86,10 @@ Watchtower commands
   workflow-runs [ID]       Read local workflow execution history
   workflow-receipt ID      Print a workflow status receipt without operational data
   exchange export KEY_FILE DESTINATION  Write an approved bundle using JSON stdin
+  exchange export-clip KEY_FILE DESTINATION  Write an approved Citadel MP4 bundle
   exchange verify RECIPIENT RECIPIENT_ID KEY_FILE BUNDLE
   exchange import-citadel EXECUTABLE RECIPIENT_ID KEY_FILE BUNDLE
-  exchange extract-citadel RECIPIENT_ID KEY_FILE BUNDLE FRAME_ID DESTINATION
+  exchange extract-citadel RECIPIENT_ID KEY_FILE BUNDLE ATTACHMENT_ID DESTINATION
   exchange correlate-overwatch EXECUTABLE KEY_FILE PACKET
   properties [ID] | property JSON  List, inspect or update private property layouts
   dashboard                Print the local Command Center URL
@@ -148,6 +149,12 @@ HELP
                 exchange_key=$2
                 exchange_options+=(--allow-fs-write --allow-clock --allow-env-read --allow-net-client)
                 ;;
+            export-clip)
+                [[ $# == 3 ]] || { echo 'Use watchtower exchange export-clip KEY_FILE DESTINATION.' >&2; exit 2; }
+                [[ -x build/watchtower-native ]] || { echo 'Run scripts/build-native first.' >&2; exit 2; }
+                exchange_key=$2
+                exchange_options+=(--allow-fs-write --allow-fs-delete --allow-clock --allow-env-read --allow-net-client --allow-random --allow-process-exec)
+                ;;
             verify)
                 [[ $# == 5 ]] || { echo 'Use watchtower exchange verify RECIPIENT RECIPIENT_ID KEY_FILE BUNDLE.' >&2; exit 2; }
                 exchange_key=$4
@@ -158,7 +165,7 @@ HELP
                 exchange_options+=(--allow-fs-write --allow-fs-delete --allow-random --allow-env-read --allow-process-exec)
                 ;;
             extract-citadel)
-                [[ $# == 6 ]] || { echo 'Use watchtower exchange extract-citadel RECIPIENT_ID KEY_FILE BUNDLE FRAME_ID DESTINATION.' >&2; exit 2; }
+                [[ $# == 6 ]] || { echo 'Use watchtower exchange extract-citadel RECIPIENT_ID KEY_FILE BUNDLE ATTACHMENT_ID DESTINATION.' >&2; exit 2; }
                 exchange_key=$3
                 exchange_options+=(--allow-fs-write)
                 ;;
@@ -167,7 +174,7 @@ HELP
                 exchange_key=$3
                 exchange_options+=(--allow-env-read --allow-clock --allow-net-client --allow-process-exec)
                 ;;
-            *) echo 'Use watchtower exchange export|verify|import-citadel|extract-citadel|correlate-overwatch.' >&2; exit 2 ;;
+            *) echo 'Use watchtower exchange export|export-clip|verify|import-citadel|extract-citadel|correlate-overwatch.' >&2; exit 2 ;;
         esac
         if [[ "$exchange_key" != /* || ! -f "$exchange_key" || -L "$exchange_key" || ! -O "$exchange_key" ]]; then
             echo 'An absolute path to an owner-only exchange key is required.' >&2
@@ -182,7 +189,7 @@ HELP
             exit 2
         fi
         case "$1" in
-            export|correlate-overwatch)
+            export|export-clip|correlate-overwatch)
                 export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
                 ;;
         esac

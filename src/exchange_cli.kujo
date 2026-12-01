@@ -1,6 +1,6 @@
 from admin import admin_credential
 from client import station_request
-from exchange_protocol import exchange_digest, exchange_id, exchange_recipient, exchange_recipient_id, exchange_classification, seal_exchange, verify_exchange, exchange_receipt
+from exchange_protocol import exchange_digest, exchange_id, exchange_recipient, exchange_recipient_id, exchange_classification, seal_exchange, seal_clip_exchange, check_clip_scope, verify_exchange, exchange_receipt
 
 let arguments := args()
 
@@ -80,6 +80,7 @@ func create_exchange(key_path, destination) {
     let redaction := option(input, "redaction", "identifiers")
     let frames := option(input, "frames", [])
     let selection := option(input, "report", {})
+    if has_key(input, "clip") { throw("use_exchange_export_clip") }
     if !exchange_recipient(recipient) || !exchange_recipient_id(recipient_id) || !exchange_classification(classification) ||
        !contains(["none", "identifiers"], redaction) || type_of(frames) != "array" || len(frames) > 3 {
         throw("invalid_exchange_selection")
@@ -101,6 +102,66 @@ func create_exchange(key_path, destination) {
     return receipt
 }
 
+func create_clip_exchange(key_path, destination) {
+    if !starts_with(destination, "/") || file_exists(destination) { throw("exchange_destination_must_be_new_and_absolute") }
+    let input := operator_request()
+    let recipient_id := option(input, "recipient_id", "")
+    let classification := option(input, "classification", 0)
+    let selection := option(input, "clip", {})
+    if option(input, "recipient", "") != "citadel" || !exchange_recipient_id(recipient_id) ||
+       !exchange_classification(classification) || classification < 2 || option(input, "redaction", "") != "none" ||
+       has_key(input, "frames") || type_of(selection) != "dict" || len(keys(selection)) != 3 {
+        throw("invalid_exchange_clip_selection")
+    }
+    let key := key_file(key_path)
+    let report := report_input(option(input, "report", {}), "none")
+    let camera := option(selection, "camera_id", "")
+    let start := option(selection, "from", null)
+    let end := option(selection, "to", null)
+    check_clip_scope(camera, start, end, report)
+    let route := "/v1/recordings?camera=" + camera + "&since=" + to_string(start) + "&before=" + to_string(end)
+    let frames := parse_json(station("GET", route, "")["_body"])["frames"]
+    if len(frames) < 2 || len(frames) > 250 { throw("invalid_exchange_clip_frame_count") }
+    mut sources := []
+    mut index := len(frames) - 1
+    while index >= 0 {
+        let row := frames[index]
+        if row["camera_id"] != camera || row["received_at"] < start || row["received_at"] >= end {
+            throw("exchange_attachment_out_of_scope")
+        }
+        sources = push(sources, {"id": row["id"], "received_at": row["received_at"], "digest": row["digest"], "bytes": row["bytes"]})
+        index -= 1
+    }
+
+    let root := env("WATCHTOWER_DATA")
+    let clip_id := reveal(secure_random_token(16))
+    let name := ".watchtower-clip-" + clip_id + ".mp4"
+    let staged := root + "/spool/" + name
+    mut media := null
+    mut failure := "exchange_clip_render_failed"
+    try {
+        let conversion := spawn_process(["build/watchtower-native", "clip", root + "/media", staged],
+            {"stdin": to_json(sources), "timeout_ms": 100000, "max_output_bytes": 4096, "inherit_env": true})
+        if conversion.success {
+            if file_size(staged) > 2097152 {
+                failure = "exchange_clip_too_large"
+            } else {
+                media = read_binary_file_beneath(root + "/spool", name, 2097152)
+            }
+        }
+    } except error {}
+    if file_exists(staged) { delete_file(staged) }
+    if media == null { throw(failure) }
+
+    let attachment := {"clip_id": clip_id, "camera_id": camera, "from": start, "to": end,
+        "bytes": len(media), "sha256": sha256(media), "mime": "video/mp4", "content_base64": encode_base64(media),
+        "source_frames": sources}
+    let text := seal_clip_exchange(key, recipient_id, classification, report, attachment, current_timestamp())
+    let receipt := exchange_receipt(verify_exchange(key, "citadel", recipient_id, text))
+    io_write_private_file(destination, text, 384)
+    return receipt
+}
+
 func verified_packet(recipient, recipient_id, key_path, file) {
     let text := bounded_file(file, 5000000)
     return {"text": text, "verified": verify_exchange(key_file(key_path), recipient, recipient_id, text)}
@@ -113,7 +174,12 @@ func extract_citadel(recipient_id, key_path, file, frame_id, destination) {
     let verified := packet["verified"]
     if option(input, "expected_file_sha256", "") != verified["file_sha256"] { throw("exchange_extract_digest_not_approved") }
     for item in verified["payload"]["attachments"] {
-        if item["frame_id"] != frame_id { continue }
+        if option(item, "clip_id", "") == frame_id {
+            io_write_private_file(destination, decode_base64(item["content_base64"]), 384)
+            return {"extracted": true, "clip_id": frame_id, "sha256": item["sha256"], "bytes": item["bytes"],
+                "source_frames": len(item["source_frames"])}
+        }
+        if option(item, "frame_id", "") != frame_id { continue }
         io_write_private_file(destination, decode_base64(item["content_base64"]), 384)
         return {"extracted": true, "frame_id": frame_id, "sha256": item["sha256"], "bytes": item["bytes"]}
     }
@@ -264,6 +330,8 @@ try {
     mut result := null
     if action == "export" {
         result = create_exchange(arguments[1], arguments[2])
+    } else if action == "export-clip" {
+        result = create_clip_exchange(arguments[1], arguments[2])
     } else if action == "verify" {
         let packet := verified_packet(arguments[1], arguments[2], arguments[3], arguments[4])
         result = exchange_receipt(packet["verified"])

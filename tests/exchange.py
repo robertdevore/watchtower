@@ -27,20 +27,24 @@ def private(path, content):
     path.chmod(0o600)
     return path
 
+def exchange_domain(envelope):
+    return "watchtower-exchange/" + envelope["schema"].split("/")[-1] + "/"
+
+
 def verify_independently(path, key, receipt):
     raw = path.read_bytes()
     envelope = json.loads(raw)
     expected = hashlib.sha256(envelope["payload_json"].encode()).hexdigest()
     assert receipt["digest"] == expected == envelope["digest"]
     assert receipt["file_sha256"] == hashlib.sha256(raw).hexdigest()
-    assert hmac.compare_digest(envelope["mac"], mac(key, "watchtower-exchange/v1/envelope/" + expected))
+    assert hmac.compare_digest(envelope["mac"], mac(key, exchange_domain(envelope) + "envelope/" + expected))
     return json.loads(envelope["payload_json"])
 
 def resign_watchtower(path, key, payload):
     envelope = json.loads(path.read_text())
     envelope["payload_json"] = compact(payload)
     envelope["digest"] = hashlib.sha256(envelope["payload_json"].encode()).hexdigest()
-    envelope["mac"] = mac(key, "watchtower-exchange/v1/envelope/" + envelope["digest"])
+    envelope["mac"] = mac(key, exchange_domain(envelope) + "envelope/" + envelope["digest"])
     return compact(envelope)
 
 def verify_exchange_exports(env, root, camera, frame, recorded):
@@ -102,9 +106,67 @@ def verify_exchange_exports(env, root, camera, frame, recorded):
         verify_citadel_import(env, root, evidence_path, citadel_path, receipt)
     print("Watchtower authenticated exchange export and tamper checks passed")
 
+def verify_clip_exchange(env, root, camera, start, end, recordings):
+    key = secrets.token_hex(32)
+    key_path = private(root / "clip-recipient.key", key + "\n")
+    packet = root / "citadel-clip.json"
+    approval = {
+        "approved": True, "recipient": "citadel", "recipient_id": "clip-vault",
+        "classification": 2, "redaction": "none",
+        "report": {"kind": "evidence", "camera_id": camera, "from": start, "to": end},
+        "clip": {"camera_id": camera, "from": start, "to": end},
+    }
+    export = ["export-clip", key_path, packet]
+    run_exchange(env, export, {**approval, "approved": False}, success=False)
+    run_exchange(env, export, {**approval, "redaction": "identifiers"}, success=False)
+    run_exchange(env, export, {**approval, "classification": 1}, success=False)
+    run_exchange(env, export, {**approval, "recipient": "overwatch"}, success=False)
+    run_exchange(env, export, {**approval, "clip": {**approval["clip"], "to": end + 1}}, success=False)
+    assert not packet.exists()
+    source = root / "media" / (recordings[0]["id"] + ".jpg")
+    original = source.read_bytes()
+    try:
+        source.write_bytes(b"tampered source recording")
+        failed = run_exchange(env, export, approval, success=False)
+        assert failed["error"] == "exchange_clip_render_failed" and not packet.exists(), failed
+    finally:
+        source.write_bytes(original)
+    receipt = run_exchange(env, export, approval)
+    assert receipt["schema"] == "watchtower.exchange/v2" and receipt["source_frames"] == len(recordings)
+    payload = verify_independently(packet, key, receipt)
+    item, = payload["attachments"]
+    assert item["clip_id"] == receipt["clip_id"] and item["mime"] == "video/mp4"
+    assert item["source_frames"] == [{field: row[field] for field in ("id", "received_at", "bytes", "digest")}
+                                     for row in reversed(recordings)]
+    assert (packet.stat().st_mode & 0o777) == 0o600
+    verify = ["verify", "citadel", "clip-vault", key_path]
+    assert run_exchange(env, [*verify, packet]) == receipt
+    altered = private(root / "clip-provenance-mismatch.json", packet.read_text())
+    item["source_frames"].reverse()
+    altered.write_text(resign_watchtower(packet, key, payload))
+    assert run_exchange(env, [*verify, altered], success=False)["error"] == "invalid_exchange_clip_provenance"
+    item["source_frames"].reverse()
+    video = base64.b64decode(item["content_base64"])
+    item["content_base64"] = base64.b64encode(b"altered video bytes").decode()
+    altered.write_text(resign_watchtower(packet, key, payload))
+    assert run_exchange(env, [*verify, altered], success=False)["error"] == "exchange_attachment_digest_mismatch"
+    destination = root / "verified-citadel-clip.mp4"
+    extract = ["extract-citadel", "clip-vault", key_path, packet, receipt["clip_id"], destination]
+    run_exchange(env, extract, {"approved": True, "expected_file_sha256": "0" * 64}, success=False)
+    assert not destination.exists()
+    extracted = run_exchange(env, extract, {"approved": True, "expected_file_sha256": receipt["file_sha256"]})
+    assert extracted["sha256"] == hashlib.sha256(video).hexdigest() and destination.read_bytes() == video
+    codec = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                     "stream=codec_name", "-of", "csv=p=0", str(destination)], text=True)
+    assert codec.strip() == "h264"
+    assert not list((root / "spool").glob(".watchtower-clip-*"))
+    if env.get("WATCHTOWER_CITADEL"):
+        verify_citadel_import(env, root, packet, key_path, receipt)
+
+
 def verify_citadel_import(env, root, path, key_path, receipt):
     executable = str(Path(env["WATCHTOWER_CITADEL"]).resolve())
-    environment = dict(env, CITADEL_HOME=str(root / "citadel-fixture"))
+    environment = dict(env, CITADEL_HOME=str(root / ("citadel-fixture-" + path.stem)))
     phrase = "synthetic Watchtower exchange vault password"
 
     def citadel(*args, **fields):
@@ -117,7 +179,7 @@ def verify_citadel_import(env, root, path, key_path, receipt):
     compartment = citadel("compartment", "create", vault=vault, name="Synthetic review", classification=3)["id"]
     request = {"approved": True, "vault": vault, "compartment": compartment, "title": "Verified Watchtower fixture",
                "passphrase": phrase, "expected_file_sha256": receipt["file_sha256"]}
-    arguments = ["import-citadel", executable, "evidence-vault", key_path, path]
+    arguments = ["import-citadel", executable, receipt["recipient_id"], key_path, path]
     run_exchange(environment, arguments, {**request, "expected_file_sha256": "0" * 64}, success=False)
     imported = run_exchange(environment, arguments, request)
     assert imported["verified"] and imported["file_sha256"] == receipt["file_sha256"] and imported["classification"] == 3

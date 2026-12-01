@@ -1,7 +1,12 @@
 from reports import report_known, redacted_report_field
 
-let schema := "watchtower.exchange/v1"
-let domain := "watchtower-exchange/v1/"
+let frame_schema := "watchtower.exchange/v1"
+let clip_schema := "watchtower.exchange/v2"
+
+func exchange_domain(version) {
+    if version == clip_schema { return "watchtower-exchange/v2/" }
+    return "watchtower-exchange/v1/"
+}
 
 export func exchange_digest(value) { return type_of(value) == "string" && regex_match(value, "^[0-9a-f]{64}$") }
 export func exchange_id(value) { return type_of(value) == "string" && regex_match(value, "^[A-Za-z0-9_-]{22}$") }
@@ -22,8 +27,8 @@ func valid_period(start, end) {
     return type_of(start) == "int" && type_of(end) == "int" && start >= 0 && end > start && end - start <= 2678400000
 }
 
-func key_id(key, recipient, recipient_id) {
-    return hmac_sha256(key, domain + "recipient/" + recipient + "/" + recipient_id)
+func key_id(key, recipient, recipient_id, version) {
+    return hmac_sha256(key, exchange_domain(version) + "recipient/" + recipient + "/" + recipient_id)
 }
 
 func check_attachment(item, report) {
@@ -37,6 +42,43 @@ func check_attachment(item, report) {
     if item["received_at"] < report["from"] || item["received_at"] >= report["to"] ||
         (report["camera_id"] != null && item["camera_id"] != report["camera_id"]) {
         throw("exchange_attachment_out_of_scope")
+    }
+    let media := decode_base64(item["content_base64"])
+    if len(media) != item["bytes"] || sha256(media) != item["sha256"] { throw("exchange_attachment_digest_mismatch") }
+}
+
+export func check_clip_scope(camera, start, end, report) {
+    if !exchange_id(camera) || !valid_period(start, end) || end - start > 60000 {
+        throw("invalid_exchange_clip_selection")
+    }
+    let scope := report["camera_scope"]
+    if camera != report["camera_id"] || len(scope) != 1 || type_of(scope[0]) != "dict" ||
+       has_key(scope[0], "camera_id") == 0 || scope[0]["camera_id"] != camera ||
+       start < report["from"] || end > report["to"] {
+        throw("exchange_attachment_out_of_scope")
+    }
+}
+
+func check_clip_attachment(item, report) {
+    if !exact(item, ["clip_id", "camera_id", "from", "to", "bytes", "sha256", "mime", "content_base64", "source_frames"]) ||
+       !exchange_id(item["clip_id"]) || type_of(item["bytes"]) != "int" || item["bytes"] < 1 ||
+       item["bytes"] > 2097152 || !exchange_digest(item["sha256"]) || item["mime"] != "video/mp4" ||
+       type_of(item["content_base64"]) != "string" || byte_length(item["content_base64"]) > 2796204 ||
+       type_of(item["source_frames"]) != "array" || len(item["source_frames"]) < 2 || len(item["source_frames"]) > 250 {
+        throw("invalid_exchange_clip_attachment")
+    }
+    check_clip_scope(item["camera_id"], item["from"], item["to"], report)
+    mut previous := null
+    mut ids := {}
+    for frame in item["source_frames"] {
+        if !exact(frame, ["id", "received_at", "digest", "bytes"]) || !exchange_id(frame["id"]) ||
+           type_of(frame["received_at"]) != "int" || frame["received_at"] < item["from"] || frame["received_at"] >= item["to"] ||
+           !exchange_digest(frame["digest"]) || type_of(frame["bytes"]) != "int" || frame["bytes"] < 1 || frame["bytes"] > 1048576 ||
+           has_key(ids, frame["id"]) || (previous != null && (frame["received_at"] <= previous || frame["received_at"] - previous > 5000)) {
+            throw("invalid_exchange_clip_provenance")
+        }
+        ids[frame["id"]] = true
+        previous = frame["received_at"]
     }
     let media := decode_base64(item["content_base64"])
     if len(media) != item["bytes"] || sha256(media) != item["sha256"] { throw("exchange_attachment_digest_mismatch") }
@@ -70,10 +112,10 @@ func check_redacted_report(report) {
     }
 }
 
-func validate_payload(value, key, recipient, recipient_id) {
+func validate_payload(value, key, recipient, recipient_id, version) {
     if !exact(value, ["schema", "producer", "recipient", "recipient_id", "key_id", "classification", "redaction", "generated_at", "report", "attachments"]) ||
-       value["schema"] != schema || value["producer"] != "watchtower" || value["recipient"] != recipient ||
-       value["recipient_id"] != recipient_id || value["key_id"] != key_id(key, recipient, recipient_id) ||
+       value["schema"] != version || value["producer"] != "watchtower" || value["recipient"] != recipient ||
+       value["recipient_id"] != recipient_id || value["key_id"] != key_id(key, recipient, recipient_id, version) ||
        !exchange_classification(value["classification"]) || type_of(value["generated_at"]) != "int" ||
        value["generated_at"] < 1 || !contains(["none", "identifiers"], value["redaction"]) ||
        type_of(value["attachments"]) != "array" || len(value["attachments"]) > 3 {
@@ -96,6 +138,13 @@ func validate_payload(value, key, recipient, recipient_id) {
     if len(value["attachments"]) > 0 && (value["redaction"] != "none" || value["classification"] < 2) {
         throw("invalid_exchange_media_policy")
     }
+    if version == clip_schema {
+        if recipient != "citadel" || len(value["attachments"]) != 1 {
+            throw("invalid_exchange_clip_attachment")
+        }
+        check_clip_attachment(value["attachments"][0], report)
+        return
+    }
     mut ids := []
     for item in value["attachments"] {
         check_attachment(item, report)
@@ -104,16 +153,24 @@ func validate_payload(value, key, recipient, recipient_id) {
     }
 }
 
-export func seal_exchange(key, recipient, recipient_id, classification, redaction, report, attachments, at) {
-    let payload := {"schema": schema, "producer": "watchtower", "recipient": recipient, "recipient_id": recipient_id,
-        "key_id": key_id(key, recipient, recipient_id), "classification": classification, "redaction": redaction, "generated_at": at,
+func seal_version(key, recipient, recipient_id, classification, redaction, report, attachments, at, version) {
+    let payload := {"schema": version, "producer": "watchtower", "recipient": recipient, "recipient_id": recipient_id,
+        "key_id": key_id(key, recipient, recipient_id, version), "classification": classification, "redaction": redaction, "generated_at": at,
         "report": report, "attachments": attachments}
-    validate_payload(payload, key, recipient, recipient_id)
+    validate_payload(payload, key, recipient, recipient_id, version)
     let body := to_json(payload)
     let digest := sha256(body)
-    let envelope := {"schema": schema, "digest_algorithm": "sha256", "mac_algorithm": "hmac-sha256", "digest": digest,
-        "mac": hmac_sha256(key, domain + "envelope/" + digest), "payload_json": body}
+    let envelope := {"schema": version, "digest_algorithm": "sha256", "mac_algorithm": "hmac-sha256", "digest": digest,
+        "mac": hmac_sha256(key, exchange_domain(version) + "envelope/" + digest), "payload_json": body}
     return to_json(envelope) + "\n"
+}
+
+export func seal_exchange(key, recipient, recipient_id, classification, redaction, report, attachments, at) {
+    return seal_version(key, recipient, recipient_id, classification, redaction, report, attachments, at, frame_schema)
+}
+
+export func seal_clip_exchange(key, recipient_id, classification, report, clip, at) {
+    return seal_version(key, "citadel", recipient_id, classification, "none", report, [clip], at, clip_schema)
 }
 
 export func verify_exchange(key, recipient, recipient_id, text) {
@@ -123,26 +180,33 @@ export func verify_exchange(key, recipient, recipient_id, text) {
     }
     let envelope := parse_json(text)
     if !exact(envelope, ["schema", "digest_algorithm", "mac_algorithm", "digest", "mac", "payload_json"]) ||
-       to_json(envelope) != trim(text) || envelope["schema"] != schema || envelope["digest_algorithm"] != "sha256" ||
+       to_json(envelope) != trim(text) || !contains([frame_schema, clip_schema], envelope["schema"]) || envelope["digest_algorithm"] != "sha256" ||
        envelope["mac_algorithm"] != "hmac-sha256" || !exchange_digest(envelope["digest"]) || !exchange_digest(envelope["mac"]) ||
        type_of(envelope["payload_json"]) != "string" {
         throw("invalid_exchange_envelope")
     }
+    let version := envelope["schema"]
     let body := envelope["payload_json"]
-    if sha256(body) != envelope["digest"] || !hmac_sha256_verify(key, domain + "envelope/" + envelope["digest"], envelope["mac"]) {
+    if sha256(body) != envelope["digest"] || !hmac_sha256_verify(key, exchange_domain(version) + "envelope/" + envelope["digest"], envelope["mac"]) {
         throw("exchange_authentication_failed")
     }
     let payload := parse_json(body)
     if to_json(payload) != body { throw("noncanonical_exchange_payload") }
-    validate_payload(payload, key, recipient, recipient_id)
-    return {"verified": true, "schema": schema, "digest": envelope["digest"], "file_sha256": sha256(text), "payload": payload}
+    validate_payload(payload, key, recipient, recipient_id, version)
+    return {"verified": true, "schema": version, "digest": envelope["digest"], "file_sha256": sha256(text), "payload": payload}
 }
 
 export func exchange_receipt(verified) {
     let value := verified["payload"]
     let report := value["report"]
-    return {"verified": true, "schema": verified["schema"], "digest": verified["digest"], "file_sha256": verified["file_sha256"],
+    mut receipt := {"verified": true, "schema": verified["schema"], "digest": verified["digest"], "file_sha256": verified["file_sha256"],
         "producer": value["producer"], "recipient": value["recipient"], "recipient_id": value["recipient_id"], "key_id": value["key_id"],
         "classification": value["classification"], "redaction": value["redaction"], "report_kind": report["kind"],
         "from": report["from"], "to": report["to"], "camera_count": len(report["camera_scope"]), "attachments": len(value["attachments"])}
+    if verified["schema"] == clip_schema {
+        let clip := value["attachments"][0]
+        receipt["clip_id"] = clip["clip_id"]
+        receipt["source_frames"] = len(clip["source_frames"])
+    }
+    return receipt
 }

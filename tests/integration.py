@@ -21,7 +21,7 @@ import urllib.request
 from cartographer import floor_plan_png, verify_cartographer, verify_property_correlations
 from event_stream import verify_event_stream
 from command_center import verify_command_center, verify_motion_finding
-from exchange import verify_exchange_exports, verify_overwatch_correlation
+from exchange import verify_clip_exchange, verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_workflows
 from perimeter import verify_perimeter
 from relay import verify_relay
@@ -541,6 +541,7 @@ def run(service, root, core, gateway, env, black, motion):
     assert json.loads(rendered.stdout)["kind"] == "transcoded_derivative" and clip.stat().st_size > 500
     codec = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(clip), capture_output=True, text=True)
     assert codec.stdout.strip() == "h264"
+    verify_clip_exchange(env, root, camera, int(start_at), int(end_at), recordings)
     request("/v1/viewer-sessions", 400, {"action": "create", "label": "No grants", "role": "export", "cameras": []}, admin)
     request("/v1/session", 401, key=key)
     review = viewer("Review operator", "review", [camera])

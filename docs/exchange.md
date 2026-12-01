@@ -28,6 +28,35 @@ An Overwatch export selects one registered camera and one of `weekly-health`, `c
 
 `./watchtower exchange verify overwatch site-operations /path/to/recipient.key /path/to/new-packet.json` authenticates the packet and prints its metadata receipt without requiring a running station. Use `citadel` in place of `overwatch` for a Citadel packet, and pass the alias the sender selected.
 
+## Export a selected recording clip
+
+Run `./watchtower exchange export-clip /path/to/recipient.key /path/to/new-packet.json` and send an explicit approval over standard input. Set `recipient` to `citadel`, choose a recipient alias, set classification to 2–4, and set redaction to `none`. The `report` must name the same camera as `clip`. Use inclusive `from` and exclusive `to` epoch milliseconds for the reviewed recording range.
+
+```json
+{
+  "approved": true,
+  "recipient": "citadel",
+  "recipient_id": "ordered-evidence",
+  "classification": 2,
+  "redaction": "none",
+  "report": {
+    "kind": "evidence",
+    "camera_id": "0123456789012345678901",
+    "from": 1795996800000,
+    "to": 1795996830000
+  },
+  "clip": {
+    "camera_id": "0123456789012345678901",
+    "from": 1795996800000,
+    "to": 1795996830000
+  }
+}
+```
+
+A clip uses the existing FFmpeg adapter to turn 2–250 checksum-verified, contiguous frames into a silent H.264 MP4. The selected range must fit inside the report and span at most 60 seconds. A gap over five seconds or an MP4 over 2 MiB rejects the export. The packet carries the clip checksum, exact selected interval, and the ordered source frame IDs, receive times, sizes and checksums. The MP4 is a derived recording. The source frames remain the underlying evidence.
+
+Use the same `exchange verify` and `exchange import-citadel` commands for this packet. To extract the MP4, pass the receipt's `clip_id` to `exchange extract-citadel` and approve the returned packet file digest. Use a new destination path.
+
 ## Correlate Overwatch observations
 
 Use `./watchtower exchange correlate-overwatch /path/to/overwatch /path/to/overwatch.key /path/to/overwatch-packet.json`. Send `approved: true`, the reviewed `expected_overwatch_digest`, the registered Watchtower `camera_ids` (up to 8), the zero-based `record_indices` (up to 16), and optionally `window_seconds` (0–300, default 30) as JSON on standard input.
@@ -63,3 +92,5 @@ To recover one selected attachment from an authenticated packet, use `./watchtow
 | Asset | Use operator-confirmed mappings. Watchtower camera IDs are local, and exported aliases are packet-specific. |
 | Authorization | Approve the selected scope and recipient. A packet key authenticates exchange bytes, while application credentials grant local access. |
 | Provenance | Preserve producer, schema, times, digests, recipient alias, and the applicable evidence classification. |
+
+Clip packets use `watchtower.exchange/v2` with one `video/mp4` attachment and the version-specific `watchtower-exchange/v2/` HMAC domain. Version 1 remains the format for reports and JPEG attachments. Citadel holds the verified packet as the encrypted evidence original.
