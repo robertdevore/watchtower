@@ -56,3 +56,9 @@ The ten-minute repeat at `6bae691` targeted the same 2,400 slots on the same Int
 The update removes indexed-media growth from the below-quota SQL path. The repeated run still missed the 4 FPS target and showed a sustained slowdown. Host load varied between the runs, so the end-to-end differences do not isolate the index change's contribution. The combined-workload release gate remains open.
 
 An exploratory Kujo 1.10.0 loopback probe ran 2,400 requests against a JSON-only route. The VM route's p95 rose from 3.0 ms in the first 600 to 6.4 ms in the last 600. Interpreter p95 was 1.9 and 2.0 ms at the same points. A separate 20-second combined station run with the interpreter retained 74 of 80 slots, compared with 76 of 80 in the indexed VM run. These short checks leave the sustained capture bottleneck open.
+
+## LAN Vision worker trials
+
+The station can run scheduled LAN Vision samples in bounded native workers. The default remains inline processing. Set `WATCHTOWER_FRAME_WORKERS=2` before the benchmark to measure the two-worker configuration on the same checkout.
+
+In the initial ten-minute trial, sending every LAN frame through native preparation produced rejected fixture uploads. In the follow-up at `1ad1a11`, only frames due for Vision used native workers. A fixture client timed out after six seconds waiting for a TLS frame response. Both attempts exited before producing complete benchmark receipts. The host ran other compute-heavy workloads during the follow-up, so the trial cannot identify the cause of the timeout or isolate the throughput effect. The sustained combined-workload gate remains open. The benchmark now records per-camera transport errors, acknowledgment totals and the station's independent accepted count, and writes its receipt before failing transport or recovery checks.

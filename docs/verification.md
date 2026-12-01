@@ -34,7 +34,7 @@ The development APK SHA-256 for this build is `4ea7aca78970b28b2c1e18af21e3cc8c9
 
 ## Measurements
 
-The [Intel Mac benchmark](performance.md) records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. Schema 13 uses an indexed retention path with transactionally maintained byte totals. The repeat still missed 24.7% of scheduled slots, so combined-workload capacity remains open. These runs use generated input.
+The [Intel Mac benchmark](performance.md) records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. Schema 13 uses an indexed retention path with transactionally maintained byte totals. The repeat still missed 24.7% of scheduled slots. A follow-up trial using opt-in LAN Vision workers encountered an upload timeout. Combined-workload capacity remains open. These runs use generated input.
 
 ## Source composition
 
