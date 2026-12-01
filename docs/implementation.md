@@ -29,21 +29,23 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 
 - Kujo pairs observations within administrator-configured property contexts and attaches indexed same-camera recording references. The browser renders the relationship as an inference and opens the existing evidence view.
 
+- Kujo owns observation cursor paging and camera authorization. The native Go listener flushes bounded Server-Sent Events on a supervised optional loopback port. The routed Kujo handlers return JSON batches for this feed.
+
 ## Measured source composition
 
-Counts are from tracked runtime and test files at `4d8c871`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher and station distribution tools. Bash includes the extensionless shell scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from tracked runtime and test files at `5cf984a`. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Python includes the benchmark launcher and station distribution tools. Bash includes the extensionless shell scripts. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
-| Kujo | 33 | 5,275 |
-| Go | 40 | 5,971 |
+| Kujo | 33 | 5,307 |
+| Go | 42 | 6,294 |
 | JavaScript | 6 | 3,178 |
-| Python | 15 | 3,386 |
+| Python | 16 | 3,493 |
 | Java | 4 | 914 |
-| Bash | 8 | 630 |
+| Bash | 8 | 635 |
 | Swift | 1 | 158 |
 | CSS | 1 | 124 |
-| SQL | 1 | 51 |
+| SQL | 1 | 52 |
 | HTML | 1 | 37 |
 | XML | 1 | 16 |
-| **Total** | **111** | **19,740** |
+| **Total** | **114** | **20,208** |
