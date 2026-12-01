@@ -348,11 +348,12 @@ def verify_camera_retention(base, restored, token, jpeg):
         with urllib.request.urlopen(request, timeout=6) as response:
             return json.load(response)
 
+    short, extended, inherited = (token_urlsafe(16) for _ in range(3))
     with sqlite3.connect(restored / "state.sqlite") as database:
-        cameras = dict(database.execute("SELECT name,id FROM cameras"))
-    short = cameras["Synthetic evaluation"]
-    extended = cameras["File fixture"]
-    inherited = cameras["Media changes fixture"]
+        for camera in (short, extended, inherited):
+            credential = hashlib.sha256(camera.encode()).hexdigest()
+            database.execute("INSERT INTO cameras(id,name,source,credential,state) VALUES (?,?,'fixture',?,'active')",
+                             (camera, "Camera retention fixture", credential))
     post("/v1/storage", {"retention_hours": 2})
     post("/v1/cameras", {"id": short, "retention_hours": 1})
     post("/v1/cameras", {"id": extended, "retention_hours": 3})
