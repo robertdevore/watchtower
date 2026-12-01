@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -360,6 +361,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                         request.addTarget(previewSurface);
                         tuning.apply(request);
                         session.setRepeatingRequest(request.build(), null, captureHandler);
+                        if (run != generation) return;
                         streaming = true;
                         retryAt = 0;
                         runOnUiThread(() -> {
@@ -421,6 +423,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                     long sentAt = SystemClock.elapsedRealtime();
                     DeviceLink.Reply result = configuredLink.post("/v1/device/frame", configuredCredential, "image/jpeg", jpg, metadata);
                     long receivedAt = SystemClock.elapsedRealtime();
+                    if (run != generation) return;
                     if (result.status() == 201) runOnUiThread(() -> frameAcknowledged(run, sentAt, receivedAt, metadata));
                     else if (result.status() == 401 || result.status() == 403) runOnUiThread(() -> {
                         if (run != generation) return;
@@ -433,12 +436,16 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
                         update(run, "Server could not accept frame (" + result.status() + ") · Retrying");
                     }
                 } catch (Exception error) {
+                    if (run != generation) return;
                     retryAt = SystemClock.elapsedRealtime() + 1500;
                     update(run, "Connection interrupted · Retrying");
                 } finally {
                     busy.set(false);
                 }
             });
+        } catch (RejectedExecutionException error) {
+            busy.set(false);
+            fail(run, "Upload worker unavailable");
         } catch (IllegalStateException ignored) {
             // Reader may have closed during a lifecycle transition.
         }
