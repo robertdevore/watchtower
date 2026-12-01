@@ -100,6 +100,14 @@
       "timeout_seconds": 35
     },
     {
+      "name": "Core station and optional media preflight",
+      "check": "command_succeeds",
+      "params": {
+        "command": "python3 tests/preflight.py"
+      },
+      "timeout_seconds": 10
+    },
+    {
       "name": "Offline capture integration",
       "check": "command_succeeds",
       "params": {
