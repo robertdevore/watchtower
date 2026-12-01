@@ -1,0 +1,16 @@
+[package]
+name = "watchtower"
+version = "0.1.0-dev"
+description = "Local-first camera recording, playback, and evidence review powered by Kujo."
+license = "MIT"
+authors = ["Robert DeVore"]
+repository = "https://github.com/robertdevore/watchtower"
+readme = "README.md"
+
+[kujo]
+minimum_version = "1.10.0"
+sources = ["src"]
+includes = ["watchtower", "LICENSE", "README.md", "adapters", "apps/android-camera", "docs", "evals", "scripts", "specs", "tests", "ui"]
+excludes = [".git", ".watchtower", ".runledger", "build", "dist", "kennel_packages"]
+
+[dependencies]
