@@ -1,3 +1,4 @@
+from detectors import discover_models, detector_capabilities, detector_named, verified_detector, note_inference
 from zone_rules import zone_field, clean_zones, clean_masks, clean_exclusions, active_zones, compiled_exclusions, grid_exclusions, motion_reducer, retention_window
 from presence import scoped_detections, presence_sample, retain_active_presence, object_signature
 from command_center import command_panels, layout_panels, observe_ingest, sample_command, dashboard_history
@@ -16,7 +17,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 10 { throw("station data requires a newer Watchtower release") }
+if storage_version > 11 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -29,6 +30,9 @@ func add_column(table, name, definition) {
     db_execute(setup_db, "ALTER TABLE " + table + " ADD COLUMN " + name + " " + definition, [])
 }
 add_column("settings", "object_enabled", "INTEGER NOT NULL DEFAULT 0")
+add_column("settings", "object_model", "TEXT NOT NULL DEFAULT 'apple-vision'")
+add_column("settings", "object_interval_ms", "INTEGER NOT NULL DEFAULT 8000")
+add_column("settings", "object_confidence_percent", "INTEGER NOT NULL DEFAULT 30")
 add_column("cameras", "schedule_start", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "schedule_end", "INTEGER NOT NULL DEFAULT 24")
 add_column("cameras", "last_inference", "INTEGER NOT NULL DEFAULT 0")
@@ -42,10 +46,12 @@ add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "revision", "INTEGER NOT NULL DEFAULT 1")
-db_execute(setup_db, "PRAGMA user_version=10", [])
+db_execute(setup_db, "PRAGMA user_version=11", [])
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}' WHERE zone_state<>'{}'", [])
 db_execute(setup_db, "UPDATE workflow_runs SET finished_at=?,status='interrupted',error='station_restarted' WHERE status='running'", [current_timestamp()])
-let vision_available := file_exists("build/watchtower-vision")
+let detectors := discover_models(root)
+let vision_available := len(detectors) > 0
+let detector_hardware := detector_capabilities()
 
 db_close(setup_db)
 
@@ -404,7 +410,7 @@ func int_header(req, key, fallback, lo, hi) {
     return number
 }
 
-func settings(db) { return one(db, "SELECT retention_hours,quota_bytes,motion_enabled,object_enabled FROM settings WHERE id=1", []) }
+func settings(db) { return one(db, "SELECT retention_hours,quota_bytes,motion_enabled,object_enabled,object_model,object_interval_ms,object_confidence_percent FROM settings WHERE id=1", []) }
 func stored_bytes(db) { return one(db, "SELECT coalesce(sum(bytes),0) AS bytes FROM frames", [])["bytes"] }
 
 func expire(db, now, limits, reserve) {
@@ -463,17 +469,38 @@ func normalize_jpeg(bytes, masks, rotation) {
     return parse_json(native.stdout)
 }
 
-func infer(jpg, zones, exclusions) {
+func infer(jpg, zones, exclusions, detector, floor_percent) {
+    let unavailable := {"state":"unavailable", "objects":[], "model":""}
     try {
-        let result := spawn_process(["build/watchtower-vision"], {"stdin": jpg, "timeout_ms": 1800, "max_output_bytes": 32768, "inherit_env": false})
+        mut command := ["build/watchtower-vision"]
+        let imported := detector["id"] != "apple-vision"
+        mut timeout := 1800
+        if imported {
+            if !verified_detector(root,detector["id"]) {
+                return {"state":"integrity_failed", "objects":[], "model":""}
+            }
+            timeout = 2500
+            command = push(push(command,"--model"),root + "/models/" + detector["id"] + "/network.mlmodelc")
+        }
+        let result := spawn_process(command, {"stdin":jpg,"timeout_ms":timeout,"max_output_bytes":32768,"inherit_env":false})
         if result.success && !result.stdout_truncated {
             let decoded := parse_json(result.stdout)
-            if type_of(decoded["detections"]) == "array" && valid_string(decoded["model"], 1, 120) {
-                return {"state":"sampled", "objects":scoped_detections(decoded["detections"], zones, exclusions), "model":decoded["model"]}
+            if type_of(decoded["detections"]) == "array" && valid_string(decoded["model"],1,120) {
+                mut detections := []
+                for object in decoded["detections"] {
+                    if type_of(object) != "dict" { continue }
+                    let confidence := field(object,"confidence",0)
+                    if !contains(["float","int"],type_of(confidence)) || confidence < floor_percent / 100.0 { continue }
+                    if imported && !contains(detector["labels"],field(object,"label","")) { continue }
+                    detections = push(detections,object)
+                }
+                mut source := decoded["model"]
+                if imported { source = "coreml/" + detector["version"] + "/" + detector["id"] }
+                return {"state":"sampled","objects":scoped_detections(detections,zones,exclusions),"model":source}
             }
         }
     } except error {}
-    return {"state":"unavailable", "objects":[], "model":""}
+    return unavailable
 }
 
 func offer_object_alerts(db, camera, at, event, objects, named) {
@@ -565,7 +592,9 @@ func frame(db, req) {
     let jpg := decode_base64(normalized["jpeg"])
     let jpg_size := len(jpg)
     mut inference := {"state": "disabled", "objects": [], "model": ""}
-    let scan := vision_available && len(zones)>0 && limits["object_enabled"] == 1 && now-row["last_inference"] >= 8000
+    let selected_detector := detector_named(detectors,limits["object_model"])
+    let scan := selected_detector != null && len(zones)>0 && limits["object_enabled"] == 1 && now-row["last_inference"] >= limits["object_interval_ms"]
+    let inference_started := current_timestamp()
     if scan {
         mut analysis := jpg
         if len(masks["analytics"])>len(masks["pixels"]) {
@@ -574,8 +603,9 @@ func frame(db, req) {
             if isolated != null { analysis = decode_base64(isolated["jpeg"]) }
         }
         if analysis == null { inference["state"]="unavailable" }
-        else { inference = infer(analysis, zones, masks["analytics"]) }
+        else { inference = infer(analysis, zones, masks["analytics"], selected_detector, limits["object_confidence_percent"]) }
     }
+    let inference_elapsed := max(0,current_timestamp()-inference_started)
     if !expire(db, now, limits, jpg_size) {
         report_quota(db, now, false, limits)
         return problem(507, "media_quota_full")
@@ -587,7 +617,7 @@ func frame(db, req) {
     let calendar := recording_calendar(db, row["id"], now, mode == "scheduled")
     let scheduled := calendar["open"] || (!calendar["custom"] && alert_schedule(now, row["schedule_start"], row["schedule_end"]))
     let reactive := retention_window(zones, mode, motion["confirmed"], inference["objects"], zone_field(prior, "retention", {}),
-        now, limits["motion_enabled"] == 1, vision_available && limits["object_enabled"] == 1, calendar["paused"])
+        now, limits["motion_enabled"] == 1, selected_detector != null && limits["object_enabled"] == 1, calendar["paused"])
     if !calendar["paused"] && (mode == "continuous" || (mode == "scheduled" && scheduled) || reactive["retain"]) { recorded = 1 }
     if !publish_frame(path, jpg) {
         signal_alert(db, "storage", null, "write", now, null, {"reason": "frame_write_failed"})
@@ -610,7 +640,7 @@ func frame(db, req) {
     let tracking := observe_objects(db, row["id"], now, id, configured, zones, inference, prior)
     if scan {
         db_execute(db, "UPDATE cameras SET last_inference=? WHERE id=?", [now, row["id"]])
-        if inference["state"] == "unavailable" { audit(db, row["id"], "inference_unavailable") }
+        note_inference(db,limits["object_model"],inference["state"],inference_elapsed,now)
     }
     if row["outage"] == 1 {
         recording_event(db, row["id"], now, id, "camera_restored", {"previous_frame_at": row["last_at"]})
@@ -756,7 +786,8 @@ func update_alert(db, req) {
 
 func list_alert_rules(db, req) {
     mut labels := []
-    if vision_available { labels = ["person", "animal"] }
+    let detector := detector_named(detectors,settings(db)["object_model"])
+    if detector != null { labels = detector["labels"] }
     return json(200, {"kinds": alert_kinds, "detector_labels": labels, "rules": db_query(db, "SELECT * FROM alert_rules ORDER BY created_at,id", [])})
 }
 
@@ -943,6 +974,13 @@ func command_evidence(db, req) {
     return json(200, {"schema": "watchtower.evidence-lineage/v1", "normalized_jpeg": row, "events": events, "source": "Watchtower recording index and explicit event references"})
 }
 
+func detector_status(db, req) {
+    let current := settings(db)
+    return json(200, {"schema":"watchtower.detectors/v1", "models":detectors, "hardware":detector_hardware,
+        "selected":current["object_model"], "enabled":current["object_enabled"],
+        "metrics":db_query(db,"SELECT * FROM detector_metrics ORDER BY latest_at DESC LIMIT 20",[])})
+}
+
 func diagnostics(db, req) {
     return json(200, {
         "schema": "watchtower.diagnostics/v1",
@@ -965,13 +1003,29 @@ func storage(db, req) {
     let quota := field(data, "quota_bytes", existing["quota_bytes"])
     let motion := field(data, "motion_enabled", existing["motion_enabled"])
     let object := field(data, "object_enabled", existing["object_enabled"])
-    if !bounded_int(object, 0, 1) || (object == 1 && !vision_available) {
-        return problem(400, "local_vision_unavailable")
+    let model := field(data,"object_model",existing["object_model"])
+    let interval := field(data,"object_interval_ms",existing["object_interval_ms"])
+    let confidence := field(data,"object_confidence_percent",existing["object_confidence_percent"])
+    if !bounded_int(object,0,1) || !bounded_int(interval,4000,12000) || !bounded_int(confidence,30,99) ||
+        type_of(model) != "string" || (model != "apple-vision" && !regex_match(model,"^[a-f0-9]{64}$")) {
+        return problem(400,"invalid_detector_policy")
+    }
+    let changed := object != existing["object_enabled"] || model != existing["object_model"] ||
+        interval != existing["object_interval_ms"] || confidence != existing["object_confidence_percent"]
+    if (model != existing["object_model"] || (changed && object == 1)) && detector_named(detectors,model) == null {
+        return problem(400,"local_vision_unavailable")
+    }
+    if changed && object == 1 && model != "apple-vision" && !verified_detector(root,model) {
+        return problem(409,"detector_integrity_failed")
     }
     if !bounded_int(hours, 1, 8760) || !bounded_int(quota, 10485760, 1099511627776) || !bounded_int(motion, 0, 1) {
         return problem(400, "invalid_storage_policy")
     }
-    db_execute(db, "UPDATE settings SET retention_hours=?,quota_bytes=?,motion_enabled=?,object_enabled=? WHERE id=1", [hours, quota, motion, object])
+    db_execute(db, "UPDATE settings SET retention_hours=?,quota_bytes=?,motion_enabled=?,object_enabled=?,object_model=?,object_interval_ms=?,object_confidence_percent=? WHERE id=1",
+        [hours,quota,motion,object,model,interval,confidence])
+    if changed {
+        db_execute(db,"UPDATE cameras SET last_inference=0,zone_state=json_remove(zone_state,'$.objects','$.sampled_at','$.object_signature','$.object_emitted_at','$.retention')",[])
+    }
     let at := current_timestamp()
     let limits := settings(db)
     let within_quota := expire(db, at, limits, 0)
@@ -1624,6 +1678,7 @@ server = server.route("GET", "/v1/command/layouts", admin_route(command_layouts,
 server = server.route("POST", "/v1/command/layouts", admin_route(save_command_layout, true))
 server = server.route("GET", "/v1/command/evidence", admin_route(command_evidence, false))
 server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics, false))
+server = server.route("GET", "/v1/detectors", admin_route(detector_status, false))
 server = server.route("POST", "/v1/storage", admin_route(storage, true))
 server = server.route("GET", "/v1/properties/floor-plan", admin_route(get_floor_plan, false))
 server = server.route_upload("POST", "/v1/properties/floor-plan", root + "/spool", max_frame, floor_plan_preflight, admin_route(save_floor_plan, true))

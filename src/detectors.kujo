@@ -1,0 +1,46 @@
+export func discover_models(root) {
+    mut catalog := []
+    if !file_exists("build/watchtower-vision") { return catalog }
+    catalog = push(catalog, {"id":"apple-vision", "version":"os", "license":"Apple platform frameworks", "labels":["person","animal"], "bytes":0})
+    try {
+        let result := spawn_process(["build/watchtower-native","model","list",root], {"timeout_ms":3000,"max_output_bytes":16384,"inherit_env":false})
+        if result.success && !result.stdout_truncated {
+            let models := parse_json(result.stdout)
+            if type_of(models) == "array" { catalog = concat(catalog,models) }
+        }
+    } except error {}
+    return catalog
+}
+
+export func detector_capabilities() {
+    if !file_exists("build/watchtower-vision") { return null }
+    try {
+        let result := spawn_process(["build/watchtower-vision","--capabilities"], {"timeout_ms":1200,"max_output_bytes":4096,"inherit_env":false})
+        if result.success && !result.stdout_truncated {
+            let description := parse_json(result.stdout)
+            if type_of(description) == "dict" && has_key(description,"architecture") != 0 { return description }
+        }
+    } except error {}
+    return null
+}
+
+export func detector_named(catalog, id) {
+    for detector in catalog {
+        if detector["id"] == id { return detector }
+    }
+    return null
+}
+
+export func verified_detector(root, id) {
+    try {
+        let check := spawn_process(["build/watchtower-native","model","verify",root,id], {"timeout_ms":800,"max_output_bytes":8192,"inherit_env":false})
+        return check.success && !check.stdout_truncated
+    } except error { return false }
+}
+
+export func note_inference(db, model, state, elapsed, at) {
+    mut success := 0
+    if state == "sampled" { success = 1 }
+    db_execute(db, "INSERT INTO detector_metrics VALUES (?,1,?,?,?,?) ON CONFLICT(model) DO UPDATE SET attempts=attempts+1, successes=successes+excluded.successes, total_ms=total_ms+excluded.total_ms, latest_at=excluded.latest_at, latest_state=excluded.latest_state",
+        [model,success,elapsed,at,state])
+}

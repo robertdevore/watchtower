@@ -155,6 +155,7 @@ let routes := {
     "backup-workflow-maintenance": ["POST", "/v1/backup-workflow-maintenance"],
     "workflow-maintenance": ["POST", "/v1/workflow-maintenance"],
     "storage": ["POST", "/v1/storage"],
+    "detectors": ["GET", "/v1/detectors"],
     "maintain": ["POST", "/v1/maintenance"],
     "modules": ["GET", "/v1/modules"],
     "properties": ["GET", "/v1/properties"],

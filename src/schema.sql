@@ -40,3 +40,4 @@ CREATE TABLE IF NOT EXISTS command_availability (camera_id TEXT NOT NULL REFEREN
 CREATE INDEX IF NOT EXISTS command_availability_hour ON command_availability(hour);
 CREATE TABLE IF NOT EXISTS command_storage (hour INTEGER PRIMARY KEY, sample_at INTEGER NOT NULL, bytes INTEGER NOT NULL, quota_bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_frame_time ON events(frame_id,time);
+CREATE TABLE IF NOT EXISTS detector_metrics (model TEXT PRIMARY KEY, attempts INTEGER NOT NULL, successes INTEGER NOT NULL, total_ms INTEGER NOT NULL, latest_at INTEGER NOT NULL, latest_state TEXT NOT NULL);

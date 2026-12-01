@@ -14,7 +14,7 @@ func validate(db) {
     db_execute(db, "PRAGMA trusted_schema=OFF", [])
     db_execute(db, "PRAGMA foreign_keys=ON", [])
     let version := db_query(db, "PRAGMA user_version", [])[0]["user_version"]
-    if version < 3 || version > 10 { throw("unsupported storage schema") }
+    if version < 3 || version > 11 { throw("unsupported storage schema") }
     let integrity := db_query(db, "PRAGMA integrity_check(1)", [])
     if len(integrity) != 1 || integrity[0]["integrity_check"] != "ok" { throw("SQLite integrity check failed") }
     if len(db_query(db, "SELECT 1 FROM pragma_foreign_key_check LIMIT 1", [])) > 0 { throw("invalid SQLite references") }

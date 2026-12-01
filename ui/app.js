@@ -493,7 +493,7 @@ async function events(id) {
 
 async function storage(id) {
   heading('Storage & diagnostics');
-  const data = await request('diagnostics');
+  const [data, detector] = await Promise.all([request('diagnostics'), request('detectors')]);
   if (!current(id)) return;
   workspace.append(element('p', data.media_bytes.toLocaleString() + ' bytes of media · ' + data.recorded_frames + ' recorded frames · ' + data.unacknowledged_events + ' unacknowledged events', 'metrics'));
   const config = element('section', undefined, 'setting');
@@ -508,11 +508,38 @@ async function storage(id) {
   const objects = element('input');
   objects.type = 'checkbox';
   objects.checked = data.settings.object_enabled === 1;
-  objects.disabled = !data.vision_available;
-  labeled(config, 'On-device person and animal detection', objects);
-  if (!data.vision_available) config.append(element('small', 'Local Vision adapter is unavailable.'));
+  objects.disabled = detector.models.length === 0 && !objects.checked;
+  labeled(config, 'Local object detection', objects);
+  const choices = detector.models.map(model => [model.id, model.id === 'apple-vision'
+    ? 'Apple Vision (person and animal)' : 'Core ML ' + model.version + ' · ' + model.id.slice(0, 12)]);
+  if (!choices.some(([value]) => value === detector.selected)) choices.push([detector.selected, 'Previously selected detector is unavailable']);
+  const selected = selectControl(config, 'Object detector', choices);
+  selected.value = detector.selected;
+  const interval = input(config, 'Inference interval (ms)', data.settings.object_interval_ms);
+  interval.type = 'number';
+  interval.min = 4000;
+  interval.max = 12000;
+  const confidence = input(config, 'Global confidence floor (%)', data.settings.object_confidence_percent);
+  confidence.type = 'number';
+  confidence.min = 30;
+  confidence.max = 99;
+  if (detector.hardware) {
+    const hardware = detector.hardware;
+    config.append(element('small', hardware.architecture + ' · ' + hardware.logical_cpus + ' logical CPUs · Imported models use CPU only.'));
+  }
+  const status = element('p', '', 'muted');
+  function describeDetector() {
+    const model = detector.models.find(item => item.id === selected.value);
+    const sample = detector.metrics.find(item => item.model === selected.value);
+    status.textContent = model ? 'Approved labels: ' + model.labels.join(', ') + ' · License: ' + model.license : 'Install a compatible detector on the station.';
+    if (sample) status.textContent += ' · ' + sample.successes + '/' + sample.attempts + ' samples succeeded · mean ' +
+      Math.round(sample.total_ms / sample.attempts) + ' ms · last: ' + sample.latest_state;
+  }
+  selected.addEventListener('change', describeDetector);
+  describeDetector();
+  config.append(status);
   config.append(action('Apply storage policy', async () => {
-    const result = await request('storage', {retention_hours: Number(hours.value), quota_bytes: Number(quota.value), motion_enabled: Number(motion.checked), object_enabled: Number(objects.checked)});
+    const result = await request('storage', {retention_hours: Number(hours.value), quota_bytes: Number(quota.value), motion_enabled: Number(motion.checked), object_enabled: Number(objects.checked), object_model: selected.value, object_interval_ms: Number(interval.value), object_confidence_percent: Number(confidence.value)});
     await openPanel('storage');
     if (!result.within_quota) message('Protected footage prevents reaching the quota.');
   }));
