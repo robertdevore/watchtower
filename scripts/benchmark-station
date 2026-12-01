@@ -332,7 +332,27 @@ def minute_distributions(cameras):
                      for kind, stages in kinds.items()} for minute, kinds in sorted(minutes.items(), key=lambda row: int(row[0]))}
 
 
-def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, order, viewers):
+PROGRESS_COUNTS = ("planned", "submitted", "accepted", "recording_acks", "skipped")
+
+
+def save_progress(path, document):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", prefix=".watchtower-progress-", dir=path.parent,
+                                         delete=False, encoding="utf-8") as output:
+            temporary = Path(output.name)
+            json.dump(document, output, indent=2, sort_keys=True)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, order, viewers,
+            progress):
     upstream = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=6)
     total = round(duration * fps)
     result = {"planned": total, "submitted": 0, "accepted": 0, "recording_acks": 0, "skipped": 0,
@@ -345,6 +365,8 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
     sample = None
     try:
         while index < total:
+            if progress is not None:
+                progress[order] = {key: result[key] for key in PROGRESS_COUNTS}
             target = start + phase + index / fps
             remaining = target - time.monotonic()
             if remaining > 0:
@@ -405,6 +427,8 @@ def capture(directory, core, gateway, tls, admin, camera, jpeg_pair, start, dura
             index += 1
     finally:
         upstream.close()
+        if progress is not None:
+            progress[order] = {key: result[key] for key in PROGRESS_COUNTS}
     if sample is not None:
         collect_live_sample(sample, result)
     return result
@@ -448,7 +472,7 @@ def reconnect(directory, core, gateway, tls, admin, camera, jpeg, last_accept):
         device.close()
 
 
-def observe_profiles(profile, directory, jpeg_pair, duration, fps):
+def observe_profiles(profile, directory, jpeg_pair, duration, fps, progress_path, source_commit):
     with station(directory) as (process, core, gateway, admin, tls, init_ms, startup_ms):
         admin_connection = http.client.HTTPConnection("127.0.0.1", core, timeout=8)
         upstream = http.client.HTTPSConnection("127.0.0.1", gateway, context=tls, timeout=8)
@@ -467,6 +491,37 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             host_load = {0: os.getloadavg()}
             available_space = {0: [disk.free]}
             quit_sampler = threading.Event()
+            start = None
+            progress = ([dict.fromkeys(PROGRESS_COUNTS, 0) for _ in cameras]
+                        if progress_path is not None else None)
+            progress_failed = False
+            if progress is not None:
+                for counters in progress:
+                    counters["planned"] = duration * fps
+
+            def checkpoint(phase, sample):
+                nonlocal progress_failed
+                if progress is None:
+                    return
+                document = {
+                    "schema": "watchtower.station-benchmark-progress/v1",
+                    "source_commit": source_commit,
+                    "profile": profile.name,
+                    "phase": phase,
+                    "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "configured_seconds": duration,
+                    "observed_seconds": round(max(0, time.monotonic() - start), 3) if start is not None else 0,
+                    "capture": list(progress),
+                    "station_rss_bytes": sample["rss_bytes"],
+                    "host_load": list(os.getloadavg()),
+                    "filesystem_free_bytes": shutil.disk_usage(directory).free,
+                }
+                try:
+                    save_progress(progress_path, document)
+                except OSError:
+                    progress_failed = True
+
+            checkpoint("capturing", first)
             started = time.monotonic()
             start = started + 0.20
 
@@ -477,12 +532,13 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
                     memory.append((minute, sample["rss_bytes"]))
                     if minute not in host_load:
                         host_load[minute] = os.getloadavg()
+                        checkpoint("capturing", sample)
                     available_space.setdefault(minute, []).append(shutil.disk_usage(directory).free)
 
             with ThreadPoolExecutor(max_workers=max(1, profile.cameras)) as viewers, \
                     ThreadPoolExecutor(max_workers=profile.cameras + 1) as pool:
                 sampler = pool.submit(sample_memory)
-                workers = [pool.submit(capture, directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, index, viewers)
+                workers = [pool.submit(capture, directory, core, gateway, tls, admin, camera, jpeg_pair, start, duration, fps, index, viewers, progress)
                            for index, camera in enumerate(cameras)]
                 try:
                     time.sleep(max(0, start + duration - time.monotonic()))
@@ -497,7 +553,8 @@ def observe_profiles(profile, directory, jpeg_pair, duration, fps):
             for minute, rss in memory:
                 peak_by_minute[minute] = max(peak_by_minute.get(minute, 0), rss)
             ending_storage = tree_usage(directory)
-            measurement_failures = []
+            checkpoint("capture_complete", end)
+            measurement_failures = ["progress_file_unavailable"] if progress_failed else []
             stats = station_measurement(admin_connection, "/v1/diagnostics", admin,
                                         measurement_failures, "diagnostics")
             detectors = station_measurement(admin_connection, "/v1/detectors", admin,
@@ -594,6 +651,8 @@ def main():
     parser.add_argument("--profile", action="append", choices=[profile.name for profile in PROFILES])
     parser.add_argument("--require-full-cadence", action="store_true",
                         help="fail on missed capture slots or missing continuous recordings")
+    parser.add_argument("--progress-file", type=Path,
+                        help="keep an atomic capture checkpoint in a new file on persistent storage")
     arguments = parser.parse_args()
     if platform.system() != "Darwin":
         parser.error("process sampling uses macOS ps -S")
@@ -615,10 +674,23 @@ def main():
               "input": {"kind": "generated fixture over loopback TLS", "width": 320, "height": 240,
                         "jpeg_bytes": [len(jpeg) for jpeg in jpeg_pair]},
               "profiles": []}
+    progress_path = arguments.progress_file
+    if progress_path is not None:
+        try:
+            descriptor = os.open(progress_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except OSError as error:
+            parser.error(f"cannot create progress file: {error}")
+        os.close(descriptor)
+        save_progress(progress_path, {
+            "schema": "watchtower.station-benchmark-progress/v1",
+            "source_commit": report["source_commit"],
+            "phase": "initializing",
+        })
     with tempfile.TemporaryDirectory(prefix="watchtower-performance-") as temporary:
         for profile in profiles:
             length = arguments.soak_seconds if profile.name == "soak" else arguments.seconds
-            report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair, length, arguments.fps))
+            report["profiles"].append(observe_profiles(profile, Path(temporary) / profile.name, jpeg_pair,
+                                                       length, arguments.fps, progress_path, report["source_commit"]))
     print(json.dumps(report, indent=2, sort_keys=True))
     if any(profile["measurement_failures"] or not profile["station_count_matches_acks"] or
            (arguments.require_full_cadence and not profile["full_cadence_met"]) or
