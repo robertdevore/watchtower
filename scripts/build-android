@@ -45,6 +45,7 @@ javac --release 17 -Xlint:all -classpath "$jar" -d "$work/classes" "$app"/src/or
 javac --release 17 -Xlint:all -classpath "$jar:$work/classes" -d "$work/tests" tests/android/*.java
 java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.CameraTuningTest
 java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.CaptureStartupTest
+java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.UploadTimingTest
 jar --create --file "$work/classes.jar" --date=1980-01-01T00:00:02Z -C "$work/classes" .
 "$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
 cp LICENSE "$work/assets/LICENSE"

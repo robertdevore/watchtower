@@ -342,6 +342,7 @@ function renderCommandPanel(config, snapshot, history) {
       if (camera.source === 'fixture') label += ' · Synthetic fixture';
       if (health.battery_percent >= 0) label += ' · Battery ' + health.battery_percent + '%';
       if (health.thermal >= 0) label += ' · Thermal ' + health.thermal + '/6';
+      if (health.charging === 1) label += ' · Charging';
       if (camera.last_at) label += ' · ' + localTime(camera.last_at);
       return label;
     }, 'No registered cameras.'));
@@ -409,8 +410,13 @@ function renderCommandPanel(config, snapshot, history) {
     ], 'Station work after the upload reaches the ingest handler. Camera-to-station transit time is unavailable.'));
     if (history.camera_id) section.append(
       timeChart('Reported camera battery', '%', history, [chartSeries('Battery', history.device_health, 'battery_percent')], 'Latest device-reported level in each hour with telemetry.', 100),
-      timeChart('Reported camera thermal level', 'level 0–6', history, [chartSeries('Thermal', history.device_health, 'thermal_level')], 'Latest device-reported thermal level in each hour with telemetry.', 6));
-    else section.append(element('p', 'Choose a history camera for battery and thermal telemetry.', 'muted'));
+      timeChart('Reported camera thermal level', 'level 0–6', history, [chartSeries('Thermal', history.device_health, 'thermal_level')], 'Latest device-reported thermal level in each hour with telemetry.', 6),
+      timeChart('Reported charging state', '0 idle · 1 charging or full', history, [chartSeries('Charging', history.device_health, 'charging')], 'Latest known device-reported charging state in each UTC hour.', 1),
+      timeChart('Camera upload acknowledgment', 'ms', history, [
+        chartSeries('Mean', history.device_health, 'mean_upload_ack_ms'),
+        chartSeries('Maximum', history.device_health, 'ack_max_ms'),
+      ], 'Camera-reported elapsed upload and response time. The series includes station handling and successful responses only. Each acknowledgment arrives with the next accepted upload.'));
+    else section.append(element('p', 'Choose a history camera for device and upload telemetry.', 'muted'));
   }
   return section;
 }

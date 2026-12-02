@@ -28,7 +28,8 @@ Choose a camera and 24 or 72 UTC hourly buckets. Graphs show units, the source, 
 | Indexed media | Storage bytes and configured quota from the most recent maintenance sample in each bucket. |
 | Accepted payload throughput and frame rate | Counts and raw JPEG body bytes for accepted captures, divided by elapsed bucket seconds. Throughput covers payload only. |
 | Ingest processing | Mean milliseconds measured inside the station's accepted upload handler, ending before the telemetry write. One-way network latency requires independent measurement. |
-| Battery and thermal level | Latest available device-reported values in each hourly bucket for the selected camera. |
+| Battery, thermal and charging state | Latest available device-reported values in each hourly bucket for the selected camera. |
+| Camera upload acknowledgment | Mean and maximum elapsed milliseconds reported by the camera alongside subsequent accepted uploads. Includes upload transfer, station handling and response transfer for successful requests. |
 | Baseline deviation | Observed motion count, same-UTC-hour median and detection threshold when that hour has sufficient coverage and at least seven earlier comparable samples. Synthetic cameras are excluded. |
 
 Linked incidents show the alert's stored event pointer and the retained frame it references, when available. Evidence lists the normalized JPEG, associated events, station receipt time, device-reported time when supplied, recorded byte count, digest and protection status. Use **Verify selected evidence** to check the stored bytes.

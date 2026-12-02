@@ -432,6 +432,9 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         }
     }
 
+    // Accessed only by the serialized upload worker.
+    private UploadTiming priorUpload;
+
     private void sendFrame(int run, ImageReader source, DeviceLink configuredLink, String configuredCredential) {
         try (Image image = source.acquireLatestImage()) {
             if (image == null || run != generation || !streaming) return;
@@ -452,12 +455,16 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             network.execute(() -> {
                 try {
                     if (run != generation) return;
+                    if (priorUpload != null) priorUpload.addHeader(metadata, run, id);
+                    priorUpload = null;
                     long sentAt = SystemClock.elapsedRealtime();
                     DeviceLink.Reply result = configuredLink.post("/v1/device/frame", configuredCredential, "image/jpeg", jpg, metadata);
                     long receivedAt = SystemClock.elapsedRealtime();
                     if (run != generation) return;
-                    if (result.status() == 201) runOnUiThread(() -> frameAcknowledged(run, sentAt, receivedAt, metadata));
-                    else if (result.status() == 401 || result.status() == 403) captureRefused(run);
+                    if (result.status() == 201) {
+                        priorUpload = new UploadTiming(run, id, receivedAt - sentAt);
+                        runOnUiThread(() -> frameAcknowledged(run, sentAt, receivedAt, metadata));
+                    } else if (result.status() == 401 || result.status() == 403) captureRefused(run);
                     else if ((result.status() == 502 || result.status() == 504) &&
                             reconcileUpload(run, configuredLink, configuredCredential, id, capturedAt, metadata)) return;
                     else if (result.status() == 409) fail(run, "Frame sequence rejected · Restart the camera to synchronize");

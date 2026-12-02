@@ -237,7 +237,7 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (21,)
+        assert database.execute("PRAGMA user_version").fetchone() == (22,)
         assert database.execute("SELECT count(*) FROM frame_capture WHERE frame_id=?", (evidence["id"],)).fetchone() == (1,)
         assert database.execute("SELECT count(*) FROM capture_profiles p WHERE NOT EXISTS (SELECT 1 FROM frame_capture f WHERE f.profile_id=p.id)").fetchone() == (0,)
         assert database.execute("SELECT segment_seconds FROM frames WHERE id=?", (evidence["segment_frame"],)).fetchone() == (12,)
@@ -257,6 +257,7 @@ os._exit(0)
         assert database.execute("SELECT count(*) FROM cameras WHERE last_upload<>'null'").fetchone() == (0,)
         assert database.execute("SELECT json_type(zones,'$[0].points') FROM cameras WHERE name='Synthetic evaluation'").fetchone() == ("array",)
         assert database.execute("SELECT coalesce(sum(frames),0) FROM command_ingest").fetchone()[0] > 2
+        assert database.execute("SELECT coalesce(sum(ack_samples),0) FROM command_ingest").fetchone()[0] == 3
         assert database.execute("SELECT count(*) FROM command_availability").fetchone()[0] > 0
         if env.get("WATCHTOWER_PLAYWRIGHT"):
             assert database.execute("SELECT name FROM command_layouts WHERE name='Browser command'").fetchone() == ("Browser command",)
@@ -293,6 +294,10 @@ os._exit(0)
             DROP TABLE event_recording_retention;
             DROP TABLE frame_capture;
             DROP TABLE capture_profiles;
+            ALTER TABLE command_ingest DROP COLUMN charging;
+            ALTER TABLE command_ingest DROP COLUMN ack_samples;
+            ALTER TABLE command_ingest DROP COLUMN ack_total_ms;
+            ALTER TABLE command_ingest DROP COLUMN ack_max_ms;
             PRAGMA user_version=12;
         """)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored))
@@ -347,8 +352,9 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (21,)
+            assert database.execute("PRAGMA user_version").fetchone() == (22,)
             assert database.execute("SELECT count(*) FROM frame_capture").fetchone() == (0,)
+            assert database.execute("SELECT sum(ack_samples),max(ack_max_ms),max(charging) FROM command_ingest").fetchone() == (0, None, None)
             assert database.execute("SELECT count(*) FROM recorded_minute").fetchone() == (0,)
             assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
@@ -698,20 +704,24 @@ def verify_media_changes(request, root, admin, black):
     def status():
         return request("/v1/device/status", 200, {}, credential, True)["last_upload"]
 
-    def upload(sequence, captured_at, jpeg, expected=201):
+    def upload(sequence, captured_at, jpeg, expected=201, ack=None):
         headers = {"Content-Type": "image/jpeg", "X-Watchtower-Sequence": str(sequence),
                    "X-Watchtower-Captured-At": str(captured_at)}
+        if ack is not None:
+            headers["X-Watchtower-Prior-Upload-Ms"] = str(ack)
         return request("/v1/device/frame", expected, jpeg, credential, True, headers)
 
     # A clock stepped backwards and then reported a value outside the supported range.
-    first = upload(1, 2200000000000, black)
+    first = upload(1, 2200000000000, black, ack=4321)
     time.sleep(.2)
     assert upload(2, 1000, wide_white[:32], 422)["error"] == "unsupported_jpeg"
     assert status()["id"] == first["id"] and status()["sequence"] == 1
     second = upload(2, 1000, wide_white)
     time.sleep(.55)
-    third = upload(3, 9007199254740992, wide_black)
-    assert status() == {**third, "captured_at": 0, "sequence": 3}
+    third = upload(4, 9007199254740992, wide_black, ack=4321)
+    assert status() == {**third, "captured_at": 0, "sequence": 4}
+    history = request("/v1/command/history?camera=" + camera_id, 200, key=admin)["device_health"]
+    assert history and all(row["ack_samples"] == 0 and row["mean_upload_ack_ms"] is None for row in history)
 
     live_path = "/v1/live?camera=" + camera_id
     normalized = (root / "media" / (third["id"] + ".jpg")).read_bytes()
@@ -1330,16 +1340,16 @@ def run(service, root, core, gateway, env, black, motion):
     }, admin)["id"]
     health = {"X-Watchtower-Battery": "12", "X-Watchtower-Thermal": "4", "X-Watchtower-Charging": "0"}
     time.sleep(.2)
-    submit(8, motion, health=health)
+    submit(8, motion, health={**health, "X-Watchtower-Prior-Upload-Ms": "220"})
     assert not alerts("battery") and not alerts("thermal")
     request("/v1/alert-windows", 200, {"action": "remove", "id": mute}, admin)
     time.sleep(.2)
-    submit(9, motion, health=health)
+    submit(9, motion, health={**health, "X-Watchtower-Prior-Upload-Ms": "80"})
     battery, = alerts("battery")
     thermal, = alerts("thermal")
     assert int(json.loads(battery["detail"])["value"]) == 12 and thermal["severity"] == "critical"
     time.sleep(.2)
-    submit(10, motion, health=health)
+    submit(10, motion, health={**health, "X-Watchtower-Prior-Upload-Ms": "15001"})
     refreshed, = alerts("battery")
     assert refreshed["id"] == battery["id"] and refreshed["occurrences"] == 2
     assert refreshed["last_notice"] == battery["last_notice"]
@@ -1348,11 +1358,18 @@ def run(service, root, core, gateway, env, black, motion):
     submit(11, motion, health=health)
     assert not alerts("battery"), "cooldown after manual resolution"
     time.sleep(.2)
-    submit(12, motion, health={**health, "X-Watchtower-Thermal": "1"})
+    submit(12, motion, health={**health, "X-Watchtower-Thermal": "1", "X-Watchtower-Charging": "1",
+                              "X-Watchtower-Prior-Upload-Ms": "0"})
     assert alerts("thermal", "resolved")[0]["resolution"] == "condition_cleared"
 
     health_history = request("/v1/command/history?camera=" + camera, 200, key=admin)["device_health"]
     assert (health_history[-1]["battery_percent"], health_history[-1]["thermal_level"]) == (12, 1)
+    assert health_history[-1]["charging"] == 1
+    measured = [row for row in health_history if row["ack_samples"]]
+    assert sum(row["ack_samples"] for row in measured) == 3
+    assert sum(row["ack_samples"] * row["mean_upload_ack_ms"] for row in measured) == 300
+    assert max(row["ack_max_ms"] for row in measured) == 220
+    assert request("/v1/command/history?camera=" + camera, 200, key=admin)["device_health"] == health_history
 
     # Move the synthetic clock observation back without slowing the integration suite.
     with sqlite3.connect(root / "state.sqlite") as database:

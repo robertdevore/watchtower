@@ -5,7 +5,7 @@ from admin import admin_credential
 from detectors import discover_models, detector_capabilities, detector_named, verified_detector, note_inference
 from zone_rules import zone_field, clean_zones, clean_masks, clean_exclusions, active_zones, compiled_exclusions, grid_exclusions, motion_reducer, retention_window, retain_event_frame
 from presence import scoped_detections, presence_sample, retain_active_presence, object_signature
-from command_center import command_panels, layout_panels, observe_ingest, sample_command, dashboard_history
+from command_center import command_panels, layout_panels, install_link_history, observe_ingest, sample_command, dashboard_history
 from cartographer import property_geometry, property_cameras, property_sensors, property_observations
 from correlation import property_correlation_groups, valid_correlation_group, stamp_correlation_groups, correlate_property_events
 from workflows import workflow_types, workflow_options, workflow_boundary, workflow_window, recording_workflow, recording_calendar
@@ -56,7 +56,7 @@ let max_frame := 1048576
 let segment_key := "coalesce(segment_started_at,received_at/30000*30000)"
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 21 { throw("station data requires a newer Watchtower release") }
+if storage_version > 22 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -108,6 +108,7 @@ if storage_version < 20 {
     db_execute(setup_db, "PRAGMA user_version=20", [])
 }
 if storage_version < 21 { install_capture_provenance(setup_db) }
+if storage_version < 22 { install_link_history(setup_db) }
 db_execute(setup_db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE manual_started_at<>0 OR manual_until<>0", [])
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}',motion_cells='' WHERE zone_state<>'{}' OR motion_cells<>''", [])
 let unfinished_backup := db_query(setup_db, "SELECT r.id FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id WHERE r.status='running' AND w.kind='backup' ORDER BY r.started_at DESC,r.id LIMIT 1", [])
@@ -1101,7 +1102,11 @@ func frame(db, req, prepared, worker_media) {
     db_execute(db, "UPDATE cameras SET outage=0,sequence=?,last_at=?,next_frame_at=?,last_frame=?,last_grid=?,last_motion=?,health=?,width=?,height=?,zone_state=?,excluded_cells=?,last_upload=? WHERE id=?",
         [seq, now, next_at, id, to_json(normalized["grid"]), last_motion, to_json(health), normalized["width"], normalized["height"], to_json(zone_state), encoded_cells,to_json(last_upload),row["id"]])
     if new_motion_cells != "" { db_execute(db, "UPDATE cameras SET motion_cells=? WHERE id=?", [new_motion_cells,row["id"]]) }
-    observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-commit_at), health)
+    mut prior_ack_ms := -1
+    if row["sequence"] > 0 && row["last_at"] > 0 && seq == row["sequence"] + 1 && now - row["last_at"] <= 15000 {
+        prior_ack_ms = int_header(req,"x-watchtower-prior-upload-ms",-1,0,15000)
+    }
+    observe_ingest(db, row["id"], now, input_bytes, prepare_ms + max(0, current_timestamp()-commit_at), health, prior_ack_ms)
     return json(201,receipt)
 }
 

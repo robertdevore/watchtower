@@ -26,13 +26,34 @@ export func layout_panels(input) {
 
 func hour_number(at) { return to_int(floor(at / 3600000.0)) }
 
-export func observe_ingest(db, camera, at, bytes, process, health) {
+export func install_link_history(db) {
+    db_begin_immediate(db)
+    db_execute(db, "ALTER TABLE command_ingest ADD COLUMN charging INTEGER CHECK(charging IN (0,1))", [])
+    db_execute(db, "ALTER TABLE command_ingest ADD COLUMN ack_samples INTEGER NOT NULL DEFAULT 0 CHECK(ack_samples>=0)", [])
+    db_execute(db, "ALTER TABLE command_ingest ADD COLUMN ack_total_ms INTEGER NOT NULL DEFAULT 0 CHECK(ack_total_ms>=0)", [])
+    db_execute(db, "ALTER TABLE command_ingest ADD COLUMN ack_max_ms INTEGER CHECK(ack_max_ms BETWEEN 0 AND 15000)", [])
+    db_execute(db, "PRAGMA user_version=22", [])
+    db_commit(db)
+}
+
+export func observe_ingest(db, camera, at, bytes, process, health, prior_ack_ms) {
     mut battery := null
     mut thermal := null
+    mut charging := null
+    mut ack_max := null
+    mut ack_samples := 0
     if health["battery_percent"] >= 0 { battery = health["battery_percent"] }
     if health["thermal"] >= 0 { thermal = health["thermal"] }
-    db_execute(db, "INSERT INTO command_ingest VALUES(?,?,1,?,?,?,?,?) ON CONFLICT(camera_id,hour) DO UPDATE SET frames=frames+1,payload_bytes=payload_bytes+excluded.payload_bytes,process_ms=process_ms+excluded.process_ms,battery_percent=coalesce(excluded.battery_percent,battery_percent),thermal_level=coalesce(excluded.thermal_level,thermal_level),sample_at=excluded.sample_at",
-        [camera, hour_number(at), bytes, process, battery, thermal, at])
+    if health["charging"] >= 0 { charging = health["charging"] }
+    if prior_ack_ms >= 0 {
+        ack_max = prior_ack_ms
+        ack_samples = 1
+    }
+    db_execute(db, "INSERT INTO command_ingest(camera_id,hour,frames,payload_bytes,process_ms,battery_percent,thermal_level,sample_at,charging,ack_samples,ack_total_ms,ack_max_ms) " +
+        "VALUES(?,?,1,?,?,?,?,?,?,?,?,?) ON CONFLICT(camera_id,hour) DO UPDATE SET frames=frames+1,payload_bytes=payload_bytes+excluded.payload_bytes,process_ms=process_ms+excluded.process_ms," +
+        "battery_percent=coalesce(excluded.battery_percent,battery_percent),thermal_level=coalesce(excluded.thermal_level,thermal_level),sample_at=excluded.sample_at,charging=coalesce(excluded.charging,charging)," +
+        "ack_samples=ack_samples+excluded.ack_samples,ack_total_ms=ack_total_ms+excluded.ack_total_ms,ack_max_ms=coalesce(max(ack_max_ms,excluded.ack_max_ms),ack_max_ms,excluded.ack_max_ms)",
+        [camera, hour_number(at), bytes, process, battery, thermal, at, charging, ack_samples, max(0,prior_ack_ms), ack_max])
 }
 
 export func sample_command(db, at, bytes, quota) {
@@ -54,7 +75,7 @@ export func dashboard_history(db, camera, hours, at) {
     let ingest := db_query(db, "SELECT hour*3600000 AS time,sum(frames) AS accepted_frames,sum(payload_bytes) AS jpeg_payload_bytes,sum(process_ms)*1.0/sum(frames) AS mean_processing_ms,max(sample_at) AS sample_at FROM command_ingest WHERE hour>=? AND hour<=? AND (? IS NULL OR camera_id=?) GROUP BY hour ORDER BY hour", [first, last, camera, camera])
     mut device_health := []
     if camera != null {
-        device_health = db_query(db, "SELECT hour*3600000 AS time,battery_percent,thermal_level,sample_at FROM command_ingest WHERE camera_id=? AND hour>=? AND hour<=? ORDER BY hour", [camera, first, last])
+        device_health = db_query(db, "SELECT hour*3600000 AS time,battery_percent,thermal_level,charging,ack_samples,ack_total_ms*1.0/nullif(ack_samples,0) AS mean_upload_ack_ms,ack_max_ms,sample_at FROM command_ingest WHERE camera_id=? AND hour>=? AND hour<=? ORDER BY hour", [camera, first, last])
     }
     let availability := db_query(db, "SELECT hour*3600000 AS time,sum(samples) AS samples,sum(fresh) AS fresh_samples FROM command_availability WHERE hour>=? AND hour<=? AND (? IS NULL OR camera_id=?) GROUP BY hour ORDER BY hour", [first, last, camera, camera])
     let storage := db_query(db, "SELECT hour*3600000 AS time,sample_at,bytes,quota_bytes FROM command_storage WHERE hour>=? AND hour<=? ORDER BY hour", [first,last])

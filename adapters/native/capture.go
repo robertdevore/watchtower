@@ -113,7 +113,7 @@ func newCaptureWorker(target *url.URL, transport *http.Transport) (*captureWorke
 
 var captureHeaders = [...]string{
 	"Authorization", "X-Watchtower-Sequence", "X-Watchtower-Rotation", "X-Watchtower-Captured-At",
-	"X-Watchtower-Battery", "X-Watchtower-Charging", "X-Watchtower-Thermal",
+	"X-Watchtower-Battery", "X-Watchtower-Charging", "X-Watchtower-Thermal", "X-Watchtower-Prior-Upload-Ms",
 }
 
 func (c *captureWorker) exchange(r *http.Request, path string, data []byte, limit int64) (int, []byte, string, error) {

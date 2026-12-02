@@ -130,6 +130,7 @@ def exercise(checkout, root, service, core, lan, entered, pause, fail):
         return request("/v1/device/frame", code, jpg, key, gateway=True, extra={
             "Content-Type":"image/jpeg", "X-Watchtower-Sequence":str(seq),
             "X-Watchtower-Captured-At":str(round(time.time()*1000)),
+            "X-Watchtower-Prior-Upload-Ms":"75",
         }, response_headers=response_headers)
 
     def cadence():
@@ -204,6 +205,10 @@ def exercise(checkout, root, service, core, lan, entered, pause, fail):
     time.sleep(.15)
     cached_headers = {}
     cached = upload(3, 201, cached_headers)
+    health_history = request("/v1/command/history?camera=" + camera, 200, token=admin)["device_health"]
+    accepted_samples = [row for row in health_history if row["ack_samples"]]
+    assert sum(row["ack_samples"] for row in accepted_samples) == 2
+    assert all(row["mean_upload_ack_ms"] == row["ack_max_ms"] == 75 for row in accepted_samples)
     assert float(timing_headers(cached_headers, vision=False)["plan"]) == 0
     assert cached["recorded"] and request("/v1/live?camera=" + camera, 200, token=admin) == masked
     request("/v1/cameras", 200, {"id":camera, "masks":[]}, admin)
