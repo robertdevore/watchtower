@@ -1,4 +1,5 @@
 from regions import shape_contains
+from zone_rules import motion_reducer, zone_field
 
 export func compile_motion_cells(zones, excluded) {
     mut compiled := {}
@@ -27,9 +28,9 @@ export func compile_motion_cells(zones, excluded) {
     return compiled
 }
 
-export func measure_motion_cells(previous, current, zones, compiled) {
+export func count_motion_samples(previous, current, zones, compiled) {
     if len(previous) != 192 || len(current) != 192 { return [] }
-    mut measurements := []
+    mut samples := []
     for zone in zones {
         let name := zone["name"]
         let threshold := zone["threshold"]
@@ -47,6 +48,20 @@ export func measure_motion_cells(previous, current, zones, compiled) {
                 index += 1
             }
         }
+        samples = push(samples, [changed,total,sum])
+    }
+    return samples
+}
+
+export func assess_motion_samples(zones, samples) {
+    mut measurements := []
+    for index in range(len(samples)) {
+        let zone := zones[index]
+        let name := zone["name"]
+        let threshold := zone["threshold"]
+        let changed := samples[index][0]
+        let total := samples[index][1]
+        let sum := samples[index][2]
         mut fraction := 0.0
         mut exposure := false
         if total > 0 {
@@ -61,6 +76,10 @@ export func measure_motion_cells(previous, current, zones, compiled) {
             "qualifies": (total > 0 && fraction >= zone["minimum"] && !exposure)})
     }
     return measurements
+}
+
+export func measure_motion_cells(previous, current, zones, compiled) {
+    return assess_motion_samples(zones, count_motion_samples(previous, current, zones, compiled))
 }
 
 export func measure_regions(previous, current, zones, excluded) {
@@ -85,4 +104,73 @@ export func movement(previous, current, zones) {
         return motion_in_zones(previous, current, [{"name":"Entire frame", "rect":[0, 0, 1000, 1000], "threshold":25, "minimum":0.08}], [])
     }
     return motion_in_zones(previous, current, zones, [])
+}
+
+let replay_schema := "watchtower.motion-replay/v1"
+
+export func capture_motion_replay(zones, samples, prior) {
+    mut history := []
+    for zone in zones {
+        let state := zone_field(prior,zone["name"],{})
+        history = push(history,[zone_field(state,"sample_at",0),zone_field(state,"started_at",0),zone_field(state,"emitted_at",0)])
+    }
+    return {"schema":replay_schema,"samples":samples,"prior":history}
+}
+
+func bounded_int(value, low, high) {
+    return type_of(value) == "int" && value >= low && value <= high
+}
+
+export func replay_recorded_motion(evidence) {
+    let frame := evidence["frame"]
+    let provenance := evidence["provenance"]
+    mut result := {"schema":replay_schema,"frame_id":frame["id"],"camera_id":frame["camera_id"],"received_at":frame["received_at"],"available":false}
+    if provenance == null {
+        result["reason"] = "capture_provenance_unavailable"
+        return result
+    }
+    let facts := provenance["capture"]
+    if zone_field(facts,"motion_comparison",null) == false {
+        result["reason"] = "no_motion_comparison"
+        return result
+    }
+    let replay := zone_field(facts,"motion_replay",null)
+    if replay == null {
+        result["reason"] = "motion_replay_not_recorded"
+        return result
+    }
+    if type_of(replay) != "dict" || replay["schema"] != replay_schema || facts["motion_comparison"] != true {
+        throw("invalid_recorded_motion_inputs")
+    }
+    let zones := provenance["configuration"]["detection"]["active_zones"]
+    let samples := replay["samples"]
+    let history := replay["prior"]
+    if type_of(zones) != "array" || len(zones) > 16 || type_of(samples) != "array" || len(samples) != len(zones) ||
+       type_of(history) != "array" || len(history) != len(zones) || !bounded_int(frame["received_at"],1,9007199254740991) {
+        throw("invalid_recorded_motion_inputs")
+    }
+    mut prior := {}
+    for index in range(len(zones)) {
+        let zone := zones[index]
+        let sample := samples[index]
+        let state := history[index]
+        if type_of(zone) != "dict" || type_of(zone["name"]) != "string" || len(zone["name"]) == 0 || len(zone["name"]) > 80 ||
+           has_key(prior,zone["name"]) != 0 || !bounded_int(zone["threshold"],1,255) ||
+           !contains(["int","float"],type_of(zone["minimum"])) || zone["minimum"] < 0.01 || zone["minimum"] > 1 ||
+           !bounded_int(zone["duration_ms"],0,10000) || !bounded_int(zone["cooldown_ms"],0,300000) ||
+           type_of(sample) != "array" || len(sample) != 3 || !bounded_int(sample[1],0,192) ||
+           !bounded_int(sample[0],0,sample[1]) || !bounded_int(sample[2],-255*sample[1],255*sample[1]) ||
+           type_of(state) != "array" || len(state) != 3 || !bounded_int(state[0],0,9007199254740991) ||
+           !bounded_int(state[1],0,9007199254740991) || !bounded_int(state[2],0,9007199254740991) {
+            throw("invalid_recorded_motion_inputs")
+        }
+        prior[zone["name"]] = {"sample_at":state[0],"started_at":state[1],"emitted_at":state[2]}
+    }
+    let measurements := assess_motion_samples(zones,samples)
+    let outputs := motion_reducer(zones,motion_observations(measurements),prior,frame["received_at"])
+    result["available"] = true
+    result["measurements"] = measurements
+    result["confirmed_zones"] = outputs["confirmed"]
+    result["motion_events"] = outputs["events"]
+    return result
 }

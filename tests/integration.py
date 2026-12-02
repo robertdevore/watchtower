@@ -86,7 +86,7 @@ def fixture(pattern):
         "-frames:v", "1", "-f", "mjpeg", "-", stdout=subprocess.PIPE,
     ).stdout
 
-def verify_evidence_bundle(env, root, exports, frame, stored, prior_id, prior_bytes, provenance):
+def verify_evidence_bundle(env, root, exports, frame, stored, prior_id, prior_bytes, provenance, motion_event):
     bundle = exports / "selected-evidence.json"
     output = exports / "selected-evidence.jpg"
     offline = dict(env, WATCHTOWER_DATA=str(root / "uninitialized"), WATCHTOWER_PORT=str(port()))
@@ -114,6 +114,16 @@ def verify_evidence_bundle(env, root, exports, frame, stored, prior_id, prior_by
     bundle_command("verify", bundle, "--sha256", "", success=False)
     bundle_command("create", bundle, prior_id, "--confirm", station=True, success=False)
     assert bundle.read_bytes() == published
+
+    replay = bundle_command("replay", bundle, frame, "--sha256", checksum)
+    assert replay["available"] and replay["file_sha256"] == checksum
+    assert replay["frame_id"] == frame and replay["confirmed_zones"] == [motion_event["zone"]]
+    assert replay["motion_events"] == [motion_event]
+    assert bundle_command("replay", bundle, frame, "--sha256", checksum) == replay
+    missing_comparison = bundle_command("replay", bundle, prior_id, "--sha256", checksum)
+    assert not missing_comparison["available"] and missing_comparison["reason"] == "no_motion_comparison"
+    bundle_command("replay", bundle, frame, "--sha256", "0" * 64, success=False)
+    bundle_command("replay", bundle, frame, success=False)
 
     envelope = json.loads(published)
     payload = json.loads(envelope["payload_json"])
@@ -1026,7 +1036,8 @@ def run(service, root, core, gateway, env, black, motion):
     lineage = request("/v1/command/evidence?id=" + frame, 200, key=admin)
     assert lineage["provenance"] == provenance
     assert lineage["exports"][0]["kind"] == "normalized_jpeg" and lineage["exports"][0]["sha256"] == manifest["frame"]["digest"]
-    verify_evidence_bundle(env, root, exports, frame, stored, blacks["id"], previous, provenance)
+    verify_evidence_bundle(env, root, exports, frame, stored, blacks["id"], previous, provenance,
+                           json.loads(events[0]["detail"]))
     clip = exports / "clip.mp4"
     start_at = str(recordings[-1]["received_at"])
     end_at = str(recordings[0]["received_at"] + 1)

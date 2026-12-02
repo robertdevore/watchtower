@@ -1,6 +1,7 @@
 from admin import admin_credential
 from client import station_request
 from exchange_protocol import exchange_digest, exchange_id
+from motion import replay_recorded_motion
 
 let bundle_schema := "watchtower.evidence-bundle/v1"
 let bundle_limit := 8388608
@@ -69,16 +70,20 @@ func verify_bundle(text, expected, selected) {
     }
     mut ids := []
     mut extracted := null
+    mut selected_evidence := null
     for item in payload["frames"] {
         if type_of(item) != "dict" || len(keys(item)) != 2 { throw("invalid_evidence_bundle_item") }
         let data := verify_frame(item["evidence"],item["jpeg_base64"])
         let id := item["evidence"]["frame"]["id"]
         if contains(ids,id) { throw("duplicate_evidence_frame") }
         ids = push(ids,id)
-        if id == selected { extracted = data }
+        if id == selected {
+            extracted = data
+            selected_evidence = item["evidence"]
+        }
     }
     return {"receipt":{"schema":bundle_schema,"verified":true,"file_sha256":checksum,
-        "created_at":payload["created_at"],"frame_ids":ids},"selected":extracted}
+        "created_at":payload["created_at"],"frame_ids":ids},"selected":extracted,"evidence":selected_evidence}
 }
 
 func create_bundle(destination, ids) {
@@ -122,6 +127,15 @@ func run(command) {
             if !exchange_digest(expected) { throw("invalid_evidence_bundle_checksum") }
         }
         return verify_bundle(read_file_beneath("/",absolute_file(command[1]),bundle_limit),expected,"")["receipt"]
+    }
+    if action == "replay" && count == 5 && command[3] == "--sha256" {
+        if !exchange_id(command[2]) || !exchange_digest(command[4]) { throw("invalid_evidence_selection") }
+        let result := verify_bundle(read_file_beneath("/",absolute_file(command[1]),bundle_limit),command[4],command[2])
+        if result["evidence"] == null { throw("evidence_frame_not_in_bundle") }
+        mut replay := replay_recorded_motion(result["evidence"])
+        replay["verified"] = true
+        replay["file_sha256"] = result["receipt"]["file_sha256"]
+        return replay
     }
     if action == "extract" && count == 6 && command[4] == "--sha256" {
         if !exchange_id(command[2]) || !exchange_digest(command[5]) { throw("invalid_evidence_selection") }

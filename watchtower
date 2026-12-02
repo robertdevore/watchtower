@@ -46,6 +46,7 @@ Watchtower commands
   export ID DIRECTORY      Export a verified JPEG and evidence manifest
   evidence-bundle create FILE FRAME [FRAME...] --confirm
   evidence-bundle verify FILE [--sha256 SHA256]
+  evidence-bundle replay FILE FRAME --sha256 SHA256
   evidence-bundle extract FILE FRAME NEW_JPEG --sha256 SHA256
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
   segment-clip CAMERA START SECONDS MP4  Export a contiguous recording segment
@@ -165,9 +166,9 @@ HELP
                 export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
                 bundle_options+=(--allow-fs-write --allow-clock --allow-env-read --allow-net-client)
                 ;;
-            verify) ;;
+            verify|replay) ;;
             extract) bundle_options+=(--allow-fs-write) ;;
-            *) echo 'Use watchtower evidence-bundle create|verify|extract.' >&2; exit 2 ;;
+            *) echo 'Use watchtower evidence-bundle create|verify|replay|extract.' >&2; exit 2 ;;
         esac
         exec "$runtime" run --isolated-imports --untrusted "${bundle_options[@]}" src/evidence_bundle.kujo -- "$@"
         ;;

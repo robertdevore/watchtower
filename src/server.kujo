@@ -9,7 +9,7 @@ from command_center import command_panels, layout_panels, observe_ingest, sample
 from cartographer import property_geometry, property_cameras, property_sensors, property_observations
 from correlation import property_correlation_groups, valid_correlation_group, stamp_correlation_groups, correlate_property_events
 from workflows import workflow_types, workflow_options, workflow_boundary, workflow_window, recording_workflow, recording_calendar
-from motion import compile_motion_cells, measure_motion_cells, motion_observations
+from motion import compile_motion_cells, count_motion_samples, assess_motion_samples, motion_observations, capture_motion_replay
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
 from intelligence import motion_findings, scoped_motion_findings, closed_motion_findings
@@ -943,17 +943,20 @@ func frame(db, req, prepared, worker_media) {
     if !valid_previous { prior = {} }
     mut encoded_cells := row["excluded_cells"]
     if encoded_cells == "" { encoded_cells = to_json(grid_exclusions(masks["analytics"])) }
-    mut observations := []
+    let compared := limits["motion_enabled"] == 1 && valid_previous
+    mut samples := []
     mut new_motion_cells := ""
-    if limits["motion_enabled"] == 1 && valid_previous {
+    if compared {
         mut compiled := {}
         if row["motion_cells"] == "" {
             compiled = configured_motion_cells(configured, parse_json(encoded_cells))
             new_motion_cells = to_json(compiled)
         } else { compiled = parse_json(row["motion_cells"]) }
-        observations = measure_motion_cells(parse_json(row["last_grid"]), normalized["grid"], zones, compiled)
+        samples = count_motion_samples(parse_json(row["last_grid"]), normalized["grid"], zones, compiled)
     }
-    let motion := motion_reducer(zones, motion_observations(observations), zone_field(prior, "motion", {}), now)
+    let observations := assess_motion_samples(zones, samples)
+    let motion_prior := zone_field(prior, "motion", {})
+    let motion := motion_reducer(zones, motion_observations(observations), motion_prior, now)
     let stamp := int_header(req, "x-watchtower-captured-at", 0, 1, 9007199254740991)
     let health := {
         "battery_percent": int_header(req, "x-watchtower-battery", -1, 0, 100),
@@ -1054,12 +1057,12 @@ func frame(db, req, prepared, worker_media) {
         }
         mut clock := "unavailable"
         if stamp>0 { clock = "device_reported" }
-        let compared := row["motion_enabled"] == 1 && valid_previous
-        let facts := {"transformation":"normalized_jpeg/v1","source":row["source"],"input_jpeg_bytes":input_bytes,
+        mut facts := {"transformation":"normalized_jpeg/v1","source":row["source"],"input_jpeg_bytes":input_bytes,
             "width":normalized["width"],"height":normalized["height"],"rotation_degrees":rotation,
             "clock":clock,"object_sample":sample,
             "motion_comparison":compared,"schedule_open":scheduled,"custom_schedule":calendar["custom"],"paused":calendar["paused"],
             "retained_at_capture":recorded == 1,"pre_event_eligible":buffer_mode != ""}
+        if compared && len(samples) == len(zones) { facts["motion_replay"] = capture_motion_replay(zones,samples,motion_prior) }
         save_capture_provenance(db,id,configuration,facts)
     }
     if recorded == 1 { recording_transition(db, row["id"], commit_at, id, "recording_write_recovered", {}) }

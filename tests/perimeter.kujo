@@ -1,6 +1,6 @@
 from src.zone_rules import clean_zones, active_zones, zone_schedule, motion_reducer, retention_window, grid_exclusions, clean_exclusions, retain_event_frame
 from src.presence import scoped_detections, presence_sample, object_signature
-from src.motion import motion_in_zones
+from src.motion import motion_in_zones, compile_motion_cells, count_motion_samples, capture_motion_replay, replay_recorded_motion
 
 let regions := clean_zones([{"name":"Loading area","points":[[0,0],[700,0],[0,720]],"threshold":25,"minimum":0.04,
     "duration_ms":250,"cooldown_ms":1000,"object_classes":["package","forklift"],"equipment_classes":["forklift"],"recording":"motion"}])
@@ -71,4 +71,36 @@ while i<192 {
 }
 assert(len(motion_in_zones(quiet,pixels,regions,[]))==1,"localized motion can qualify")
 assert(len(motion_in_zones(quiet,pixels,regions,grid_exclusions([[0,0,500,500]])))==0,"excluded cells do not contribute to motion")
+mut baseline := []
+mut subject := []
+mut bright := []
+for index in range(192) {
+    baseline = push(baseline,5)
+    bright = push(bright,105)
+    mut sample := 5
+    if index % 16 < 6 { sample = 105 }
+    subject = push(subject,sample)
+}
+let zones := [{"name":"Left","rect":[0,0,500,1000],"threshold":20,"minimum":0.1,"duration_ms":500,"cooldown_ms":1000}]
+let compiled := compile_motion_cells(zones,[0])
+let counts := count_motion_samples(baseline,subject,zones,compiled)
+mut facts := {"motion_comparison":true,"motion_replay":capture_motion_replay(zones,counts,{"Left":{"sample_at":1800,"started_at":1400,"emitted_at":1500}})}
+let provenance := {"configuration":{"detection":{"active_zones":zones}},"capture":facts}
+mut evidence := {"frame":{"id":"frame","camera_id":"camera","received_at":2000},"provenance":provenance}
+let replay := replay_recorded_motion(evidence)
+assert(replay["available"] && replay["measurements"][0]["samples"] == 95, "replay uses only measured cells")
+assert(replay["confirmed_zones"] == ["Left"] && len(replay["motion_events"]) == 0, "replay honors captured cooldown")
+evidence["frame"]["received_at"] = 2500
+let emitted := replay_recorded_motion(evidence)
+assert(emitted["motion_events"][0]["observed_duration_ms"] == 1100, "replay carries duration across samples")
+let exposure_counts := count_motion_samples(baseline,bright,zones,compiled)
+facts["motion_replay"] = capture_motion_replay(zones,exposure_counts,{})
+evidence["provenance"]["capture"] = facts
+let exposure := replay_recorded_motion(evidence)
+assert(exposure["measurements"][0]["exposure_direction"] == "brighter" && len(exposure["confirmed_zones"]) == 0,
+    "exposure qualifies separately from motion")
+evidence["provenance"]["capture"] = {"motion_comparison":true}
+assert(replay_recorded_motion(evidence)["reason"] == "motion_replay_not_recorded", "legacy provenance has no replay inputs")
+evidence["provenance"] = null
+assert(replay_recorded_motion(evidence)["reason"] == "capture_provenance_unavailable", "legacy recording has no provenance")
 print("Perimeter geometry, motion, retention and aggregate presence checks passed")
