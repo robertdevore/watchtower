@@ -266,6 +266,7 @@ let routes := {
     "detectors": ["GET", "/v1/detectors"],
     "maintain": ["POST", "/v1/maintenance"],
     "modules": ["GET", "/v1/modules"],
+    "capabilities": ["GET", "/v1/capabilities"],
     "properties": ["GET", "/v1/properties"],
     "event-correlations": ["GET", "/v1/event-correlations"],
     "property": ["POST", "/v1/properties"]

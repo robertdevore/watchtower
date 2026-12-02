@@ -79,6 +79,18 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
                        response_headers=freshness).startswith(b"\xff\xd8")
         assert freshness["x-watchtower-live-quality"] == "compact"
         assert 0 < int(freshness["x-watchtower-live-remaining-ms"]) <= 4000
+        relayed("/v1/capabilities", 401, admin)
+        relayed("/v1/capabilities", 401, device)
+        relayed("/_relay/v1/capabilities", 404, review["token"])
+        live_caps = relayed("/v1/capabilities", 200, live["token"])
+        review_caps = relayed("/v1/capabilities", 200, review["token"])
+        live_operations = {("GET", path) for path in ("/v1/session", "/v1/capabilities", "/v1/cameras", "/v1/live")}
+        review_operations = live_operations | {
+            ("GET", "/v1/recordings"), ("GET", "/v1/recordings/frame"), ("GET", "/v1/events"), ("POST", "/v1/analyst"),
+        }
+        for advertised, allowed in ((live_caps, live_operations), (review_caps, review_operations)):
+            assert advertised["transport"] == "relay" and advertised["event_stream"] is None
+            assert {(op["method"], op["path"]) for op in advertised["operations"]} == allowed
         profile = relayed("/v1/session", 200, review["token"])
         assert profile["transport"] == "relay" and profile["recordings"] and not profile["exports"]
         live_camera, = relayed("/v1/cameras?brief=1", 200, review["token"])["cameras"]

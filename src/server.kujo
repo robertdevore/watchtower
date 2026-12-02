@@ -2616,7 +2616,7 @@ func maintenance_route(req) {
 
 func modules(db, req) {
     let listener := env("WATCHTOWER_EVENT_STREAM")
-    let stream := type_of(listener) == "string" && regex_match(listener,"^127[.]0[.]0[.]1:[0-9]+$")
+    let stream := event_stream_listener() != null
     return json(200, {"schema": "watchtower.modules/v1", "event_stream": {
         "configured":stream,"listen":listener,"path":"/v1/events/stream","feed":"/v1/events/feed"
     }, "modules": [
@@ -2639,6 +2639,108 @@ func asset(req, path, mime) {
     return headers(response)
 }
 
+func event_stream_listener() {
+    let listener := env("WATCHTOWER_EVENT_STREAM")
+    if type_of(listener) == "string" && regex_match(listener,"^127[.]0[.]0[.]1:[0-9]+$") { return listener }
+    return null
+}
+
+func api_capabilities(db, req, session) {
+    let relay := field(session,"transport","local") == "relay"
+    mut operations := []
+    for route in viewer_api {
+        let permission := route[3]
+        if (!relay || route[4]) && (permission == "" || session[permission] == true) {
+            operations = push(operations,{"method":route[0],"path":route[1]})
+        }
+    }
+    if !relay && session["role"] == "administrator" {
+        for route in administrator_api {
+            operations = push(operations,{"method":route[0],"path":route[1]})
+        }
+    }
+    mut stream := null
+    if !relay && session["recordings"] {
+        let listener := event_stream_listener()
+        if listener != null { stream = {"listen":listener,"path":"/v1/events/stream"} }
+    }
+    return json(200,{"schema":"watchtower.api-capabilities/v1","api":1,"role":session["role"],
+        "transport":field(session,"transport","local"),"operations":operations,"event_stream":stream})
+}
+
+# Viewer entries declare the handler, required role permission and Relay availability.
+let viewer_api := [
+    ["GET", "/v1/session", current_session, "", true],
+    ["GET", "/v1/capabilities", api_capabilities, "", true],
+    ["GET", "/v1/export/frame", export_frame, "exports", false],
+    ["POST", "/v1/export/clip", export_clip, "exports", false],
+    ["GET", "/v1/cameras", cameras, "", true],
+    ["GET", "/v1/live", live, "", true],
+    ["GET", "/v1/recordings", recordings, "recordings", true],
+    ["GET", "/v1/recordings/frame", historical, "recordings", true],
+    ["POST", "/v1/analyst", ask_analyst, "recordings", true],
+    ["GET", "/v1/events", event_list, "recordings", true],
+    ["GET", "/v1/events/feed", event_feed, "recordings", false],
+    ["GET", "/v1/evidence", evidence, "exports", false]
+]
+
+# Administrator entries declare how each handler acquires its database or body.
+let administrator_api := [
+    ["GET", "/v1/viewer-sessions", list_sessions, "read"],
+    ["POST", "/v1/viewer-sessions", manage_sessions, "write"],
+    ["POST", "/v1/pairing", ticket, "write"],
+    ["POST", "/v1/cameras", configuration, "write"],
+    ["GET", "/v1/camera-discovery", discovery_interfaces, "read"],
+    ["POST", "/v1/camera-discovery", camera_discovery, "read"],
+    ["GET", "/v1/camera-adapters", adapters_catalog, "read"],
+    ["GET", "/v1/zones", zone_diagnostics, "read"],
+    ["POST", "/v1/recordings/delete", delete_recording, "write"],
+    ["GET", "/v1/recordings/bookmarks", recording_bookmarks, "read"],
+    ["POST", "/v1/recordings/bookmarks", edit_recording_bookmark, "write"],
+    ["GET", "/v1/recordings/context", timeline_context, "read"],
+    ["POST", "/v1/events/ack", acknowledge, "write"],
+    ["POST", "/v1/events/retention", set_event_retention, "write"],
+    ["POST", "/v1/evidence", protect, "write"],
+    ["GET", "/v1/alerts/count", count_alerts, "read"],
+    ["GET", "/v1/alerts/webhook-feed", alert_webhook_feed, "read"],
+    ["GET", "/v1/alerts", list_alerts, "read"],
+    ["POST", "/v1/alerts", update_alert, "write"],
+    ["GET", "/v1/alert-rules", list_alert_rules, "read"],
+    ["POST", "/v1/alert-rules", update_alert_rule, "write"],
+    ["GET", "/v1/alert-windows", list_alert_windows, "read"],
+    ["POST", "/v1/alert-windows", update_alert_window, "write"],
+    ["GET", "/v1/command", command_snapshot, "read"],
+    ["GET", "/v1/command/history", command_history, "read"],
+    ["GET", "/v1/command/layouts", command_layouts, "read"],
+    ["POST", "/v1/command/layouts", save_command_layout, "write"],
+    ["GET", "/v1/command/evidence", command_evidence, "read"],
+    ["GET", "/v1/diagnostics", diagnostics, "read"],
+    ["GET", "/v1/diagnostic-receipt", diagnostic_receipt, "read"],
+    ["GET", "/v1/detectors", detector_status, "read"],
+    ["POST", "/v1/storage", storage, "write"],
+    ["GET", "/v1/properties/floor-plan", get_floor_plan, "read"],
+    ["GET", "/v1/properties", properties, "read"],
+    ["POST", "/v1/properties", save_property, "write"],
+    ["GET", "/v1/event-correlations", property_correlations, "read"],
+    ["GET", "/v1/intelligence", briefing, "read"],
+    ["GET", "/v1/motion-baselines", motion_baselines, "read"],
+    ["POST", "/v1/motion-baselines", update_motion_baseline, "write"],
+    ["POST", "/v1/reports", generate_report, "read"],
+    ["GET", "/v1/report-schedules", report_schedules, "read"],
+    ["POST", "/v1/report-schedules", save_report_schedule, "write"],
+    ["GET", "/v1/report-runs", list_report_runs, "read"],
+    ["POST", "/v1/report-runs", get_report_run, "read"],
+    ["POST", "/v1/report-maintenance", run_due_reports, "read"],
+    ["GET", "/v1/workflows", list_workflows, "read"],
+    ["POST", "/v1/workflows", save_workflow, "write"],
+    ["GET", "/v1/workflow-runs", workflow_history, "read"],
+    ["POST", "/v1/workflow-maintenance", run_due_workflows, "write"],
+    ["POST", "/v1/backup-workflow-maintenance", run_due_backup, "read"],
+    ["GET", "/v1/modules", modules, "read"],
+    ["POST", "/v1/properties/floor-plan", save_floor_plan, "floor_plan"],
+    ["POST", "/v1/maintenance", maintenance_route, "direct"]
+]
+
 mut server := http_listen("127.0.0.1", port)
 server = server.route("GET", "/", func(req) { return asset(req, "ui/index.html", "text/html; charset=utf-8") })
 server = server.route("GET", "/app.js", func(req) { return asset(req, "ui/app.js", "text/javascript; charset=utf-8") })
@@ -2656,75 +2758,21 @@ server = server.route("POST", "/v1/device/status", func(req) { return connected(
 server = server.route("POST", "/_capture/prepare", gateway_prepare)
 server = server.route("POST", "/_capture/commit", gateway_commit)
 server = server.route_upload("POST", "/v1/device/frame", root + "/spool", max_frame, approve_upload, accept_frame)
-server = server.route("GET", "/_relay/v1/session", scoped_viewer_route(current_session, "", true))
-server = server.route("GET", "/_relay/v1/cameras", scoped_viewer_route(cameras, "", true))
-server = server.route("GET", "/_relay/v1/live", scoped_viewer_route(live, "", true))
-server = server.route("GET", "/_relay/v1/recordings", scoped_viewer_route(recordings, "recordings", true))
-server = server.route("GET", "/_relay/v1/recordings/frame", scoped_viewer_route(historical, "recordings", true))
-server = server.route("GET", "/_relay/v1/events", scoped_viewer_route(event_list, "recordings", true))
-server = server.route("POST", "/_relay/v1/analyst", scoped_viewer_route(ask_analyst, "recordings", true))
-server = server.route("GET", "/v1/session", viewer_route(current_session, ""))
-server = server.route("GET", "/v1/viewer-sessions", admin_route(list_sessions, false))
-server = server.route("POST", "/v1/viewer-sessions", admin_route(manage_sessions, true))
-server = server.route("GET", "/v1/export/frame", viewer_route(export_frame, "exports"))
-server = server.route("POST", "/v1/export/clip", viewer_route(export_clip, "exports"))
-server = server.route("POST", "/v1/pairing", admin_route(ticket, true))
-server = server.route("GET", "/v1/cameras", viewer_route(cameras, ""))
-server = server.route("POST", "/v1/cameras", admin_route(configuration, true))
-server = server.route("GET", "/v1/camera-discovery", admin_route(discovery_interfaces, false))
-server = server.route("POST", "/v1/camera-discovery", admin_route(camera_discovery, false))
-server = server.route("GET", "/v1/camera-adapters", admin_route(adapters_catalog, false))
-server = server.route("GET", "/v1/zones", admin_route(zone_diagnostics, false))
-server = server.route("GET", "/v1/live", viewer_route(live, ""))
-server = server.route("GET", "/v1/recordings", viewer_route(recordings, "recordings"))
-server = server.route("GET", "/v1/recordings/frame", viewer_route(historical, "recordings"))
-server = server.route("POST", "/v1/recordings/delete", admin_route(delete_recording, true))
-server = server.route("GET", "/v1/recordings/bookmarks", admin_route(recording_bookmarks, false))
-server = server.route("POST", "/v1/recordings/bookmarks", admin_route(edit_recording_bookmark, true))
-server = server.route("POST", "/v1/analyst", viewer_route(ask_analyst, "recordings"))
-server = server.route("GET", "/v1/events", viewer_route(event_list, "recordings"))
-server = server.route("GET", "/v1/recordings/context", admin_route(timeline_context, false))
-server = server.route("GET", "/v1/events/feed", viewer_route(event_feed, "recordings"))
-server = server.route("POST", "/v1/events/ack", admin_route(acknowledge, true))
-server = server.route("POST", "/v1/events/retention", admin_route(set_event_retention, true))
-server = server.route("GET", "/v1/evidence", viewer_route(evidence, "exports"))
-server = server.route("POST", "/v1/evidence", admin_route(protect, true))
-server = server.route("GET", "/v1/alerts/count", admin_route(count_alerts, false))
-server = server.route("GET", "/v1/alerts/webhook-feed", admin_route(alert_webhook_feed, false))
-server = server.route("GET", "/v1/alerts", admin_route(list_alerts, false))
-server = server.route("POST", "/v1/alerts", admin_route(update_alert, true))
-server = server.route("GET", "/v1/alert-rules", admin_route(list_alert_rules, false))
-server = server.route("POST", "/v1/alert-rules", admin_route(update_alert_rule, true))
-server = server.route("GET", "/v1/alert-windows", admin_route(list_alert_windows, false))
-server = server.route("POST", "/v1/alert-windows", admin_route(update_alert_window, true))
-server = server.route("GET", "/v1/command", admin_route(command_snapshot, false))
-server = server.route("GET", "/v1/command/history", admin_route(command_history, false))
-server = server.route("GET", "/v1/command/layouts", admin_route(command_layouts, false))
-server = server.route("POST", "/v1/command/layouts", admin_route(save_command_layout, true))
-server = server.route("GET", "/v1/command/evidence", admin_route(command_evidence, false))
-server = server.route("GET", "/v1/diagnostics", admin_route(diagnostics, false))
-server = server.route("GET", "/v1/diagnostic-receipt", admin_route(diagnostic_receipt, false))
-server = server.route("GET", "/v1/detectors", admin_route(detector_status, false))
-server = server.route("POST", "/v1/storage", admin_route(storage, true))
-server = server.route("GET", "/v1/properties/floor-plan", admin_route(get_floor_plan, false))
-server = server.route_upload("POST", "/v1/properties/floor-plan", root + "/spool", max_frame, floor_plan_preflight, admin_route(save_floor_plan, true))
-server = server.route("GET", "/v1/properties", admin_route(properties, false))
-server = server.route("POST", "/v1/properties", admin_route(save_property, true))
-server = server.route("GET", "/v1/event-correlations", admin_route(property_correlations, false))
-server = server.route("GET", "/v1/intelligence", admin_route(briefing, false))
-server = server.route("GET", "/v1/motion-baselines", admin_route(motion_baselines, false))
-server = server.route("POST", "/v1/motion-baselines", admin_route(update_motion_baseline, true))
-server = server.route("POST", "/v1/reports", admin_route(generate_report, false))
-server = server.route("GET", "/v1/report-schedules", admin_route(report_schedules, false))
-server = server.route("POST", "/v1/report-schedules", admin_route(save_report_schedule, true))
-server = server.route("GET", "/v1/report-runs", admin_route(list_report_runs, false))
-server = server.route("POST", "/v1/report-runs", admin_route(get_report_run, false))
-server = server.route("POST", "/v1/report-maintenance", admin_route(run_due_reports, false))
-server = server.route("GET", "/v1/workflows", admin_route(list_workflows, false))
-server = server.route("POST", "/v1/workflows", admin_route(save_workflow, true))
-server = server.route("GET", "/v1/workflow-runs", admin_route(workflow_history, false))
-server = server.route("POST", "/v1/workflow-maintenance", admin_route(run_due_workflows, true))
-server = server.route("POST", "/v1/backup-workflow-maintenance", admin_route(run_due_backup, false))
-server = server.route("POST", "/v1/maintenance", maintenance_route)
-server = server.route("GET", "/v1/modules", admin_route(modules, false))
+for route in viewer_api {
+    server = server.route(route[0],route[1],viewer_route(route[2],route[3]))
+    if route[4] {
+        server = server.route(route[0],"/_relay" + route[1],scoped_viewer_route(route[2],route[3],true))
+    }
+}
+for route in administrator_api {
+    let handler := route[2]
+    let operation := route[3]
+    if operation == "floor_plan" {
+        server = server.route_upload(route[0],route[1],root + "/spool",max_frame,floor_plan_preflight,admin_route(handler,true))
+    } else if operation == "direct" {
+        server = server.route(route[0],route[1],handler)
+    } else {
+        server = server.route(route[0],route[1],admin_route(handler,operation == "write"))
+    }
+}
 server.listen()

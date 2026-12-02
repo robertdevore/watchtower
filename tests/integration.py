@@ -939,6 +939,20 @@ def run(service, root, core, gateway, env, black, motion):
         raise AssertionError("Service did not become ready")
 
     # Transport, authorization, enrollment and one-use tickets.
+    request("/v1/capabilities", 401)
+    request("/v1/capabilities", 404, key=admin, lan=True)
+    capabilities = request("/v1/capabilities", 200, key=admin)
+    assert capabilities["schema"] == "watchtower.api-capabilities/v1" and capabilities["api"] == 1
+    assert capabilities["role"] == "administrator" and capabilities["transport"] == "local"
+    assert capabilities["event_stream"] == {"listen": env["WATCHTOWER_EVENT_STREAM"], "path": "/v1/events/stream"}
+    operations = {(op["method"], op["path"]) for op in capabilities["operations"]}
+    assert len(operations) == len(capabilities["operations"])
+    assert {("POST", "/v1/pairing"), ("POST", "/v1/properties/floor-plan"), ("POST", "/v1/maintenance"),
+            ("GET", "/v1/capabilities"), ("GET", "/v1/diagnostics")} <= operations
+    assert not any(path.startswith("/v1/device/") or path.startswith("/_") for method, path in operations)
+    cli_capabilities = command("./watchtower", "capabilities", env=env, capture_output=True, text=True)
+    assert json.loads(cli_capabilities.stdout) == capabilities
+
     request("/v1/cameras", 401)
     request("/v1/camera-discovery", 401)
     request("/v1/camera-adapters", 401)
@@ -1170,6 +1184,20 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/session", 401, key=key)
     review = viewer("Review operator", "review", [camera])
     export = viewer("Evidence operator", "export", [camera])
+    request("/v1/capabilities", 401, key=key)
+    live_operations = {("GET", path) for path in ("/v1/session", "/v1/capabilities", "/v1/cameras", "/v1/live")}
+    review_operations = live_operations | {
+        ("GET", "/v1/recordings"), ("GET", "/v1/recordings/frame"), ("GET", "/v1/events"),
+        ("GET", "/v1/events/feed"), ("POST", "/v1/analyst"),
+    }
+    export_operations = review_operations | {("GET", "/v1/export/frame"), ("POST", "/v1/export/clip"), ("GET", "/v1/evidence")}
+    for role, credential, expected in (("live", live, live_operations), ("review", review, review_operations),
+                                       ("export", export, export_operations)):
+        granted = request("/v1/capabilities", 200, key=credential["token"])
+        assert granted["role"] == role and granted["transport"] == "local"
+        assert {(op["method"], op["path"]) for op in granted["operations"]} == expected
+        assert granted["event_stream"] == (None if role == "live" else capabilities["event_stream"])
+        assert set(granted) == {"schema", "api", "role", "transport", "operations", "event_stream"}
     def check_history_browser():
         if env.get("WATCHTOWER_PLAYWRIGHT"):
             command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=review["token"],

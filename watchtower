@@ -53,6 +53,7 @@ Watchtower commands
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
   segment-clip CAMERA START SECONDS MP4  Export a contiguous recording segment
   status | doctor          Read service diagnostics
+  capabilities             List available administrator API operations
   diagnostic-receipt       Print shareable aggregate station diagnostics
   command                  Read Command Center status
   command-layouts | command-layout JSON  Inspect or save Command Center layouts

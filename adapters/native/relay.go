@@ -106,7 +106,7 @@ func relayPath(path, method string) (upstreamPath string, maxBody int64, allowed
 		switch path {
 		case "/", "/app.css", "/app.js", "/cartographer.js", "/command-center.js", "/review.js", "/perimeter.js":
 			return path, 0, true
-		case "/v1/session", "/v1/cameras", "/v1/live", "/v1/recordings", "/v1/recordings/frame", "/v1/events":
+		case "/v1/session", "/v1/capabilities", "/v1/cameras", "/v1/live", "/v1/recordings", "/v1/recordings/frame", "/v1/events":
 			return "/_relay" + path, 0, true
 		}
 	}
