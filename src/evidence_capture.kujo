@@ -1,0 +1,42 @@
+export func install_capture_provenance(db) {
+    db_begin_immediate(db)
+    db_execute(db,"CREATE TABLE IF NOT EXISTS capture_profiles (id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64), configuration TEXT NOT NULL CHECK(length(configuration) BETWEEN 2 AND 65536))",[])
+    db_execute(db,"CREATE TABLE IF NOT EXISTS frame_capture (frame_id TEXT PRIMARY KEY NOT NULL REFERENCES frames(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES capture_profiles(id), facts TEXT NOT NULL CHECK(length(facts) BETWEEN 2 AND 4096))",[])
+    db_execute(db,"CREATE INDEX IF NOT EXISTS frame_capture_profile ON frame_capture(profile_id)",[])
+    db_execute(db,"PRAGMA user_version=21",[])
+    db_commit(db)
+}
+
+export func save_capture_provenance(db, frame_id, configuration, facts) {
+    let text := to_json(configuration)
+    let profile := sha256(text)
+    db_execute(db,"INSERT OR IGNORE INTO capture_profiles(id,configuration) VALUES (?,?)",[profile,text])
+    db_execute(db,"INSERT INTO frame_capture(frame_id,profile_id,facts) VALUES (?,?,?)",[frame_id,profile,to_json(facts)])
+}
+
+export func prune_capture_profiles(db) {
+    db_execute(db,"DELETE FROM capture_profiles WHERE NOT EXISTS (SELECT 1 FROM frame_capture f WHERE f.profile_id=capture_profiles.id)",[])
+}
+
+export func evidence_capture(db, frame_id) {
+    let rows := db_query(db,"SELECT p.id,p.configuration,f.facts FROM frame_capture f JOIN capture_profiles p ON p.id=f.profile_id WHERE f.frame_id=?",[frame_id])
+    if len(rows) == 0 { return null }
+    let row := rows[0]
+    return {"schema":"watchtower.capture-provenance/v1","configuration_sha256":row["id"],
+        "configuration":parse_json(row["configuration"]),"capture":parse_json(row["facts"])}
+}
+
+export func evidence_events(db, frame) {
+    return db_query(db,"SELECT id,time,kind FROM events WHERE frame_id=? AND camera_id=? ORDER BY time,id LIMIT 50",
+        [frame["id"],frame["camera_id"]])
+}
+
+export func evidence_exports(db, frame) {
+    let id := frame["id"]
+    let jpeg := "jpeg_export_prepared:" + id
+    return db_query(db,
+        "SELECT time,CASE WHEN action=? THEN 'normalized_jpeg' ELSE 'mp4_clip_endpoint' END AS kind, " +
+        "CASE WHEN action=? THEN ? ELSE substr(action,15,64) END AS sha256 FROM audit WHERE camera_id=? AND " +
+        "(action=? OR (length(action)=124 AND substr(action,1,14)='clip_exported:' AND (substr(action,-45,22)=? OR substr(action,-22)=?))) " +
+        "ORDER BY time DESC,id DESC LIMIT 50",[jpeg,jpeg,frame["digest"],frame["camera_id"],jpeg,id,id])
+}

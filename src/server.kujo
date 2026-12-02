@@ -13,6 +13,7 @@ from motion import compile_motion_cells, measure_motion_cells, motion_observatio
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
 from intelligence import motion_findings, scoped_motion_findings, closed_motion_findings
+from evidence_capture import install_capture_provenance, save_capture_provenance, prune_capture_profiles, evidence_capture, evidence_events, evidence_exports
 from motion_baseline import motion_hour, observe_motion_baselines, finalize_motion_baselines, motion_baseline_policy, motion_baseline_status, set_motion_baseline, clear_camera_motion_baselines
 
 let root := env("WATCHTOWER_DATA")
@@ -55,7 +56,7 @@ let max_frame := 1048576
 let segment_key := "coalesce(segment_started_at,received_at/30000*30000)"
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 20 { throw("station data requires a newer Watchtower release") }
+if storage_version > 21 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -106,6 +107,7 @@ if storage_version < 20 {
     db_execute(setup_db, "CREATE INDEX IF NOT EXISTS recording_segments ON frames(camera_id," + segment_key + ",segment_seconds,received_at) WHERE recorded=1", [])
     db_execute(setup_db, "PRAGMA user_version=20", [])
 }
+if storage_version < 21 { install_capture_provenance(setup_db) }
 db_execute(setup_db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE manual_started_at<>0 OR manual_until<>0", [])
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}',motion_cells='' WHERE zone_state<>'{}' OR motion_cells<>''", [])
 let unfinished_backup := db_query(setup_db, "SELECT r.id FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id WHERE r.status='running' AND w.kind='backup' ORDER BY r.started_at DESC,r.id LIMIT 1", [])
@@ -885,7 +887,7 @@ func prepare_worker_media(document) {
 }
 
 func frame(db, req, prepared, worker_media) {
-    let row := device_record(db,req,"cameras.*",true)
+    let row := device_record(db,req,"cameras.*,cameras.retention_hours AS camera_retention_override,settings.retention_hours AS station_retention_hours",true)
     let commit_at := current_timestamp()
     let reused := prepared != null && field(prepared,"reused_plan",false) == true
     mut now := commit_at
@@ -1029,6 +1031,37 @@ func frame(db, req, prepared, worker_media) {
     let segment_start := anchor + to_int(floor((now-anchor)/(segment_duration*1.0)))*segment_duration
     db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode,segment_started_at,segment_seconds) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         [id, row["id"], now, stamp, digest, jpg_size, recorded, to_json(masks["pixels"]), buffer_mode,segment_start,row["segment_seconds"]])
+    if recorded == 1 || buffer_mode != "" {
+        mut model := null
+        if selected_detector != null {
+            mut os_version := null
+            if detector_hardware != null { os_version = field(detector_hardware,"os_version",null) }
+            model = {"id":selected_detector["id"],"version":selected_detector["version"],"runtime_os_version":os_version}
+        }
+        mut sample := "disabled"
+        if row["object_enabled"] == 1 {
+            sample = "not_sampled"
+            if selected_detector == null { sample = "unavailable" }
+            if scan { sample = inference["state"] }
+        }
+        let configuration := {
+            "recording":{"mode":mode,"segment_seconds":row["segment_seconds"],"schedule_start_utc":row["schedule_start"],"schedule_end_utc":row["schedule_end"],
+                "manual_from":row["manual_started_at"],"manual_until":row["manual_until"],
+                "camera_retention_hours":row["camera_retention_override"],"station_retention_hours":row["station_retention_hours"]},
+            "detection":{"motion_enabled":row["motion_enabled"] == 1,"active_zones":zones,"object_enabled":row["object_enabled"] == 1,
+                "model_selection":row["object_model"],"model":model,"interval_ms":row["object_interval_ms"],"confidence_percent":row["object_confidence_percent"]},
+            "privacy":{"pixel_masks":masks["pixels"],"analytics_exclusions":masks["analytics"]}
+        }
+        mut clock := "unavailable"
+        if stamp>0 { clock = "device_reported" }
+        let compared := row["motion_enabled"] == 1 && valid_previous
+        let facts := {"transformation":"normalized_jpeg/v1","source":row["source"],"input_jpeg_bytes":input_bytes,
+            "width":normalized["width"],"height":normalized["height"],"rotation_degrees":rotation,
+            "clock":clock,"object_sample":sample,
+            "motion_comparison":compared,"schedule_open":scheduled,"custom_schedule":calendar["custom"],"paused":calendar["paused"],
+            "retained_at_capture":recorded == 1,"pre_event_eligible":buffer_mode != ""}
+        save_capture_provenance(db,id,configuration,facts)
+    }
     if recorded == 1 { recording_transition(db, row["id"], commit_at, id, "recording_write_recovered", {}) }
     observe_alert_health(db, row["id"], health, now)
     db_execute(db, "UPDATE alerts SET resolved_at=max(?,last_seen),resolution='write_recovered' WHERE resolved_at IS NULL AND group_key='write' AND rule_id IN (SELECT id FROM alert_rules WHERE kind IN ('storage','recording_failure')) AND (camera_id IS NULL OR (?=1 AND camera_id=?))", [now, recorded, row["id"]])
@@ -1095,7 +1128,7 @@ func gateway_commit(req) {
     },req,true)
 }
 
-func jpeg(id, digest, received_at) {
+func jpeg(id, digest, received_at, export_db, export_camera) {
     if !media_online() { return problem(503, "media_volume_unavailable") }
     let path := root + "/media/" + id + ".jpg"
     if !file_exists(path) { return problem(404, "footage_unavailable") }
@@ -1107,6 +1140,7 @@ func jpeg(id, digest, received_at) {
         if remaining <= 0 { return problem(404, "frame_stale") }
         metadata["X-Watchtower-Live-Remaining-Ms"] = to_string(remaining)
     }
+    if export_db != null { audit(export_db,export_camera,"jpeg_export_prepared:" + id) }
     return headers(set_headers(http_response(200, data), metadata))
 }
 
@@ -1115,7 +1149,7 @@ func live(db, req, session) {
     if !valid_id(id) { return problem(400, "invalid_camera") }
     let row := one(db, "SELECT f.id,f.digest,f.received_at FROM cameras c JOIN frames f ON f.id=c.last_frame WHERE c.id=? AND c.state='active' AND c.last_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.session_id=? AND v.camera_id=c.id))", [id, current_timestamp() - 4000, session["id"], session["id"]])
     if row == null { return problem(404, "frame_stale") }
-    return jpeg(row["id"], row["digest"], row["received_at"])
+    return jpeg(row["id"], row["digest"], row["received_at"],null,null)
 }
 
 func page(req) {
@@ -1212,7 +1246,7 @@ func historical(db, req, session) {
     if !valid_id(id) { return problem(404, "recording_unavailable") }
     let frame := viewer_frame(db, id, session["id"])
     if frame == null { return problem(404, "recording_unavailable") }
-    return jpeg(id, frame["digest"], null)
+    return jpeg(id, frame["digest"], null,null,null)
 }
 
 func event_list(db, req, session) {
@@ -1432,7 +1466,21 @@ func evidence(db, req, session) {
     if !media_online() { return problem(503, "media_volume_unavailable") }
     if !file_exists(root + "/media/" + id + ".jpg") { return problem(410, "evidence_file_missing") }
     let file := sha256_file_beneath(root + "/media", id + ".jpg", max_frame)
-    return json(200, {"schema": "watchtower.evidence/v1", "kind": "normalized_jpeg", "frame": frame, "verified": (file["sha256"] == frame["digest"] && file["bytes"] == frame["bytes"])})
+    mut result := {"schema": "watchtower.evidence/v1", "kind": "normalized_jpeg", "frame": frame,
+        "verified": (file["sha256"] == frame["digest"] && file["bytes"] == frame["bytes"]),"events":evidence_events(db,frame)}
+    if session["id"] == "" {
+        result["provenance"] = evidence_capture(db,id)
+        result["exports"] = evidence_exports(db,frame)
+    }
+    return json(200,result)
+}
+
+func export_frame(db, req, session) {
+    let id := field(req["query"],"id","")
+    if !valid_id(id) { return problem(404,"recording_unavailable") }
+    let frame := viewer_frame(db,id,session["id"])
+    if frame == null { return problem(404,"recording_unavailable") }
+    return jpeg(id,frame["digest"],null,db,frame["camera_id"])
 }
 
 func protect(db, req) {
@@ -1731,8 +1779,8 @@ func command_evidence(db, req) {
     if !valid_id(id) { return problem(400, "invalid_frame") }
     let row := one(db, "SELECT f.id,f.camera_id,f.captured_at,f.received_at,f.bytes,f.digest,f.protected,c.name AS camera_name FROM frames f JOIN cameras c ON c.id=f.camera_id WHERE f.id=? AND f.recorded=1", [id])
     if row == null { return problem(404, "recording_unavailable") }
-    let events := db_query(db, "SELECT id,time,kind FROM events WHERE frame_id=? ORDER BY time,id LIMIT 50", [id])
-    return json(200, {"schema": "watchtower.evidence-lineage/v1", "normalized_jpeg": row, "events": events, "source": "Watchtower recording index and explicit event references"})
+    return json(200, {"schema": "watchtower.evidence-lineage/v1", "normalized_jpeg": row, "events":evidence_events(db,row),
+        "provenance":evidence_capture(db,id),"exports":evidence_exports(db,row),"source": "Watchtower recording index and explicit event references"})
 }
 
 func detector_status(db, req) {
@@ -2528,6 +2576,7 @@ func maintain(db, req) {
     db_execute(db, "DELETE FROM viewer_sessions WHERE expires_at<=?", [now])
     sample_command(db, now, stored_bytes(db), limits["quota_bytes"])
     prune_recording_meter(db, now)
+    prune_capture_profiles(db)
     let detail := to_json({"newly_stale_cameras": newly_stale, "within_quota": within})
     db_execute(db, "INSERT INTO automation VALUES('maintenance',?,1,?) ON CONFLICT(job) DO UPDATE SET last_run=excluded.last_run,runs=runs+1,detail=excluded.detail", [now, detail])
     return json(200, {"newly_stale_cameras": newly_stale, "within_quota": within})
@@ -2597,7 +2646,7 @@ server = server.route("POST", "/_relay/v1/analyst", scoped_viewer_route(ask_anal
 server = server.route("GET", "/v1/session", viewer_route(current_session, ""))
 server = server.route("GET", "/v1/viewer-sessions", admin_route(list_sessions, false))
 server = server.route("POST", "/v1/viewer-sessions", admin_route(manage_sessions, true))
-server = server.route("GET", "/v1/export/frame", viewer_route(historical, "exports"))
+server = server.route("GET", "/v1/export/frame", viewer_route(export_frame, "exports"))
 server = server.route("POST", "/v1/export/clip", viewer_route(export_clip, "exports"))
 server = server.route("POST", "/v1/pairing", admin_route(ticket, true))
 server = server.route("GET", "/v1/cameras", viewer_route(cameras, ""))

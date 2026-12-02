@@ -166,7 +166,9 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (20,)
+        assert database.execute("PRAGMA user_version").fetchone() == (21,)
+        assert database.execute("SELECT count(*) FROM frame_capture WHERE frame_id=?", (evidence["id"],)).fetchone() == (1,)
+        assert database.execute("SELECT count(*) FROM capture_profiles p WHERE NOT EXISTS (SELECT 1 FROM frame_capture f WHERE f.profile_id=p.id)").fetchone() == (0,)
         assert database.execute("SELECT segment_seconds FROM frames WHERE id=?", (evidence["segment_frame"],)).fetchone() == (12,)
         assert database.execute("SELECT sum(bytes) FROM recorded_minute").fetchone()[0] >= 65536
         assert database.execute("SELECT label FROM recording_bookmarks WHERE frame_id=?", (evidence["id"],)).fetchone() == ("Enrollment review",)
@@ -218,6 +220,8 @@ os._exit(0)
             DROP INDEX cameras_retention_override;
             ALTER TABLE cameras DROP COLUMN retention_hours;
             DROP TABLE event_recording_retention;
+            DROP TABLE frame_capture;
+            DROP TABLE capture_profiles;
             PRAGMA user_version=12;
         """)
     restored_env = dict(env, WATCHTOWER_DATA=str(restored))
@@ -272,7 +276,8 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (20,)
+            assert database.execute("PRAGMA user_version").fetchone() == (21,)
+            assert database.execute("SELECT count(*) FROM frame_capture").fetchone() == (0,)
             assert database.execute("SELECT count(*) FROM recorded_minute").fetchone() == (0,)
             assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
@@ -295,6 +300,11 @@ os._exit(0)
                     assert response.read() == evidence["bytes"]
                 else:
                     assert json.load(response)["state"] == "active"
+        legacy_evidence = urllib.request.Request(base + "/v1/evidence?id=" + evidence["id"],
+                                                 headers={"Authorization": "Bearer " + new_admin})
+        with urllib.request.urlopen(legacy_evidence, timeout=4) as response:
+            metadata = json.load(response)
+        assert metadata["verified"] and metadata["provenance"] is None
         verify_camera_retention(base, restored, new_admin, evidence["bytes"], restored_env)
         verify_interrupted_segment(base, restored, new_admin, evidence["bytes"], restored_env)
     finally:
@@ -526,9 +536,19 @@ def verify_backup_rejects_live_camera_state(backup, env, frame_id):
                 assert result.returncode != 0 and "failed validation" in result.stderr, (column, operation, result)
             assert not destination.exists()
         database.write_bytes(clean_database)
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("UPDATE capture_profiles SET configuration='{}' WHERE id=(SELECT profile_id FROM frame_capture WHERE frame_id=?)", (frame_id,))
+            assert connection.total_changes == 1
+        update_manifest()
+        failed = subprocess.run(["./watchtower", "backup", "verify", str(altered)], cwd=ROOT, env=env,
+                                capture_output=True, text=True, timeout=15)
+        assert failed.returncode != 0 and "failed validation" in failed.stderr
+        database.write_bytes(clean_database)
         # Older backup schemas did not include the upload receipt column.
         with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute("ALTER TABLE cameras DROP COLUMN last_upload")
+            connection.execute("DROP TABLE frame_capture")
+            connection.execute("DROP TABLE capture_profiles")
             connection.execute("PRAGMA user_version=13")
         update_manifest()
         legacy = command("./watchtower", "backup", "verify", str(altered), env=env, capture_output=True, text=True)
@@ -896,6 +916,19 @@ def run(service, root, core, gateway, env, black, motion):
     manifest = request("/v1/evidence?id=" + frame, 200, key=admin)
     assert manifest["verified"]
     assert manifest["frame"]["digest"] == hashlib.sha256(stored).hexdigest()
+    assert [item["id"] for item in manifest["events"]] == [events[0]["id"]]
+    provenance = manifest["provenance"]
+    assert provenance["schema"] == "watchtower.capture-provenance/v1"
+    assert provenance["configuration"]["recording"]["mode"] == "motion"
+    assert provenance["configuration"]["recording"]["camera_retention_hours"] == 72
+    assert provenance["configuration"]["detection"]["active_zones"][0]["threshold"] == 25
+    assert provenance["configuration"]["privacy"]["pixel_masks"] == []
+    assert provenance["capture"]["clock"] == "device_reported" and provenance["capture"]["object_sample"] == "disabled"
+    assert provenance["capture"]["retained_at_capture"] and provenance["capture"]["motion_comparison"]
+    prior = request("/v1/evidence?id=" + blacks["id"], 200, key=admin)["provenance"]
+    assert prior["configuration_sha256"] == provenance["configuration_sha256"]
+    assert prior["capture"]["pre_event_eligible"] and not prior["capture"]["retained_at_capture"]
+    assert not manifest["exports"]
     request("/v1/evidence", 200, {"id": frame, "protected": 1}, admin)
     assert request("/v1/evidence?id=" + frame, 200, key=admin)["frame"]["protected"] == 1
 
@@ -906,6 +939,11 @@ def run(service, root, core, gateway, env, black, motion):
     masked = request("/v1/recordings/frame?id=" + redacted["id"], 200, key=admin)
     previous = request("/v1/recordings/frame?id=" + blacks["id"], 200, key=admin)
     assert masked == previous and masked != stored
+    masked_capture = request("/v1/evidence?id=" + redacted["id"], 200, key=admin)["provenance"]
+    assert masked_capture["configuration"]["recording"]["mode"] == "continuous"
+    assert masked_capture["configuration"]["privacy"]["pixel_masks"] == [[0, 0, 1000, 1000]]
+    assert masked_capture["configuration_sha256"] != provenance["configuration_sha256"]
+    assert request("/v1/evidence?id=" + frame, 200, key=admin)["provenance"] == provenance
 
     def viewer(label, role, cameras):
         return request("/v1/viewer-sessions", 201, {
@@ -923,6 +961,10 @@ def run(service, root, core, gateway, env, black, motion):
     exports.mkdir(mode=0o700)
     exported = command("./watchtower", "export", frame, str(exports), env=env, capture_output=True, text=True)
     assert json.loads(exported.stdout)["verified"] and (exports / (frame + ".jpg")).read_bytes() == stored
+    assert json.loads((exports / (frame + ".json")).read_text())["provenance"] == provenance
+    lineage = request("/v1/command/evidence?id=" + frame, 200, key=admin)
+    assert lineage["provenance"] == provenance
+    assert lineage["exports"][0]["kind"] == "normalized_jpeg" and lineage["exports"][0]["sha256"] == manifest["frame"]["digest"]
     clip = exports / "clip.mp4"
     start_at = str(recordings[-1]["received_at"])
     end_at = str(recordings[0]["received_at"] + 1)
@@ -958,6 +1000,8 @@ def run(service, root, core, gateway, env, black, motion):
     assert clip_headers["x-watchtower-clip-sha256"] == clip_digest
     assert clip_headers["x-watchtower-clip-frames"] == str(len(recordings)) and web_clip[4:8] == b"ftyp"
     assert clip_headers["content-disposition"] == "attachment; filename=watchtower-clip.mp4"
+    export_history = request("/v1/command/evidence?id=" + clip_selection["first_frame"], 200, key=admin)["exports"]
+    assert any(item["kind"] == "mp4_clip_endpoint" and item["sha256"] == clip_digest for item in export_history)
     with sqlite3.connect(root / "state.sqlite") as database:
         audit_action = f"clip_exported:{clip_digest}:{clip_selection['first_frame']}:{clip_selection['last_frame']}"
         assert database.execute("SELECT camera_id FROM audit WHERE action=?", (audit_action,)).fetchone() == (camera,)
@@ -1067,7 +1111,9 @@ def run(service, root, core, gateway, env, black, motion):
     assert listed_motion["frame_id"] == frame and listed_motion["retention_hours"] is None
     request("/v1/evidence?id=" + frame, 403, key=review["token"])
     request("/v1/export/frame?id=" + frame, 403, key=review["token"])
-    assert request("/v1/evidence?id=" + frame, 200, key=export["token"])["verified"]
+    scoped_manifest = request("/v1/evidence?id=" + frame, 200, key=export["token"])
+    assert scoped_manifest["verified"] and scoped_manifest["events"]
+    assert "provenance" not in scoped_manifest and "exports" not in scoped_manifest
     assert request("/v1/export/frame?id=" + frame, 200, key=export["token"]) == stored
     renewed = request("/v1/viewer-sessions", 200, {"action": "rotate", "id": export["id"]}, admin)
     assert renewed["expires_at"] == export["expires_at"]

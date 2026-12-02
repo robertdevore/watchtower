@@ -22,6 +22,7 @@ acceptance_criteria:
   - "The administrator Timeline shows alert history and saved elevated-motion comparisons for the selected camera, date range and zone. Current-hour inferences are provisional and recording citations open their exact retained JPEG."
   - "Local Timeline users with export permission select exact start and end frames and download a checksum-verified H.264 derivative. Clip export preserves camera scope, rejects recording gaps, and is unavailable through Relay."
   - "Timeline moves through older and newer recording and event results under the same filters. Cursors preserve camera authorization and enumerate records with equal receipt times without skipping results."
+  - "Retained frames and eligible pre-event frames preserve the recording, detection and privacy configuration used at capture. Administrator evidence shows those settings and prepared export receipts. Legacy recordings report the absence of capture provenance."
   - "Intel Mac fixture profiles report process and storage use, ingest and live latency, retained throughput, detection, outage recovery, and missed capture slots with measured workload limits."
   - "The source install provides local dependency and platform preflight checks, a signed development APK build, and instructions for upgrade and rollback."
   - "Optional Relay binds an explicit private listener, checks the approved peer CIDR and TLS host, and serves only camera-scoped viewing to valid viewer grants."

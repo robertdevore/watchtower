@@ -186,6 +186,42 @@ async function evidenceIndex(id) {
       const verified = await request('evidence?id=' + key);
       if (current(id) && order === serial) verification.textContent = verified.verified ? 'SHA-256 verified' : 'Stored recording differs from its recorded digest';
     }), verification);
+    const provenance = element('details', undefined, 'setting');
+    provenance.append(element('summary', 'Capture provenance'));
+    if (report.provenance) {
+      const {configuration, capture, configuration_sha256: profileDigest} = report.provenance;
+      const {recording, detection, privacy} = configuration;
+      const disposition = capture.retained_at_capture ? 'Retained at capture' : 'Promoted from the pre-event buffer';
+      provenance.append(element('p', disposition + ' · ' + recording.mode + ' mode · ' + recording.segment_seconds + ' second segment'),
+        element('p', 'Normalized JPEG · ' + capture.width + ' × ' + capture.height + ' · Rotation ' + capture.rotation_degrees + '°'),
+        element('p', privacy.pixel_masks.length + ' pixel masks · ' + privacy.analytics_exclusions.length + ' analytics exclusions'),
+        element('p', 'Object sample · ' + capture.object_sample.replaceAll('_', ' ')));
+      if (detection.model) {
+        const {id: model, version, runtime_os_version: runtime} = detection.model;
+        provenance.append(element('p', [model, version, runtime].filter(Boolean).join(' · ')));
+      }
+      const zoneDetails = element('ul');
+      for (const zone of detection.active_zones) {
+        zoneDetails.append(element('li', zone.name + ' · Motion threshold ' + zone.threshold + ' · Minimum affected area ' +
+          Math.round(zone.minimum * 100) + '% · Object confidence ' + Math.round(zone.confidence * 100) + '%'));
+      }
+      provenance.append(zoneDetails, element('p', 'Configuration SHA-256'), element('code', profileDigest));
+    } else {
+      provenance.append(element('p', 'Capture provenance is unavailable for this recording.'));
+    }
+    details.append(provenance);
+    if (report.exports?.length) {
+      const exports = element('details', undefined, 'setting');
+      exports.append(element('summary', 'Prepared exports'));
+      const list = element('ul');
+      for (const receipt of report.exports) {
+        const item = element('li', (receipt.kind === 'normalized_jpeg' ? 'Normalized JPEG' : 'MP4 clip endpoint') + ' · ' + localTime(receipt.time));
+        item.append(element('code', receipt.sha256));
+        list.append(item);
+      }
+      exports.append(list);
+      details.append(exports);
+    }
   };
   pick.addEventListener('change', () => { void show().catch(error => { if (current(id)) message(error.message); }); });
   summary.textContent = frames.length ? 'Showing the 50 most recent retained frames at most.' : 'No retained evidence is available.';

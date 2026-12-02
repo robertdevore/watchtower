@@ -27,6 +27,8 @@ Choose a camera and 24 or 72 UTC hourly buckets. Graphs show units, the source, 
 
 Linked incidents show the alert's stored event pointer and the retained frame it references, when available. Evidence lists the normalized JPEG, associated events, station receipt time, device-reported time when supplied, recorded byte count, digest and protection status. Use **Verify selected evidence** to check the stored bytes.
 
+Open **Capture provenance** to inspect the recording mode, pre-event promotion, normalization, privacy masks, motion thresholds and configured detector as they were at capture. **Prepared exports** shows verified JPEG exports and clip receipts that cite that frame as an endpoint. The evidence view reports missing provenance on older captures.
+
 Playback compares two to four authorized cameras on one station-receipt clock. Each track shows its own receipt time and offset from the shared cursor. Track images must be from the preceding two seconds. Playback stops when successive receipt times are more than five seconds apart. Load a narrower window when the standard 250-frame per-camera limit is reached. The synchronization uses station receipt timestamps and does not measure simultaneous camera exposure.
 
 The [Zones workspace](perimeter.md) edits camera-image regions, exclusions, thresholds and privacy masks through the camera API. Cartographer manages the separate property map and its aggregate overlays.
