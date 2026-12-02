@@ -32,7 +32,7 @@ Choose a camera and 24 or 72 UTC hourly buckets. Graphs show units, the source, 
 | Camera upload acknowledgment | Mean and maximum elapsed milliseconds reported by the camera alongside subsequent accepted uploads. Includes upload transfer, station handling and response transfer for successful requests. |
 | Baseline deviation | Observed motion count, same-UTC-hour median and detection threshold when that hour has sufficient coverage and at least seven earlier comparable samples. Synthetic cameras are excluded. |
 
-Linked incidents show the alert's stored event pointer and the retained frame it references, when available. Evidence lists the normalized JPEG, associated events, station receipt time, device-reported time when supplied, recorded byte count, digest and protection status. Use **Verify selected evidence** to check the stored bytes.
+Linked incidents show the alert's stored event pointer and the retained frame it references, when available. The Evidence graph connects the camera capture to the retained normalized JPEG. Separate branches show explicitly linked events and prepared export receipts. The capture and recording nodes identify device-reported time when supplied and station receipt time. Use **Verify selected evidence** on the recording node to check the stored bytes against the indexed SHA-256.
 
 Open **Capture provenance** to inspect the recording mode, pre-event promotion, normalization, privacy masks, motion thresholds and configured detector as they were at capture. **Prepared exports** shows verified JPEG exports and clip receipts that cite that frame as an endpoint. The evidence view reports missing provenance on older captures.
 

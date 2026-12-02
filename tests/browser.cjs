@@ -636,6 +636,19 @@ async function historyPaginationFixture(page) {
     await page.getByRole('heading', {name: 'Evidence lineage'}).waitFor();
     const evidenceFrame = process.env.WATCHTOWER_EVIDENCE_FRAME;
     if (evidenceFrame) await page.getByLabel('Retained evidence').selectOption(evidenceFrame);
+    const lineage = page.getByRole('list', {name: 'Evidence relationships'});
+    const captureNode = lineage.getByRole('listitem').filter({has: page.getByRole('heading', {name: 'Camera capture', exact: true})});
+    const recordingNode = lineage.getByRole('listitem').filter({has: page.getByRole('heading', {name: 'Retained JPEG', exact: true})});
+    await captureNode.getByText(/^Device-reported capture time /).waitFor();
+    await recordingNode.getByText(/^Station receipt /).waitFor();
+    await recordingNode.getByText('Protected from retention', {exact: true}).waitFor();
+    await lineage.getByRole('heading', {name: 'Linked events', exact: true}).waitFor();
+    await lineage.getByText(/^motion · /).waitFor();
+    assert.ok((await captureNode.boundingBox()).x < (await recordingNode.boundingBox()).x);
+    await page.setViewportSize({width: 390, height: 844});
+    assert.ok((await captureNode.boundingBox()).y < (await recordingNode.boundingBox()).y);
+    assert.ok(await lineage.evaluate(graph => graph.scrollWidth <= graph.clientWidth));
+    await page.setViewportSize({width: 1260, height: 860});
     const evidenceResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname === '/v1/evidence' && (!evidenceFrame || url.searchParams.get('id') === evidenceFrame);
@@ -648,7 +661,7 @@ async function historyPaginationFixture(page) {
     await page.getByText('Capture provenance', {exact: true}).press('Enter');
     await page.getByText(/^Retained at capture · motion mode/).waitFor();
     await page.getByText(/^Near wall · Motion threshold 25/).waitFor();
-    const exportHistory = page.locator('details').filter({has: page.getByText('Prepared exports', {exact: true})});
+    const exportHistory = lineage.locator('details').filter({has: page.getByText('Prepared exports', {exact: true})});
     await exportHistory.locator('summary').press('Enter');
     await exportHistory.getByText(/^Normalized JPEG ·/).first().waitFor();
     await page.getByRole('button', {name: 'Zones', exact: true}).click();

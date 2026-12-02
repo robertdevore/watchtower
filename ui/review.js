@@ -172,21 +172,12 @@ async function evidenceIndex(id) {
     if (!current(id) || order !== serial) return;
     const row = report.normalized_jpeg;
     const lineage = element('ol', undefined, 'command-lineage');
-    lineage.append(element('li', (report.events.length ? report.events.map(entry => entry.kind.replaceAll('_', ' ') + ' · ' + localTime(entry.time)).join(', ') : 'No linked event'), 'setting'),
-      element('li', 'Normalized JPEG · ' + row.camera_name + ' · Station receipt ' + localTime(row.received_at), 'setting'));
-    if (row.captured_at) lineage.append(element('li', 'Device-reported capture time ' + localTime(row.captured_at), 'setting'));
-    const verification = element('output');
-    const digest = element('code', row.digest);
-    const checksum = element('li', undefined, 'setting');
-    checksum.append(element('p', 'SHA-256 · ' + row.bytes.toLocaleString() + ' bytes'), digest, element('p', row.protected ? 'Protected from retention' : 'Normal retention'));
-    lineage.append(checksum);
-    details.append(element('h2', 'Evidence lineage'), lineage, element('small', report.source),
-      element('div', undefined, 'row'));
-    details.lastElementChild.append(action('Verify selected evidence', async () => {
-      const verified = await request('evidence?id=' + key);
-      if (current(id) && order === serial) verification.textContent = verified.verified ? 'SHA-256 verified' : 'Stored recording differs from its recorded digest';
-    }), verification);
-    const provenance = element('details', undefined, 'setting');
+    lineage.setAttribute('aria-label', 'Evidence relationships');
+    lineage.setAttribute('role', 'list');
+    const captureNode = element('li', undefined, 'lineage-node');
+    captureNode.append(element('h3', 'Camera capture'), element('p', row.camera_name),
+      element('p', row.captured_at ? 'Device-reported capture time ' + localTime(row.captured_at) : 'Device capture time unreported'));
+    const provenance = element('details');
     provenance.append(element('summary', 'Capture provenance'));
     if (report.provenance) {
       const {configuration, capture, configuration_sha256: profileDigest} = report.provenance;
@@ -209,9 +200,33 @@ async function evidenceIndex(id) {
     } else {
       provenance.append(element('p', 'Capture provenance is unavailable for this recording.'));
     }
-    details.append(provenance);
+    captureNode.append(provenance);
+
+    const recording = element('li', undefined, 'lineage-node lineage-recording');
+    const verification = element('output');
+    recording.append(element('h3', 'Retained JPEG'), element('p', 'Station receipt ' + localTime(row.received_at)),
+      element('p', 'SHA-256 · ' + row.bytes.toLocaleString() + ' bytes'), element('code', row.digest),
+      element('p', row.protected ? 'Protected from retention' : 'Normal retention'),
+      action('Verify selected evidence', async () => {
+        const verified = await request('evidence?id=' + key);
+        if (current(id) && order === serial) verification.textContent = verified.verified ? 'SHA-256 verified' : 'Stored recording differs from its recorded digest';
+      }), verification);
+
+    const relationships = element('li', undefined, 'lineage-relationships');
+    const events = element('section', undefined, 'lineage-node');
+    events.append(element('h3', 'Linked events'));
+    if (report.events.length) {
+      const list = element('ul');
+      for (const entry of report.events) {
+        list.append(element('li', entry.kind.replaceAll('_', ' ') + ' · ' + localTime(entry.time)));
+      }
+      events.append(list);
+    } else {
+      events.append(element('p', 'No linked events'));
+    }
+    relationships.append(events);
     if (report.exports?.length) {
-      const exports = element('details', undefined, 'setting');
+      const exports = element('details', undefined, 'lineage-node');
       exports.append(element('summary', 'Prepared exports'));
       const list = element('ul');
       for (const receipt of report.exports) {
@@ -220,8 +235,10 @@ async function evidenceIndex(id) {
         list.append(item);
       }
       exports.append(list);
-      details.append(exports);
+      relationships.append(exports);
     }
+    lineage.append(captureNode, recording, relationships);
+    details.append(element('h2', 'Evidence lineage'), lineage, element('small', report.source));
   };
   pick.addEventListener('change', () => { void show().catch(error => { if (current(id)) message(error.message); }); });
   summary.textContent = frames.length ? 'Showing the 50 most recent retained frames at most.' : 'No retained evidence is available.';

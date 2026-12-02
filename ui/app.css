@@ -132,10 +132,83 @@ code, output { font-family: monospace; overflow-wrap: anywhere; }
 .layout-panel-list { padding-inline-start: 1.3rem; }
 .layout-panel-list li { margin-bottom: .65rem; gap: .55rem; border-top: 1px solid var(--line); padding-top: .35rem; }
 .layout-panel-list li label { margin: 0; }
-.command-lineage { display: grid; gap: .55rem; padding-inline-start: 1.7rem; }
+.command-lineage {
+  --lineage-gap: 1.35rem;
+  --lineage-connector: #74858a;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--lineage-gap);
+  list-style: none;
+  padding: 0;
+}
+.lineage-node {
+  position: relative;
+  min-width: 0;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.lineage-node h3 { margin: 0; font-size: 1rem; }
+.lineage-node > p, .lineage-node ul { margin: .45rem 0; }
+.lineage-node ul { padding-inline-start: 1.2rem; }
+.lineage-node summary { cursor: pointer; }
+.lineage-node output { display: block; margin-top: .45rem; }
+.lineage-node output:empty { margin-top: 0; }
+.lineage-recording { border-color: var(--lineage-connector); }
+.lineage-relationships { position: relative; display: grid; gap: .75rem; min-width: 0; }
+.lineage-recording::before, .lineage-relationships .lineage-node::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 1.5rem;
+  inset-inline-end: 100%;
+  inline-size: calc(1px + var(--lineage-gap));
+  border-block-start: 1px solid var(--lineage-connector);
+}
+.lineage-relationships .lineage-node:first-child:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 1.5rem;
+  inset-block-end: calc(-2.25rem - 2px);
+  inset-inline-end: calc(100% + var(--lineage-gap) / 2);
+  border-inline-start: 1px solid var(--lineage-connector);
+}
+.lineage-relationships .lineage-node + .lineage-node::before {
+  inline-size: calc(1px + var(--lineage-gap) / 2);
+}
 .command-sync-grid { margin-top: 1rem; }
 @media (max-width: 750px) {
   .command-grid { grid-template-columns: minmax(0, 1fr); }
+  .command-lineage { grid-template-columns: minmax(0, 1fr); }
+  .lineage-recording::before {
+    inset: auto auto 100% 1rem;
+    inline-size: 0;
+    block-size: calc(1px + var(--lineage-gap));
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--lineage-connector);
+  }
+  .lineage-relationships { margin-inline-start: 1rem; padding-inline-start: 1rem; }
+  .lineage-relationships::before {
+    content: '';
+    position: absolute;
+    inset-block-start: calc(-1 * var(--lineage-gap));
+    block-size: calc(var(--lineage-gap) + 1.5rem + 1px);
+    inset-inline-start: 0;
+    border-inline-start: 1px solid var(--lineage-connector);
+  }
+  .lineage-relationships .lineage-node::before,
+  .lineage-relationships .lineage-node + .lineage-node::before {
+    inset: 1.5rem 100% auto auto;
+    inline-size: calc(1rem + 1px);
+    block-size: 0;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--lineage-connector);
+  }
+  .lineage-relationships .lineage-node:first-child:not(:last-child)::after {
+    inset-inline-end: auto;
+    inset-inline-start: calc(-1rem - 1px);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
