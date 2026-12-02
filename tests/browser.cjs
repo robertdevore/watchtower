@@ -411,7 +411,13 @@ async function historyPaginationFixture(page) {
   assert.equal(search.get('zone'), 'Café + freight');
   assert.equal(search.get('kind'), 'motion');
   assert.equal((await oldEvents.json()).events.length, 2);
-  await page.getByRole('button', {name: 'Newer events'}).click();
+  const newestEvents = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/v1/events' && !url.searchParams.has('cursor') &&
+      url.searchParams.get('zone') === 'Café + freight' && url.searchParams.get('kind') === 'motion';
+  });
+  const [, firstPage] = await Promise.all([page.getByRole('button', {name: 'Newer events'}).press('Enter'), newestEvents]);
+  assert.equal(firstPage.status(), 200);
   await page.getByRole('button', {name: 'Older events'}).waitFor();
 }
 
@@ -679,7 +685,7 @@ async function historyPaginationFixture(page) {
     await exportHistory.getByText(/^Normalized JPEG ·/).first().waitFor();
     await page.getByRole('button', {name: 'Zones', exact: true}).click();
     await page.getByRole('img', {name: 'Synthetic evaluation region diagram'}).waitFor();
-    await page.getByRole('button', {name: 'Add exclusion zone'}).click();
+    await page.getByRole('button', {name: 'Add exclusion zone'}).press('Enter');
     const regionForm = page.locator('details[open]').filter({has: page.getByText('Exclusion zone', {exact: true})});
     await regionForm.getByLabel('Region shape').selectOption('polygon');
     await regionForm.getByLabel('Points (one X, Y pair per line)').fill('920, 880\n990, 880\n970, 990');
@@ -690,7 +696,11 @@ async function historyPaginationFixture(page) {
     await page.getByLabel('Workspace layout').selectOption('surveillance');
     await page.getByRole('heading', {name: 'Live view'}).waitFor();
     await page.getByText('Browser notification · info', {exact: true}).waitFor();
-    await page.getByRole('button', {name: 'Timeline', exact: true}).click();
+    const historicalFrame = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/recordings/frame');
+    const [, firstFrame] = await Promise.all([
+      page.getByRole('button', {name: 'Timeline', exact: true}).press('Enter'), historicalFrame,
+    ]);
+    assert.equal(firstFrame.status(), 200);
     await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     await page.getByRole('button', {name: 'Verify evidence'}).click();
     await page.getByText(/^Verified · /).waitFor();
