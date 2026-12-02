@@ -78,7 +78,7 @@ func clip(root, destination string) error {
 	defer cancel()
 	process := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
 		"-safe", "1", "-f", "concat", "-protocol_whitelist", "file,pipe", "-i", "frames.txt",
-		"-vf", "fps=10,scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2",
+		"-vf", "fps=10:eof_action=pass,scale=640:480:force_original_aspect_ratio=decrease,pad=640:480:(ow-iw)/2:(oh-ih)/2",
 		"-pix_fmt", "yuv420p", "-c:v", "libx264", "-threads", "2", "-movflags", "+faststart", "clip.mp4")
 	process.Dir = dir
 	process.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}

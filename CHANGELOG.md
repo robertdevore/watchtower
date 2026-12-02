@@ -44,6 +44,7 @@
 - Added bounded manual recording windows and event-only recording.
 - Added measured storage forecasts for the media quota and recording volume.
 - Added configurable recording segments, Timeline playback by segment, and verified segment export.
+- Fixed MP4 export for contiguous selections shorter than one output frame interval.
 - Moved scheduled LAN Vision samples into bounded native workers and revalidated authorization and privacy policy before saving the frame.
 - Added station-readiness retries before Android camera acquisition, supervised desktop notification consent, and a confirmed local alert webhook.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

@@ -466,7 +466,7 @@ def verify_interrupted_segment(base, restored, token, jpeg, env):
     with sqlite3.connect(restored / "state.sqlite") as db:
         db.execute("INSERT INTO cameras(id,name,source,credential,state) VALUES(?,'Interrupted fixture','fixture',?,'disabled')",
                    (camera, hashlib.sha256(camera.encode()).hexdigest()))
-        for offset in (1000, 8000):
+        for offset in (1000, 8000, 8001):
             frame = token_urlsafe(16)
             path = restored / "media" / (frame + ".jpg")
             path.write_bytes(jpeg)
@@ -475,8 +475,8 @@ def verify_interrupted_segment(base, restored, token, jpeg, env):
                        (frame, camera, start + offset, start + offset, hashlib.sha256(jpeg).hexdigest(), len(jpeg)))
     catalogue = json.loads(command("./watchtower", "segments", camera, env=env, capture_output=True, text=True).stdout)
     segment, = catalogue["segments"]
-    assert segment["started_at"] == start and segment["segment_seconds"] == 30 and segment["frames"] == 2
-    assert segment["last_received_at"] - segment["first_received_at"] == 7000
+    assert segment["started_at"] == start and segment["segment_seconds"] == 30 and segment["frames"] == 3
+    assert segment["last_received_at"] - segment["first_received_at"] == 7001
     output = restored.parent / "interrupted-segment.mp4"
     clip = subprocess.run(["./watchtower", "segment-clip", camera, str(start), "30", str(output)], cwd=ROOT, env=env,
                           capture_output=True, text=True, timeout=15)
@@ -484,6 +484,12 @@ def verify_interrupted_segment(base, restored, token, jpeg, env):
     first = urllib.request.Request(base + "/v1/recordings/frame?id=" + frame, headers={"Authorization": "Bearer " + token})
     with urllib.request.urlopen(first, timeout=4) as response:
         assert response.read() == jpeg
+    short = restored.parent / "short-contiguous-selection.mp4"
+    command("./watchtower", "clip", camera, str(start + 8000), str(start + 8002), str(short),
+            env=env, capture_output=True, text=True, timeout=15)
+    codec = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+                    "-of", "csv=p=0", str(short), capture_output=True, text=True)
+    assert codec.stdout.strip() == "h264", "short contiguous selections must contain a decodable video stream"
     print("Interrupted legacy segment kept its verified frames and refused continuous export")
 
 
