@@ -48,6 +48,7 @@
 - Added Timeline zoom, time-positioned recording marks, and camera, event type and zone filtering.
 - Added administrator Timeline alert history and historical elevated-motion findings with inline recording links.
 - Added local Timeline clip selection and MP4 download for authorized export users.
+- Added older and newer Timeline pages for retained recordings and filtered events, including timestamp ties.
 - Moved scheduled LAN Vision samples into bounded native workers and revalidated authorization and privacy policy before saving the frame.
 - Added station-readiness retries before Android camera acquisition, supervised desktop notification consent, and a confirmed local alert webhook.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

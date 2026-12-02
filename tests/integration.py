@@ -647,6 +647,47 @@ def verify_media_changes(request, root, admin, black):
     print("Media changes preserved receipt ordering, evidence and playback")
 
 
+def verify_history_pagination(request, root, admin, viewer, camera, browser_check):
+    timestamp = time.time_ns() // 1_000_000 - 3_600_000
+    identifiers = [f"{index:022d}" for index in range(253)]
+    entries = [(identity, camera, timestamp - (10 if index == 252 else 0))
+               for index, identity in enumerate(identifiers)]
+    media = [(identity, device, at, at, "a" * 64, 1, 1, "[]") for identity, device, at in entries]
+    observations = [(identity, device, at, identity, "motion", json.dumps({"zone": "Café + freight"}))
+                    for identity, device, at in entries]
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.executemany("INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks) VALUES(?,?,?,?,?,?,?,?)", media)
+        database.executemany("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)", observations)
+    try:
+        bounds = {"camera": camera, "since": timestamp - 10, "before": timestamp + 1}
+        for endpoint, key_name, size, extra in [
+            ("/v1/recordings", "frames", 251, {}),
+            ("/v1/events", "events", 250, {"kind": "motion", "zone": "Café + freight"}),
+        ]:
+            route = endpoint + "?" + urllib.parse.urlencode({**bounds, **extra})
+            first = request(route, 200, key=viewer)
+            assert first["limit"] == size and first["has_more"]
+            assert [entry["id"] for entry in first[key_name]] == identifiers[:size]
+            cursor = first["next_cursor"]
+            assert cursor == f"{timestamp}.{identifiers[size - 1]}"
+            second = request(route + "&cursor=" + cursor, 200, key=viewer)
+            assert [entry["id"] for entry in second[key_name]] == identifiers[size:]
+            assert not second["has_more"] and second["next_cursor"] is None
+            request(route + "&cursor=bogus", 400, key=admin)
+            denied = request(route.replace(camera, "Z" * 22) + "&cursor=" + cursor, 200, key=viewer)
+            assert denied[key_name] == [] and denied["next_cursor"] is None
+            table = key_name
+            with sqlite3.connect(root / "state.sqlite") as database:
+                database.execute(f"DELETE FROM {table} WHERE id=?", (identifiers[size - 1],))
+            assert request(route + "&cursor=" + cursor, 200, key=viewer) == second
+        browser_check()
+    finally:
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.executemany("DELETE FROM events WHERE id=?", [(identity,) for identity in identifiers])
+            database.executemany("DELETE FROM frames WHERE id=?", [(identity,) for identity in identifiers])
+    print("Scoped history traversed a timestamp tie even after the cursor row was removed")
+
+
 def run(service, root, core, gateway, env, black, motion):
     admin = (root / "admin.token").read_text().strip()
     tls = None
@@ -894,6 +935,12 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/session", 401, key=key)
     review = viewer("Review operator", "review", [camera])
     export = viewer("Evidence operator", "export", [camera])
+    def check_history_browser():
+        if env.get("WATCHTOWER_PLAYWRIGHT"):
+            command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=review["token"],
+                WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_HISTORY_BROWSER="1"))
+
+    verify_history_pagination(request, root, admin, review["token"], camera, check_history_browser)
     clip_path = "/v1/export/clip"
     clip_selection = {"first_frame": recordings[-1]["id"], "last_frame": recordings[0]["id"]}
     request(clip_path, 401, clip_selection)

@@ -500,13 +500,16 @@ async function recordings(id) {
   const eventZone = input(eventControls, 'Zone name');
   eventZone.maxLength = 80;
   const eventRows = element('div', undefined, 'stack');
-  eventPanel.append(element('summary', 'Timeline events'), eventControls, eventRows);
+  const eventPager = element('div', undefined, 'row');
+  eventPanel.append(element('summary', 'Timeline events'), eventControls, eventRows, eventPager);
   const contextRows = isAdministrator() ? element('div', undefined, 'stack') : null;
   if (contextRows) eventPanel.append(contextRows);
   let eventRequest = 0;
   let zoomBounds = null;
   let latestEventTime = null;
   const list = element('div', undefined, 'stack');
+  const recordingPager = element('div', undefined, 'row');
+  let recordingPages = [null];
   const segmentPanel = element('details');
   const segmentList = element('div', undefined, 'stack');
   segmentPanel.append(element('summary', 'Recording segments'), segmentList);
@@ -749,20 +752,33 @@ async function recordings(id) {
     dates.append(element('small', localTime(from)), element('small', localTime(before)));
     timeAxis.append(track, dates);
   }
-  async function loadEvents() {
+  function showHistoryPager(pager, pages, next, label, loadPage) {
+    async function changePage(stack) {
+      await loadPage(stack);
+      if (current(id)) pager.querySelector('button')?.focus({preventScroll: true});
+    }
+    if (pages.length > 1) pager.append(action('Newer ' + label, () => changePage(pages.slice(0, -1))));
+    if (next) pager.append(action('Older ' + label, () => changePage([...pages, next])));
+  }
+  function loadEvents() {
     if (!eventPanel.open) return;
-    const serial = ++eventRequest;
     const search = reviewFilters();
     if (eventZone.value.trim()) search.set('zone', eventZone.value.trim());
     const context = contextRows ? request('recordings/context?' + search) : null;
     if (eventType.value) search.set('kind', eventType.value);
-    eventRows.replaceChildren();
     contextRows?.replaceChildren();
-    const [{events: matches, has_more}, history] = await Promise.all([request('events?' + search), context]);
+    return loadEventPage(search, [null], context);
+  }
+  async function loadEventPage(filters, pages, context = null) {
+    const serial = ++eventRequest;
+    const search = new URLSearchParams(filters);
+    if (pages.at(-1)) search.set('cursor', pages.at(-1));
+    eventRows.replaceChildren();
+    eventPager.replaceChildren();
+    const [{events: matches, next_cursor}, history] = await Promise.all([request('events?' + search), context]);
     if (!current(id) || !eventPanel.open || serial !== eventRequest) return;
-    latestEventTime = matches[0]?.time ?? null;
+    if (pages.length === 1) latestEventTime = matches[0]?.time ?? null;
     if (!matches.length) eventRows.append(element('p', 'No events match these filters.'));
-    if (has_more) eventRows.append(element('p', 'Showing the newest 250 matching events. Zoom in or narrow the filters.'));
     for (const event of matches) {
       const row = element('article', undefined, 'record');
       let detail;
@@ -779,6 +795,7 @@ async function recordings(id) {
       } else row.append(element('span', 'No retained recording.', 'muted'));
       eventRows.append(row);
     }
+    showHistoryPager(eventPager, pages, next_cursor, 'events', next => loadEventPage(filters, next));
     if (history) showContext(history);
   }
   function showContext(history) {
@@ -860,13 +877,14 @@ async function recordings(id) {
   segmentPanel.addEventListener('toggle', () => loadSegments().catch(error => { if (current(id)) message(error.message); }));
   eventControls.append(action('Filter events', loadEvents));
   eventPanel.addEventListener('toggle', () => loadEvents().catch(error => { if (current(id)) message(error.message); }));
-  async function load(selection = null, preferredFrame = '') {
+  async function load(selection = null, preferredFrame = '', pages = [null]) {
     stopPlayback();
     resetClip?.();
     const serial = ++playbackRequest;
     clearImage(img);
     setDisplayedFrame(null);
     player.hidden = true;
+    recordingPager.replaceChildren();
     const search = reviewFilters();
     const bookmark = selection?.frame_id ? selection : null;
     if (bookmark) {
@@ -876,6 +894,8 @@ async function recordings(id) {
     } else if (selection) {
       search.set('segment_start', selection.started_at);
       search.set('segment_seconds', selection.segment_seconds);
+    } else if (pages.at(-1)) {
+      search.set('cursor', pages.at(-1));
     }
     const response = await request('recordings?' + search);
     if (!current(id) || serial !== playbackRequest) return;
@@ -887,7 +907,12 @@ async function recordings(id) {
     const gaps = rows.filter((frame, index) => index > 0 && frame.received_at - rows[index - 1].received_at > 5000).length;
     list.textContent = rows.length ? rows.length + ' retained frames · ' + localTime(rows[0].received_at) + ' to ' + localTime(rows.at(-1).received_at) : 'No recordings in this range.';
     if (gaps) list.append(element('p', gaps + (gaps === 1 ? ' recording gap longer than five seconds.' : ' recording gaps longer than five seconds.'), 'muted'));
-    if (!selection && rows.length === response.limit) list.append(element('p', 'Showing the newest available frames in this range.', 'muted'));
+    if (selection) {
+      recordingPager.append(action('Return to recording results', () => load(null, '', recordingPages)));
+    } else {
+      recordingPages = pages;
+      showHistoryPager(recordingPager, pages, response.next_cursor, 'recording frames', next => load(null, '', next));
+    }
     if (bookmark && !rows.length) message('Linked recording unavailable.');
     if (!rows.length) return;
     slider.max = rows.length - 1;
@@ -910,7 +935,7 @@ async function recordings(id) {
       zoomBounds = null;
       return refreshReview(displayedFrame?.id);
     }), windowStatus);
-  workspace.append(filter, zoomControls, timeAxis, segmentPanel, eventPanel, list, player);
+  workspace.append(filter, zoomControls, timeAxis, segmentPanel, eventPanel, list, recordingPager, player);
   if (bookmarks) {
     bookmarks.append(element('summary', 'Bookmarks'), bookmarkList);
     bookmarks.addEventListener('toggle', () => loadBookmarks().catch(error => { if (current(id)) message(error.message); }));

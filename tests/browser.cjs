@@ -167,6 +167,44 @@ async function recordingDeletionFixture(page) {
   await page.getByText('No bookmarks in this range.').waitFor();
 }
 
+async function historyPaginationFixture(page) {
+  await page.route(/\/v1\/recordings\/frame\?id=/, route => route.fulfill({
+    contentType: 'image/png',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'),
+  }));
+  await page.goto(process.env.WATCHTOWER_BROWSER_URL);
+  await page.getByLabel('Access token').fill(process.env.WATCHTOWER_TEST_TOKEN);
+  await page.getByRole('button', {name: 'Unlock'}).click();
+  await page.getByRole('button', {name: 'Timeline', exact: true}).click();
+  const paged = pathname => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === pathname && url.searchParams.has('cursor');
+  });
+  const pageOfFrames = paged('/v1/recordings');
+  await page.getByRole('button', {name: 'Older recording frames'}).click();
+  const oldFrames = await pageOfFrames;
+  assert.equal(oldFrames.status(), 200);
+  assert.ok((await oldFrames.json()).frames.length);
+  await page.getByRole('button', {name: 'Newer recording frames'}).click();
+  await page.getByRole('button', {name: 'Older recording frames'}).waitFor();
+  await page.getByText('Timeline events', {exact: true}).click();
+  await page.getByLabel('Event type').selectOption('motion');
+  await page.getByLabel('Zone name').fill('Café + freight');
+  const filtered = page.waitForResponse(response => new URL(response.url()).searchParams.get('zone') === 'Café + freight');
+  await page.getByRole('button', {name: 'Filter events'}).click();
+  assert.equal((await filtered).status(), 200);
+  const pageOfEvents = paged('/v1/events');
+  await page.getByRole('button', {name: 'Older events'}).click();
+  const oldEvents = await pageOfEvents;
+  assert.equal(oldEvents.status(), 200);
+  const search = new URL(oldEvents.url()).searchParams;
+  assert.equal(search.get('zone'), 'Café + freight');
+  assert.equal(search.get('kind'), 'motion');
+  assert.equal((await oldEvents.json()).events.length, 2);
+  await page.getByRole('button', {name: 'Newer events'}).click();
+  await page.getByRole('button', {name: 'Older events'}).waitFor();
+}
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.WATCHTOWER_CHROME,
@@ -177,6 +215,11 @@ async function recordingDeletionFixture(page) {
   });
   try {
     const page = await browser.newPage({viewport: {width: 1260, height: 860}});
+    if (process.env.WATCHTOWER_HISTORY_BROWSER) {
+      await historyPaginationFixture(page);
+      process.stdout.write('Browser history paged recordings and filtered events in both directions\n');
+      return;
+    }
     const unexpected = [];
     page.on('pageerror', (error) => unexpected.push(error.message));
     if (process.env.WATCHTOWER_DESKTOP_ALERT_FIXTURE) {

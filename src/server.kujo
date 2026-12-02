@@ -1129,6 +1129,32 @@ func int_query(query, name, fallback) {
     return to_int(value)
 }
 
+func history_cursor(query) {
+    if has_key(query,"cursor") == 0 { return {} }
+    let value := query["cursor"]
+    if type_of(value) != "string" || len(value)>38 || !regex_match(value,"^[0-9]{1,15}\\.[A-Za-z0-9_-]{22}$") { return null }
+    let parts := split(value,".")
+    return {"time":to_int(parts[0]),"id":parts[1]}
+}
+
+func history_page(rows, key, timestamp, limit) {
+    let more := len(rows)>limit
+    mut result := {"limit":limit,"has_more":more,"next_cursor":null}
+    if !more {
+        result[key] = rows
+        return result
+    }
+    mut items := []
+    for row in rows {
+        if len(items) == limit { break }
+        items = push(items,row)
+    }
+    let last := items[limit-1]
+    result[key] = items
+    result["next_cursor"] = to_string(last[timestamp]) + "." + last["id"]
+    return result
+}
+
 func segmented_recordings(db, req, session, catalogue) {
     let query := req["query"]
     let camera := field(query,"camera","")
@@ -1161,12 +1187,24 @@ func recordings(db, req, session) {
     let query := req["query"]
     let catalogue := field(query,"group","") == "segments"
     if catalogue || has_key(query,"segment_start") != 0 || has_key(query,"segment_seconds") != 0 {
+        if has_key(query,"cursor") != 0 { return problem(400,"invalid_history_cursor") }
         return segmented_recordings(db,req,session,catalogue)
     }
     let camera := field(query, "camera", "")
     if camera != "" && !valid_id(camera) { return problem(400, "invalid_camera") }
-    let rows := db_query(db, "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked')) ORDER BY received_at DESC,id LIMIT 251", [session["id"], camera, camera, page(req), int_query(query, "since", 0), session["id"], session["id"]])
-    return json(200, {"frames": rows, "limit": 251})
+    let cursor := history_cursor(query)
+    if cursor == null { return problem(400,"invalid_history_cursor") }
+    let upper := page(req)
+    let before := min(upper,field(cursor,"time",upper) + 1)
+    mut sql := "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked'))"
+    let viewer := session["id"]
+    mut parameters := [viewer,camera,camera,before,int_query(query,"since",0),viewer,viewer]
+    if has_key(cursor,"time") != 0 {
+        sql += " AND (received_at<>? OR id>?)"
+        parameters = push(push(parameters,cursor["time"]),cursor["id"])
+    }
+    let rows := db_query(db,sql + " ORDER BY received_at DESC,id LIMIT 252",parameters)
+    return json(200,history_page(rows,"frames","received_at",251))
 }
 
 func historical(db, req, session) {
@@ -1185,9 +1223,13 @@ func event_list(db, req, session) {
     if camera != "" && !valid_id(camera) { return problem(400,"invalid_camera") }
     if kind != "" && (len(kind)>48 || !regex_match(kind,"^[a-z][a-z0-9_]*$")) { return problem(400,"invalid_event_kind") }
     if zone != "" && !valid_string(zone,1,80) { return problem(400,"invalid_event_zone") }
+    let cursor := history_cursor(query)
+    if cursor == null { return problem(400,"invalid_history_cursor") }
+    let upper := page(req)
+    let before := min(upper,field(cursor,"time",upper) + 1)
     let viewer := session["id"]
     mut sql := "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available,CASE WHEN f.recorded=1 THEN f.received_at END AS recording_received_at,CASE WHEN ?='' THEN r.hours END AS retention_hours FROM events e LEFT JOIN frames f ON e.frame_id=f.id AND e.camera_id=f.camera_id LEFT JOIN event_recording_retention r ON r.event_id=e.id WHERE e.time<? AND e.time>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=e.camera_id AND c.state<>'revoked'))"
-    mut parameters := [viewer,page(req),int_query(query,"since",0),viewer,viewer]
+    mut parameters := [viewer,before,int_query(query,"since",0),viewer,viewer]
     if camera != "" {
         sql += " AND e.camera_id=?"
         parameters = push(parameters,camera)
@@ -1201,13 +1243,12 @@ func event_list(db, req, session) {
         sql += " AND (json_extract(" + detail + ",'$.zone')=? OR (e.kind='object' AND EXISTS(SELECT 1 FROM json_each(" + detail + ",'$.objects') o JOIN json_each(CASE WHEN o.type='object' THEN o.value ELSE '{}' END,'$.zones') z ON z.type='text' WHERE z.value=?)))"
         parameters = push(push(parameters,trim(zone)),trim(zone))
     }
-    let rows := db_query(db,sql + " ORDER BY e.time DESC,e.id LIMIT 251",parameters)
-    mut events := []
-    for row in rows {
-        if len(events) == 250 { break }
-        events = push(events,row)
+    if has_key(cursor,"time") != 0 {
+        sql += " AND (e.time<>? OR e.id>?)"
+        parameters = push(push(parameters,cursor["time"]),cursor["id"])
     }
-    return json(200, {"events":events,"has_more":len(rows)>250})
+    let rows := db_query(db,sql + " ORDER BY e.time DESC,e.id LIMIT 251",parameters)
+    return json(200,history_page(rows,"events","time",250))
 }
 
 func timeline_context(db, req) {
