@@ -1,0 +1,146 @@
+{
+  "cases": [
+    {
+      "changed_fraction": 0.0,
+      "compared_cells": 192,
+      "detected": false,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "true_negative",
+      "release_check": true,
+      "scenario": "empty_stationary_scene"
+    },
+    {
+      "changed_fraction": 0.0,
+      "compared_cells": 192,
+      "detected": false,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "true_negative",
+      "release_check": true,
+      "scenario": "sensor_noise"
+    },
+    {
+      "changed_fraction": 1.0,
+      "compared_cells": 192,
+      "detected": false,
+      "expected_zone_motion": false,
+      "exposure_direction": "brighter",
+      "outcome": "true_negative",
+      "release_check": true,
+      "scenario": "full_frame_brightening"
+    },
+    {
+      "changed_fraction": 1.0,
+      "compared_cells": 192,
+      "detected": false,
+      "expected_zone_motion": false,
+      "exposure_direction": "darker",
+      "outcome": "true_negative",
+      "release_check": true,
+      "scenario": "full_frame_darkening"
+    },
+    {
+      "changed_fraction": 0.15625,
+      "compared_cells": 192,
+      "detected": true,
+      "expected_zone_motion": true,
+      "exposure_direction": "",
+      "outcome": "true_positive",
+      "release_check": true,
+      "scenario": "clear_local_motion"
+    },
+    {
+      "changed_fraction": 0.0,
+      "compared_cells": 192,
+      "detected": false,
+      "expected_zone_motion": true,
+      "exposure_direction": "",
+      "outcome": "false_negative",
+      "release_check": false,
+      "scenario": "low_contrast_local_motion"
+    },
+    {
+      "changed_fraction": 0.375,
+      "compared_cells": 192,
+      "detected": true,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "false_positive",
+      "release_check": false,
+      "scenario": "localized_shadow"
+    },
+    {
+      "changed_fraction": 0.057291666666666664,
+      "compared_cells": 192,
+      "detected": false,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "true_negative",
+      "release_check": false,
+      "scenario": "sparse_precipitation"
+    },
+    {
+      "changed_fraction": 0.375,
+      "compared_cells": 192,
+      "detected": true,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "false_positive",
+      "release_check": false,
+      "scenario": "dense_precipitation"
+    },
+    {
+      "changed_fraction": 1.0,
+      "compared_cells": 192,
+      "detected": true,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "false_positive",
+      "release_check": false,
+      "scenario": "one_cell_camera_shift"
+    },
+    {
+      "changed_fraction": 0.0,
+      "compared_cells": 96,
+      "detected": false,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "true_negative",
+      "release_check": true,
+      "scenario": "motion_outside_zone"
+    },
+    {
+      "changed_fraction": 0.0,
+      "compared_cells": 84,
+      "detected": false,
+      "expected_zone_motion": false,
+      "exposure_direction": "",
+      "outcome": "true_negative",
+      "release_check": true,
+      "scenario": "motion_in_privacy_exclusion"
+    }
+  ],
+  "classification": {
+    "false_negative": 1,
+    "false_positive": 3,
+    "true_negative": 7,
+    "true_positive": 1
+  },
+  "false_positive_rate": 0.3,
+  "fixture": "synthetic_16x12_luminance",
+  "profile": {
+    "minimum_fraction": 0.08,
+    "threshold": 25
+  },
+  "schema": "watchtower.motion-scenarios/v1",
+  "sensitivity": 0.5,
+  "temporal": {
+    "cooldown_ms": 1000,
+    "duration_ms": 250,
+    "emission_times_ms": [
+      1250,
+      2250
+    ]
+  }
+}

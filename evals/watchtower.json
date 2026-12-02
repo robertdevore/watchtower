@@ -1,13 +1,21 @@
 {
   "name": "watchtower-synthetic",
   "description": "Deterministic motion, activity, alerts, reporting and geometry plus synthetic capture, private workflows, and restore integration",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "tests": [
     {
       "name": "Motion evaluation",
       "check": "command_succeeds",
       "params": {
         "command": "env KUJO_MODULE_PATH=. kujo run tests/motion.kujo"
+      },
+      "timeout_seconds": 10
+    },
+    {
+      "name": "Labeled motion challenge evaluation",
+      "check": "command_succeeds",
+      "params": {
+        "command": "env KUJO_MODULE_PATH=. kujo run tests/motion_scenarios.kujo"
       },
       "timeout_seconds": 10
     },

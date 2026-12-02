@@ -1,0 +1,97 @@
+from src.motion import measure_regions, motion_observations
+from src.zone_rules import active_zones, grid_exclusions, motion_reducer
+
+func luminance(column, row) {
+    if (column + row) % 2 == 0 { return 60 }
+    return 140
+}
+
+func grid(scene) {
+    mut samples := []
+    for index in range(192) {
+        let column := index % 16
+        let row := to_int(floor(index / 16.0))
+        let patch := column >= 1 && column <= 6 && row >= 3 && row <= 7
+        mut value := luminance(column, row)
+        if scene == "moving_patch" && patch { value += 60 }
+        else if scene == "low_contrast" && patch { value += 18 }
+        else if scene == "bright_exposure" { value += 40 }
+        else if scene == "dark_exposure" { value -= 40 }
+        else if scene == "sensor_noise" { value += index % 9 - 4 }
+        else if scene == "shadow_edge" && column >= 4 && column < 10 { value -= 35 }
+        else if scene == "sparse_precipitation" && index % 19 == 0 { value += 55 }
+        else if scene == "dense_precipitation" && column % 3 == 0 { value += 35 }
+        else if scene == "global_camera_shift" { value = luminance((column + 1) % 16, row) }
+        samples = push(samples,value)
+    }
+    return samples
+}
+
+let baseline := grid("stationary")
+let moving := grid("moving_patch")
+let default_zone := active_zones([],0)[0]
+mut right_zone := default_zone
+right_zone["name"] = "Right side"
+right_zone["rect"] = [500,0,1000,1000]
+let excluded := grid_exclusions([[0,0,500,1000]])
+
+# Labels apply to qualifying movement in the monitored scene, independently of the detector.
+# Challenging positives and negatives are measured even when the detector misclassifies them.
+let cases := [
+    {"name":"empty_stationary_scene","scene":"stationary","expected":false,"gate":true},
+    {"name":"sensor_noise","scene":"sensor_noise","expected":false,"gate":true},
+    {"name":"full_frame_brightening","scene":"bright_exposure","expected":false,"gate":true,"exposure":"brighter"},
+    {"name":"full_frame_darkening","scene":"dark_exposure","expected":false,"gate":true,"exposure":"darker"},
+    {"name":"clear_local_motion","scene":"moving_patch","expected":true,"gate":true},
+    {"name":"low_contrast_local_motion","scene":"low_contrast","expected":true,"gate":false},
+    {"name":"localized_shadow","scene":"shadow_edge","expected":false,"gate":false},
+    {"name":"sparse_precipitation","scene":"sparse_precipitation","expected":false,"gate":false},
+    {"name":"dense_precipitation","scene":"dense_precipitation","expected":false,"gate":false},
+    {"name":"one_cell_camera_shift","scene":"global_camera_shift","expected":false,"gate":false},
+    {"name":"motion_outside_zone","scene":"moving_patch","expected":false,"gate":true,"right":true},
+    {"name":"motion_in_privacy_exclusion","scene":"moving_patch","expected":false,"gate":true,"excluded":true}
+]
+
+mut rows := []
+mut counts := {"true_positive":0,"true_negative":0,"false_positive":0,"false_negative":0}
+for sample in cases {
+    mut zone := default_zone
+    mut hidden := []
+    if has_key(sample,"right") { zone = right_zone }
+    if has_key(sample,"excluded") { hidden = excluded }
+    let measurement := measure_regions(baseline,grid(sample["scene"]),[zone],hidden)[0]
+    let detected := measurement["qualifies"]
+    if sample["gate"] { assert(detected == sample["expected"],sample["name"]) }
+    if has_key(sample,"exposure") { assert(measurement["exposure_direction"] == sample["exposure"],sample["name"]) }
+    mut outcome := "true_negative"
+    if sample["expected"] {
+        if detected { outcome = "true_positive" }
+        else { outcome = "false_negative" }
+    } else if detected { outcome = "false_positive" }
+    counts[outcome] += 1
+    rows = push(rows,{"scenario":sample["name"],"expected_zone_motion":sample["expected"],"detected":detected,"outcome":outcome,
+        "release_check":sample["gate"],"compared_cells":measurement["samples"],"changed_fraction":measurement["changed_fraction"],
+        "exposure_direction":measurement["exposure_direction"]})
+}
+
+mut temporal_zone := default_zone
+temporal_zone["duration_ms"] = 250
+temporal_zone["cooldown_ms"] = 1000
+let observations := motion_observations(measure_regions(baseline,moving,[temporal_zone],[]))
+mut state := {}
+mut emission_times := []
+for sample in [[1000,true],[1100,true],[1250,true],[1500,true],[1700,false],[2000,true],[2250,true],[2400,true]] {
+    mut active := []
+    if sample[1] { active = observations }
+    let reduced := motion_reducer([temporal_zone],active,state,sample[0])
+    state = reduced["state"]
+    if len(reduced["events"]) > 0 { emission_times = push(emission_times,sample[0]) }
+}
+assert(emission_times == [1250,2250], "duration, repeated samples and cooldown across a new burst")
+let positives := counts["true_positive"] + counts["false_negative"]
+let negatives := counts["true_negative"] + counts["false_positive"]
+print(to_json({"schema":"watchtower.motion-scenarios/v1","fixture":"synthetic_16x12_luminance",
+    "profile":{"threshold":default_zone["threshold"],"minimum_fraction":default_zone["minimum"]},
+    "cases":rows,"classification":counts,"sensitivity":counts["true_positive"]*1.0/positives,
+    "false_positive_rate":counts["false_positive"]*1.0/negatives,
+    "temporal":{"duration_ms":250,"cooldown_ms":1000,"emission_times_ms":emission_times}}))

@@ -160,6 +160,12 @@ The local x86-64 station bundles were built from `a5910999ad43` with Go 1.27.4. 
 
 The local ARM64 bundles were built from `8ce7b38b47e8` with Go 1.27.4. The macOS archive SHA-256 is `f4b2185919dd4473dd1aec28370017e1781dbc6720faa3834c57bc235d7f97f5`. The Linux archive SHA-256 is `259adc9588307b719dcc8253eabc8e9184df889669fb5c1a065a8950959f72a7`. Public distribution remains pending.
 
+## Labeled synthetic motion evaluation
+
+Run `env KUJO_MODULE_PATH=. kujo run tests/motion_scenarios.kujo` to reproduce the fixture results. The suite calls the same 16 × 12 luminance comparison, zone filters and temporal reducer used during capture. It checks stationary scenes, low sensor noise, uniform exposure changes, clear localized motion and exclusions. A separate sequence checks minimum event duration and cooldown during two bursts of motion.
+
+With the default luminance threshold of 25 and minimum changed area of 8%, the detector identified one of two labeled motion cases and rejected seven of ten cases labeled as having no target motion. The low-contrast moving patch was missed. A localized shadow, dense simulated precipitation and a one-cell global camera shift triggered motion. These counts describe the constructed luminance patterns. Field detection accuracy remains unmeasured. [Deterministic JSON receipt](benchmarks/synthetic-motion-scenarios.json)
+
 ## Measurements
 
 The Intel Mac benchmark records timed idle, capture, motion, object, and combined profiles, including resource sampling and paused-camera recovery. The strict ten-minute run retained 2,400 of 2,400 scheduled frames. The six strict twenty-minute runs retained 3,640, 2,956, 3,771, 4,608, 4,797, and 4,618 of 4,800 frames respectively. The three most recent runs used the locally patched Kujo callback runtime and matched each submission to a recording and acknowledgment. The latest run skipped 182 slots and recorded six Vision failures, with zero transport or write failures. [Intel Mac benchmark](performance.md)
