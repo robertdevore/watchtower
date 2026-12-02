@@ -451,6 +451,11 @@ async function cameras(id) {
     retention.min = 1;
     retention.max = 8760;
     config.append(element('small', 'Reducing retention can expire existing unprotected recordings.'));
+    const segment = input(config, 'Recording segment duration (seconds)', camera.segment_seconds ?? 30);
+    segment.type = 'number';
+    segment.min = 5;
+    segment.max = 30;
+    segment.required = true;
     const start = input(config, 'Schedule opens at hour (UTC)', camera.schedule_start);
     start.type = 'number';
     const end = input(config, 'Schedule closes at hour (UTC)', camera.schedule_end);
@@ -458,8 +463,8 @@ async function cameras(id) {
     const masks = input(config, 'Privacy rectangles (JSON, 0–1000)', camera.masks, 'textarea');
     const zones = input(config, 'Motion zones (JSON)', camera.zones, 'textarea');
     config.append(action('Save camera settings', async () => {
-      if (!retention.reportValidity()) return;
-      await request('cameras', {id: camera.id, name: name.value, group: group.value, tags: JSON.parse(tags.value), mode: mode.value, retention_hours: retention.value === '' ? null : retention.valueAsNumber, schedule_start: Number(start.value), schedule_end: Number(end.value), masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
+      if (!retention.reportValidity() || !segment.reportValidity()) return;
+      await request('cameras', {id: camera.id, name: name.value, group: group.value, tags: JSON.parse(tags.value), mode: mode.value, retention_hours: retention.value === '' ? null : retention.valueAsNumber, segment_seconds: segment.valueAsNumber, schedule_start: Number(start.value), schedule_end: Number(end.value), masks: JSON.parse(masks.value), zones: JSON.parse(zones.value)});
       await openPanel('cameras');
     }));
     card.append(config);
@@ -477,6 +482,10 @@ async function recordings(id) {
   const until = input(filter, 'To');
   until.type = 'datetime-local';
   const list = element('div', undefined, 'stack');
+  const segmentPanel = element('details');
+  const segmentList = element('div', undefined, 'stack');
+  segmentPanel.append(element('summary', 'Recording segments'), segmentList);
+  let segmentRequest = 0;
   const player = element('section', undefined, 'player');
   const time = element('h2', 'Historical playback');
   const feed = element('div', undefined, 'feed');
@@ -597,7 +606,7 @@ async function recordings(id) {
       playbackRequest++;
       const result = await request('recordings/delete', {id: frame.id, confirm: true});
       if (!current(id)) return;
-      await Promise.all([load(), loadBookmarks()]);
+      await Promise.all([load(), loadBookmarks(), loadSegments()]);
       if (current(id)) message(result.media_removal_pending ? 'Recording removed from playback. File removal is queued.' : 'Recording deleted.');
     });
     bookmarkLabel.required = true;
@@ -646,27 +655,58 @@ async function recordings(id) {
       bookmarkList.append(row);
     }
   }
-  async function load(bookmark = null) {
+  async function loadSegments() {
+    if (!segmentPanel.open) return;
+    const serial = ++segmentRequest;
+    segmentList.replaceChildren();
+    const search = new URLSearchParams(filters);
+    if (!search.has('camera')) return;
+    search.set('group', 'segments');
+    const {segments, has_more} = await request('recordings?' + search);
+    if (!current(id) || !segmentPanel.open || serial !== segmentRequest) return;
+    if (!segments.length) segmentList.append(element('p', 'No recording segments in this range.'));
+    if (has_more) segmentList.append(element('p', 'Showing the newest 100 segments. Narrow the date range to see earlier segments.'));
+    for (const segment of segments) {
+      const row = element('article', undefined, 'record');
+      row.append(element('h3', 'Segment starting ' + localTime(segment.started_at)),
+        element('span', segment.segment_seconds + ' second window · ' + segment.frames + ' indexed frames'),
+        element('small', 'First frame ' + localTime(segment.first_received_at) + ' · Last frame ' + localTime(segment.last_received_at)),
+        action('Open segment', () => load(segment)));
+      segmentList.append(row);
+    }
+  }
+  segmentPanel.addEventListener('toggle', () => loadSegments().catch(error => { if (current(id)) message(error.message); }));
+  async function load(selection = null) {
     stopPlayback();
     const serial = ++playbackRequest;
     clearImage(img);
     setDisplayedFrame(null);
     player.hidden = true;
-    if (!bookmark) filters = recordingFilters().toString();
-    const search = bookmark ? new URLSearchParams({camera: bookmark.camera_id, since: bookmark.received_at,
-      before: bookmark.received_at + 1}) : filters;
+    if (!selection) filters = recordingFilters().toString();
+    const search = new URLSearchParams(filters);
+    const bookmark = selection?.frame_id ? selection : null;
+    if (bookmark) {
+      search.set('camera', bookmark.camera_id);
+      search.set('since', bookmark.received_at);
+      search.set('before', bookmark.received_at + 1);
+    } else if (selection) {
+      search.set('segment_start', selection.started_at);
+      search.set('segment_seconds', selection.segment_seconds);
+    }
     const response = await request('recordings?' + search);
     if (!current(id) || serial !== playbackRequest) return;
     rows = bookmark ? response.frames.filter(frame => frame.id === bookmark.frame_id) : response.frames.reverse();
+    const gaps = rows.filter((frame, index) => index > 0 && frame.received_at - rows[index - 1].received_at > 5000).length;
     list.textContent = rows.length ? rows.length + ' retained frames · ' + localTime(rows[0].received_at) + ' to ' + localTime(rows.at(-1).received_at) : 'No recordings in this range.';
+    if (gaps) list.append(element('p', gaps + (gaps === 1 ? ' recording gap longer than five seconds.' : ' recording gaps longer than five seconds.'), 'muted'));
     if (bookmark && !rows.length) message('Bookmarked recording unavailable.');
     if (!rows.length) return;
     slider.max = rows.length - 1;
     player.hidden = false;
     await show(0);
   }
-  filter.append(action('Load recordings', () => Promise.all([load(), loadBookmarks()])));
-  workspace.append(filter, list, player);
+  filter.append(action('Load recordings', () => Promise.all([load(), loadBookmarks(), loadSegments()])));
+  workspace.append(filter, segmentPanel, list, player);
   if (bookmarks) {
     bookmarks.append(element('summary', 'Bookmarks'), bookmarkList);
     bookmarks.addEventListener('toggle', () => loadBookmarks().catch(error => { if (current(id)) message(error.message); }));

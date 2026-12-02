@@ -165,15 +165,41 @@ if action == "export" {
     exit(0)
 }
 
-if action == "clip" {
+if action == "segments" {
+    if (len(command) != 2 && len(command) != 4) || len(command[1]) != 22 || !regex_match(command[1],"^[A-Za-z0-9_-]+$") {
+        invalid("expected_camera_id_and_optional_range")
+    }
+    mut query := "/v1/recordings?group=segments&camera=" + command[1]
+    if len(command) == 4 {
+        for index in [2,3] {
+            if len(command[index]) > 15 || !regex_match(command[index],"^[0-9]+$") { invalid("expected_utc_epoch_milliseconds") }
+        }
+        if to_int(command[2]) >= to_int(command[3]) { invalid("invalid_segment_range") }
+        query += "&since=" + command[2] + "&before=" + command[3]
+    }
+    let selected := call("GET",query,"",token)
+    require_success(selected)
+    print(selected["_body"])
+    exit(0)
+}
+
+if action == "clip" || action == "segment-clip" {
     if len(command) != 5 || len(command[1]) != 22 || !regex_match(command[1], "^[A-Za-z0-9_-]+$") {
         invalid("expected_camera_id_from_ms_to_ms_and_clip_path")
     }
     for index in [2, 3] {
         if len(command[index]) > 15 || !regex_match(command[index], "^[0-9]+$") { invalid("expected_utc_epoch_milliseconds") }
     }
-    if to_int(command[2]) >= to_int(command[3]) || !starts_with(command[4], "/") { invalid("invalid_clip_range_or_path") }
-    let selected := call("GET", "/v1/recordings?camera=" + command[1] + "&since=" + command[2] + "&before=" + command[3], "", token)
+    if !starts_with(command[4], "/") { invalid("invalid_clip_range_or_path") }
+    mut query := "/v1/recordings?camera=" + command[1]
+    if action == "segment-clip" {
+        if to_int(command[3]) < 5 || to_int(command[3]) > 30 { invalid("invalid_recording_segment_duration") }
+        query += "&segment_start=" + command[2] + "&segment_seconds=" + command[3]
+    } else {
+        if to_int(command[2]) >= to_int(command[3]) { invalid("invalid_clip_range_or_path") }
+        query += "&since=" + command[2] + "&before=" + command[3]
+    }
+    let selected := call("GET", query, "", token)
     require_success(selected)
     let frames := parse_json(selected["_body"])["frames"]
     if len(frames) < 2 || len(frames) > 250 { invalid("select_between_two_and_250_frames") }

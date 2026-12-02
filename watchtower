@@ -45,6 +45,7 @@ Watchtower commands
   adapter CONFIG           Run an enrolled FFmpeg or snapshot source
   export ID DIRECTORY      Export a verified JPEG and evidence manifest
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
+  segment-clip CAMERA START SECONDS MP4  Export a contiguous recording segment
   status | doctor          Read service diagnostics
   diagnostic-receipt       Print shareable aggregate station diagnostics
   command                  Read Command Center status
@@ -54,6 +55,7 @@ Watchtower commands
   cameras | camera JSON    List or configure cameras
   zones CAMERA_ID          Read current zone schedule and sample diagnostics
   recordings | events     Read recent recordings or events
+  segments CAMERA [FROM TO]  List recording segments and their UTC timestamps
   delete-recording ID --confirm  Delete one unprotected recorded frame
   acknowledge JSON         Acknowledge an event
   alerts | alert JSON      List, acknowledge, resolve, or mark alerts as false positives
@@ -380,7 +382,7 @@ HELP
         export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
         exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-net-client --allow-process-exec src/cli.kujo -- "$command" "$@"
         ;;
-    adapter-enroll|export|clip)
+    adapter-enroll|export|clip|segment-clip)
         [[ -s "$WATCHTOWER_DATA/admin.token" ]] || { echo 'Run ./watchtower init first.' >&2; exit 2; }
         export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
         exec "$runtime" run --isolated-imports --untrusted --allow-env-read --allow-fs-read --allow-fs-write --allow-fs-delete --allow-net-client --allow-process-exec src/cli.kujo -- "$command" "$@"

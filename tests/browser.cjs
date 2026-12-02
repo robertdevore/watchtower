@@ -371,6 +371,13 @@ async function recordingDeletionFixture(page) {
     await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     await page.getByRole('button', {name: 'Verify evidence'}).click();
     await page.getByText(/^Verified · /).waitFor();
+    await page.getByText('Recording segments', {exact: true}).click();
+    const segmentRequest = page.waitForResponse(response => new URL(response.url()).searchParams.has('segment_start'));
+    await page.getByRole('button', {name: 'Open segment'}).first().click();
+    const selection = await segmentRequest;
+    assert.equal(selection.status(), 200);
+    assert.ok((await selection.json()).frames.length);
+    await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     await page.getByRole('button', {name: 'Events', exact: true}).click();
     await page.getByRole('heading', {name: 'Near wall'}).waitFor();
     await page.getByRole('button', {name: 'Analyst', exact: true}).click();

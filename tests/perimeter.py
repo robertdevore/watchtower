@@ -122,3 +122,4 @@ def verify_recording_modes(request, submit, root, admin, viewer, camera, black, 
     events = request("/v1/events", 200, key=admin)["events"]
     assert any(row["kind"] == "motion" and row["frame_id"] == observed_only["id"] for row in events)
     print("Manual start, stop and expiry and event-only footage boundaries passed")
+    return sequence

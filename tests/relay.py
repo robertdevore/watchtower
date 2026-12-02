@@ -83,6 +83,11 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         historical = {}
         assert relayed("/v1/recordings/frame?id=" + frame, 200, review["token"], response_headers=historical) == footage
         assert "x-watchtower-live-remaining-ms" not in historical
+        grouped = relayed("/v1/recordings?group=segments&camera=" + camera, 200, review["token"])
+        assert grouped["segments"] and grouped["segments"][0]["segment_seconds"] == 30
+        other_camera = local_request("/v1/evidence?id=" + other_frame, 200, key=admin)["frame"]["camera_id"]
+        assert relayed("/v1/recordings?group=segments&camera=" + other_camera, 200, review["token"])["segments"] == []
+        relayed("/v1/recordings?group=segments&camera=" + camera, 403, live["token"])
         relayed("/v1/recordings/delete", 404, review["token"], {"id": frame, "confirm": True})
         relayed("/v1/recordings/bookmarks", 404, review["token"])
         relayed("/v1/recordings/frame?id=" + other_frame, 404, review["token"])

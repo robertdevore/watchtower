@@ -52,9 +52,10 @@ if file_exists(binding_path) {
 }
 let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
+let segment_key := "coalesce(segment_started_at,received_at/30000*30000)"
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 19 { throw("station data requires a newer Watchtower release") }
+if storage_version > 20 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -97,6 +98,14 @@ if storage_version < 15 {
 }
 db_execute(setup_db, "CREATE INDEX IF NOT EXISTS cameras_retention_override ON cameras(retention_hours) WHERE retention_hours IS NOT NULL", [])
 if storage_version < 19 { install_recording_meter(setup_db, current_timestamp()) }
+if storage_version < 20 {
+    add_column("cameras", "segment_seconds", "INTEGER NOT NULL DEFAULT 30 CHECK(segment_seconds BETWEEN 5 AND 30)")
+    add_column("cameras", "segment_anchor_at", "INTEGER NOT NULL DEFAULT 0 CHECK(segment_anchor_at>=0)")
+    add_column("frames", "segment_seconds", "INTEGER NOT NULL DEFAULT 30 CHECK(segment_seconds BETWEEN 5 AND 30)")
+    add_column("frames", "segment_started_at", "INTEGER")
+    db_execute(setup_db, "CREATE INDEX IF NOT EXISTS recording_segments ON frames(camera_id," + segment_key + ",segment_seconds,received_at) WHERE recorded=1", [])
+    db_execute(setup_db, "PRAGMA user_version=20", [])
+}
 db_execute(setup_db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE manual_started_at<>0 OR manual_until<>0", [])
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}',motion_cells='' WHERE zone_state<>'{}' OR motion_cells<>''", [])
 let unfinished_backup := db_query(setup_db, "SELECT r.id FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id WHERE r.status='running' AND w.kind='backup' ORDER BY r.started_at DESC,r.id LIMIT 1", [])
@@ -363,7 +372,7 @@ func status(db, req) {
 
 func camera_rows(db) {
     let now := current_timestamp()
-    return db_query(db, "SELECT id,name,group_name,tags,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,retention_hours,last_at,last_motion,health,width,height,outage,CASE WHEN manual_until>? THEN manual_until END AS manual_recording_until,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [now, now - 4000])
+    return db_query(db, "SELECT id,name,group_name,tags,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,retention_hours,segment_seconds,last_at,last_motion,health,width,height,outage,CASE WHEN manual_until>? THEN manual_until END AS manual_recording_until,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [now, now - 4000])
 }
 
 func cameras(db, req, session) {
@@ -448,6 +457,8 @@ func configuration(db, req) {
         tags = push(tags,clean)
     }
     let mode := field(data, "mode", row["mode"])
+    let segment_seconds := field(data, "segment_seconds", row["segment_seconds"])
+    if !bounded_int(segment_seconds,5,30) { return problem(400,"invalid_recording_segment_duration") }
     let retention := field(data, "retention_hours", row["retention_hours"])
     if retention != null && !bounded_int(retention,1,8760) { return problem(400,"invalid_camera_retention") }
     let schedule_start := field(data, "schedule_start", row["schedule_start"])
@@ -479,6 +490,9 @@ func configuration(db, req) {
     }
     if mode != row["mode"] && row["manual_until"] != 0 {
         db_execute(db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE id=?", [id])
+    }
+    if segment_seconds != row["segment_seconds"] {
+        db_execute(db, "UPDATE cameras SET segment_seconds=?,segment_anchor_at=? WHERE id=?", [segment_seconds,current_timestamp(),id])
     }
     mut cells := row["excluded_cells"]
     if cells == "" || encoded_masks != row["masks"] || encoded_exclusions != row["exclusions"] {
@@ -811,7 +825,7 @@ func frame_rejection(row, req) {
 }
 
 func media_policy(row) {
-    return sha256(to_json([row["id"], row["masks"], row["exclusions"], row["capture_policy_at"]]))
+    return sha256(to_json([row["id"], row["masks"], row["exclusions"], row["capture_policy_at"], row["segment_anchor_at"], row["segment_seconds"]]))
 }
 
 func vision_due(row, zones, detector, at) {
@@ -826,7 +840,7 @@ func vision_policy(row, zones) {
 
 func capture_plan(db, req) {
     let at := current_timestamp()
-    let row := device_record(db,req,"cameras.id,state,sequence,last_at,next_frame_at,masks,exclusions,zones,last_inference,capture_policy_at",true)
+    let row := device_record(db,req,"cameras.id,state,sequence,last_at,next_frame_at,masks,exclusions,zones,last_inference,capture_policy_at,segment_anchor_at,segment_seconds",true)
     let rejected := frame_rejection(row, req)
     if rejected != null { return rejected }
     if next_frame_slot(at, row["last_at"], row["next_frame_at"]) == 0 { return problem(429, "camera_frame_rate_limited") }
@@ -1010,8 +1024,11 @@ func frame(db, req, prepared, worker_media) {
     db_execute(db, "RELEASE frame_retention", [])
     mut buffer_mode := ""
     if reactive["eligible"] { buffer_mode = mode }
-    db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode) VALUES(?,?,?,?,?,?,?,?,?)",
-        [id, row["id"], now, stamp, digest, jpg_size, recorded, to_json(masks["pixels"]), buffer_mode])
+    let segment_duration := row["segment_seconds"] * 1000
+    let anchor := min(row["segment_anchor_at"],now)
+    let segment_start := anchor + to_int(floor((now-anchor)/(segment_duration*1.0)))*segment_duration
+    db_execute(db, "INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks,buffer_mode,segment_started_at,segment_seconds) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        [id, row["id"], now, stamp, digest, jpg_size, recorded, to_json(masks["pixels"]), buffer_mode,segment_start,row["segment_seconds"]])
     if recorded == 1 { recording_transition(db, row["id"], commit_at, id, "recording_write_recovered", {}) }
     observe_alert_health(db, row["id"], health, now)
     db_execute(db, "UPDATE alerts SET resolved_at=max(?,last_seen),resolution='write_recovered' WHERE resolved_at IS NULL AND group_key='write' AND rule_id IN (SELECT id FROM alert_rules WHERE kind IN ('storage','recording_failure')) AND (camera_id IS NULL OR (?=1 AND camera_id=?))", [now, recorded, row["id"]])
@@ -1112,8 +1129,40 @@ func int_query(query, name, fallback) {
     return to_int(value)
 }
 
+func segmented_recordings(db, req, session, catalogue) {
+    let query := req["query"]
+    let camera := field(query,"camera","")
+    if !valid_id(camera) { return problem(400,"invalid_camera") }
+    let viewer := session["id"]
+    let limit := 251
+    if viewer != "" && one(db, "SELECT 1 AS visible FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=? AND c.state<>'revoked'", [viewer,camera]) == null {
+        if catalogue { return json(200,{"segments":[],"limit":100,"has_more":false}) }
+        return json(200,{"frames":[],"limit":limit})
+    }
+    if catalogue {
+        let since := int_query(query,"since",0)
+        let before := page(req)
+        let rows := db_query(db, "SELECT " + segment_key + " AS started_at,segment_seconds,min(received_at) AS first_received_at,max(received_at) AS last_received_at,count(*) AS frames,sum(bytes) AS bytes FROM frames INDEXED BY recording_segments WHERE recorded=1 AND camera_id=? AND " + segment_key + ">=? AND " + segment_key + "<? AND received_at>=? AND received_at<? GROUP BY " + segment_key + ",segment_seconds ORDER BY " + segment_key + " DESC,segment_seconds DESC LIMIT 101", [camera,max(0,since-29999),before,since,before])
+        mut limited := []
+        for row in rows {
+            if len(limited) == 100 { break }
+            limited = push(limited,row)
+        }
+        return json(200,{"segments":limited,"limit":100,"has_more":len(rows)>100})
+    }
+    let start := int_query(query,"segment_start",-1)
+    let seconds := int_query(query,"segment_seconds",0)
+    if start < 0 || !bounded_int(seconds,5,30) { return problem(400,"invalid_recording_segment") }
+    let rows := db_query(db, "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames INDEXED BY recording_segments WHERE recorded=1 AND camera_id=? AND " + segment_key + "=? AND segment_seconds=? AND received_at>=? AND received_at<? ORDER BY received_at DESC,id LIMIT 251", [viewer,camera,start,seconds,int_query(query,"since",0),page(req)])
+    return json(200,{"frames":rows,"limit":limit})
+}
+
 func recordings(db, req, session) {
     let query := req["query"]
+    let catalogue := field(query,"group","") == "segments"
+    if catalogue || has_key(query,"segment_start") != 0 || has_key(query,"segment_seconds") != 0 {
+        return segmented_recordings(db,req,session,catalogue)
+    }
     let camera := field(query, "camera", "")
     if camera != "" && !valid_id(camera) { return problem(400, "invalid_camera") }
     let rows := db_query(db, "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked')) ORDER BY received_at DESC,id LIMIT 251", [session["id"], camera, camera, page(req), int_query(query, "since", 0), session["id"], session["id"]])

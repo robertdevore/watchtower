@@ -164,7 +164,8 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (19,)
+        assert database.execute("PRAGMA user_version").fetchone() == (20,)
+        assert database.execute("SELECT segment_seconds FROM frames WHERE id=?", (evidence["segment_frame"],)).fetchone() == (12,)
         assert database.execute("SELECT sum(bytes) FROM recorded_minute").fetchone()[0] >= 65536
         assert database.execute("SELECT label FROM recording_bookmarks WHERE frame_id=?", (evidence["id"],)).fetchone() == ("Enrollment review",)
         assert database.execute("SELECT hours FROM event_recording_retention").fetchall() == [(48,)]
@@ -200,6 +201,11 @@ os._exit(0)
             DROP TRIGGER recorded_minute_promote;
             DROP TABLE recorded_minute;
             DROP TABLE recording_meter;
+            DROP INDEX recording_segments;
+            ALTER TABLE frames DROP COLUMN segment_started_at;
+            ALTER TABLE frames DROP COLUMN segment_seconds;
+            ALTER TABLE cameras DROP COLUMN segment_anchor_at;
+            ALTER TABLE cameras DROP COLUMN segment_seconds;
             DROP TABLE motion_baseline_coverage;
             DROP TABLE motion_baseline_policies;
             DROP TABLE motion_baseline_samples;
@@ -264,7 +270,7 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (19,)
+            assert database.execute("PRAGMA user_version").fetchone() == (20,)
             assert database.execute("SELECT count(*) FROM recorded_minute").fetchone() == (0,)
             assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
@@ -288,6 +294,7 @@ os._exit(0)
                 else:
                     assert json.load(response)["state"] == "active"
         verify_camera_retention(base, restored, new_admin, evidence["bytes"], restored_env)
+        verify_interrupted_segment(base, restored, new_admin, evidence["bytes"], restored_env)
     finally:
         if station_service.poll() is None:
             station_service.terminate()
@@ -451,6 +458,33 @@ def verify_camera_retention(base, restored, token, jpeg, env):
         assert database.execute("SELECT count(*) FROM audit WHERE action=?", ("recording_deleted:" + removable,)).fetchone() == (1,)
         assert database.execute("SELECT bytes=(SELECT sum(bytes) FROM frames) FROM media_totals").fetchone() == (1,)
     print("Manual deletion preserved protected footage and retried pending file removal after volume recovery")
+
+
+def verify_interrupted_segment(base, restored, token, jpeg, env):
+    camera = token_urlsafe(16)
+    start = (int(time.time() * 1000) // 30000 - 2) * 30000
+    with sqlite3.connect(restored / "state.sqlite") as db:
+        db.execute("INSERT INTO cameras(id,name,source,credential,state) VALUES(?,'Interrupted fixture','fixture',?,'disabled')",
+                   (camera, hashlib.sha256(camera.encode()).hexdigest()))
+        for offset in (1000, 8000):
+            frame = token_urlsafe(16)
+            path = restored / "media" / (frame + ".jpg")
+            path.write_bytes(jpeg)
+            path.chmod(0o600)
+            db.execute("INSERT INTO frames(id,camera_id,received_at,captured_at,digest,bytes,recorded,masks) VALUES(?,?,?,?,?,?,1,'[]')",
+                       (frame, camera, start + offset, start + offset, hashlib.sha256(jpeg).hexdigest(), len(jpeg)))
+    catalogue = json.loads(command("./watchtower", "segments", camera, env=env, capture_output=True, text=True).stdout)
+    segment, = catalogue["segments"]
+    assert segment["started_at"] == start and segment["segment_seconds"] == 30 and segment["frames"] == 2
+    assert segment["last_received_at"] - segment["first_received_at"] == 7000
+    output = restored.parent / "interrupted-segment.mp4"
+    clip = subprocess.run(["./watchtower", "segment-clip", camera, str(start), "30", str(output)], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=15)
+    assert clip.returncode and "recording gap" in clip.stdout and not output.exists()
+    first = urllib.request.Request(base + "/v1/recordings/frame?id=" + frame, headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(first, timeout=4) as response:
+        assert response.read() == jpeg
+    print("Interrupted legacy segment kept its verified frames and refused continuous export")
 
 
 def verify_backup_rejects_live_camera_state(backup, env, frame_id):
@@ -1214,7 +1248,35 @@ def run(service, root, core, gateway, env, black, motion):
         exposures = db.execute("SELECT frame_id,json_extract(detail,'$.direction') FROM events WHERE camera_id=? AND kind='exposure_change' AND json_extract(detail,'$.zone')=?", (camera, zone["name"])).fetchall()
     assert exposures == [(bright, "brighter")], exposures
     print("Uniform exposure change observed independently with bounded event frequency")
-    verify_recording_modes(request, submit, root, admin, review["token"], camera, black, motion, sequence + 3)
+    sequence = verify_recording_modes(request, submit, root, admin, review["token"], camera, black, motion, sequence + 3)
+
+    request("/v1/cameras", 400, {"id": camera, "segment_seconds": 31}, admin)
+    captured_segments = []
+    for duration in (12, 9):
+        request("/v1/cameras", 200, {"id": camera, "mode": "continuous", "segment_seconds": duration}, admin)
+        results = []
+        for _ in range(2):
+            sequence += 1
+            time.sleep(.17)
+            results.append(submit(sequence, black))
+        catalogue_path = "/v1/recordings?group=segments&camera=" + camera
+        segment = request(catalogue_path, 200, key=admin)["segments"][0]
+        assert segment["segment_seconds"] == duration and segment["frames"] == 2
+        segment_path = f"/v1/recordings?camera={camera}&segment_start={segment['started_at']}&segment_seconds={duration}"
+        frames_in_segment = request(segment_path, 200, key=review["token"])["frames"]
+        assert [item["id"] for item in reversed(frames_in_segment)] == [item["id"] for item in results]
+        captured_segments.append((segment, results[0]["id"]))
+    assert captured_segments[0][0]["started_at"] < captured_segments[1][0]["started_at"]
+    assert [row["segment_seconds"] for row in request(catalogue_path, 200, key=admin)["segments"][:2]] == [9, 12]
+    oldest, segment_frame = captured_segments[0]
+    output = root.parent / "recording-segment.mp4"
+    result = command("./watchtower", "segment-clip", camera, str(oldest["started_at"]), "12", str(output),
+                     env=env, capture_output=True, text=True, timeout=15)
+    assert json.loads(result.stdout)["frames"] == 2 and output.stat().st_size > 500
+    codec = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+                    "-of", "csv=p=0", str(output), capture_output=True, text=True)
+    assert codec.stdout.strip() == "h264"
+    print("Configured segment boundaries stayed stable and exact archival selection exported")
 
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
@@ -1243,7 +1305,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/cameras", 200, {"id": adapter_id, "action": "start-recording", "duration_minutes": 15}, admin)
     adapter_credential = json.loads(config.read_text())["credential"]
     print(json.dumps({"fixture": "synthetic", "single_lan_loopback_frame_ms": round(duration * 1000, 1), "result": "passed"}))
-    return {"id": frame, "bytes": stored, "admin": admin, "device": adapter_credential}
+    return {"id": frame, "bytes": stored, "admin": admin, "device": adapter_credential, "segment_frame": segment_frame}
 
 if __name__ == "__main__":
     main()
