@@ -1093,6 +1093,7 @@ def run(service, root, core, gateway, env, black, motion):
     try:
         found, = request("/v1/events?kind=object&zone=Loading%20Bay", 200, key=admin)["events"]
         assert found["id"] == object_event and found["recording_received_at"] is None
+        assert request("/v1/events/inspect?id=" + object_event, 200, key=admin) == {"event": found}
         unicode_query = urllib.parse.urlencode({"kind": "object", "zone": "Café + freight"})
         assert [row["id"] for row in request("/v1/events?" + unicode_query, 200, key=admin)["events"]] == [object_event]
         assert request("/v1/events?kind=object&zone=Bay", 200, key=admin)["events"] == []
@@ -1201,7 +1202,8 @@ def run(service, root, core, gateway, env, black, motion):
     assert request(recording_inspect + redacted["id"], 200, key=export["token"])["recording"]["masks"] == "[]"
     observation = request(event_inspect + event_id, 200, key=admin)
     assert observation["event"]["frame_id"] == frame and observation["event"]["footage_available"] == 1
-    assert request(event_inspect + event_id, 200, key=review["token"]) == observation
+    assert observation["event"]["retention_hours"] == 48
+    assert request(event_inspect + event_id, 200, key=review["token"]) == {"event": {**observation["event"], "retention_hours": None}}
     for name, selected, expected in (("recording", frame, info), ("event", event_id, observation)):
         assert json.loads(command("./watchtower", name, selected, env=env, capture_output=True, text=True).stdout) == expected
         for arguments in ((), ("invalid",), (selected, "extra")):
