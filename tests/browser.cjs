@@ -312,7 +312,7 @@ async function recordingDeletionFixture(page) {
   let frames = [removableFrame, protectedFrame];
   let bookmark = null;
   const deletions = [];
-  await page.route(/\/v1\/recordings\?/, route => route.fulfill({json: {frames}}));
+  await page.route(/\/v1\/recordings(?:\?|$)/, route => route.fulfill({json: {frames}}));
   await page.route(/\/v1\/recordings\/frame\?id=/, route => route.fulfill({
     contentType: 'image/png',
     body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'),
