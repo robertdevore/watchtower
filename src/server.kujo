@@ -1131,17 +1131,26 @@ func gateway_commit(req) {
     },req,true)
 }
 
-func jpeg(id, digest, received_at, export_db, export_camera) {
+func jpeg(id, digest, live_frame, export_db, export_camera) {
     if !media_online() { return problem(503, "media_volume_unavailable") }
     let path := root + "/media/" + id + ".jpg"
     if !file_exists(path) { return problem(404, "footage_unavailable") }
-    let data := read_binary_file_beneath(root + "/media", id + ".jpg", max_frame)
+    mut data := read_binary_file_beneath(root + "/media", id + ".jpg", max_frame)
     if sha256(data) != digest { return problem(409, "recording_integrity_failed") }
     mut metadata := {"Content-Type":"image/jpeg", "X-Watchtower-Frame":id}
-    if received_at != null {
+    if live_frame != null {
+        let received_at := live_frame["received_at"]
+        if current_timestamp()-received_at >= 4000 { return problem(404,"frame_stale") }
+        if live_frame["quality"] == "compact" && (live_frame["width"] > 320 || live_frame["height"] > 240) {
+            let preview := spawn_process(["build/watchtower-native","live-preview"],
+                {"stdin":data,"timeout_ms":1500,"max_output_bytes":262144,"inherit_env":false})
+            if !preview.success || preview.stdout_truncated { return problem(503,"live_preview_unavailable") }
+            data = decode_base64(parse_json(preview.stdout))
+        }
         let remaining := 4000 - max(0,current_timestamp() - received_at)
         if remaining <= 0 { return problem(404, "frame_stale") }
         metadata["X-Watchtower-Live-Remaining-Ms"] = to_string(remaining)
+        metadata["X-Watchtower-Live-Quality"] = live_frame["quality"]
     }
     if export_db != null { audit(export_db,export_camera,"jpeg_export_prepared:" + id) }
     return headers(set_headers(http_response(200, data), metadata))
@@ -1150,9 +1159,12 @@ func jpeg(id, digest, received_at, export_db, export_camera) {
 func live(db, req, session) {
     let id := field(req["query"], "camera", "")
     if !valid_id(id) { return problem(400, "invalid_camera") }
-    let row := one(db, "SELECT f.id,f.digest,f.received_at FROM cameras c JOIN frames f ON f.id=c.last_frame WHERE c.id=? AND c.state='active' AND c.last_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.session_id=? AND v.camera_id=c.id))", [id, current_timestamp() - 4000, session["id"], session["id"]])
+    let quality := field(req["query"],"quality","full")
+    if !contains(["full","compact"],quality) { return problem(400,"invalid_live_quality") }
+    mut row := one(db, "SELECT f.id,f.digest,f.received_at,c.width,c.height FROM cameras c JOIN frames f ON f.id=c.last_frame WHERE c.id=? AND c.state='active' AND c.last_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v WHERE v.session_id=? AND v.camera_id=c.id))", [id, current_timestamp() - 4000, session["id"], session["id"]])
     if row == null { return problem(404, "frame_stale") }
-    return jpeg(row["id"], row["digest"], row["received_at"],null,null)
+    row["quality"] = quality
+    return jpeg(row["id"],row["digest"],row,null,null)
 }
 
 func page(req) {

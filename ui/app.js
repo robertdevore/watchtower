@@ -15,6 +15,7 @@ let desktopAlerts = null;
 let playbackTimer = null;
 let playbackRequest = 0;
 let liveGroup = '';
+let liveQuality = 'full';
 let liveCards = new Map();
 const urls = new Set();
 const liveFrameTimers = new Map();
@@ -71,9 +72,14 @@ async function request(path, data, binary = false) {
   return binary ? response.blob() : response.json();
 }
 
-async function requestLiveFrame(camera) {
+async function requestLiveFrame(camera, quality = 'full') {
   const started = performance.now();
-  const response = await requestResponse('live?camera=' + encodeURIComponent(camera));
+  let path = 'live?camera=' + encodeURIComponent(camera);
+  if (quality === 'compact') path += '&quality=compact';
+  const response = await requestResponse(path);
+  if (quality === 'compact' && response.headers.get('X-Watchtower-Live-Quality') !== quality) {
+    throw new Error('Compact preview unavailable');
+  }
   const remaining = Number(response.headers.get('X-Watchtower-Live-Remaining-Ms'));
   if (!Number.isInteger(remaining) || remaining < 1 || remaining > 4000) throw new Error('Frame freshness unavailable');
   return {blob: await response.blob(), deadline: started + remaining};
@@ -239,7 +245,11 @@ async function live(id) {
   groups.setAttribute('aria-label', 'Camera group');
   groups.addEventListener('change', () => { liveGroup = groups.value; });
   const grid = element('div', undefined, 'grid');
-  workspace.append(title, meters, groups, grid);
+  const controls = element('div', undefined, 'row');
+  controls.append(groups);
+  const quality = selectControl(controls, 'Live quality', [['full', 'Full detail'], ['compact', 'Compact (up to 320 × 240)']]);
+  quality.value = liveQuality;
+  workspace.append(title, meters, controls, grid);
   liveCards = new Map();
 
   const conceal = (card, text) => {
@@ -252,6 +262,10 @@ async function live(id) {
     card.full.disabled = true;
     card.time = 0;
   };
+  quality.addEventListener('change', () => {
+    liveQuality = quality.value;
+    for (const card of liveCards.values()) conceal(card, 'Waiting for selected quality');
+  });
   const update = async () => {
     if (!current(id)) return;
     try {
@@ -286,7 +300,7 @@ async function live(id) {
         }
         if (camera.freshness !== 'fresh') { conceal(card, 'No fresh footage'); return; }
         const report = JSON.parse(camera.health);
-        const details = [camera.width + ' × ' + camera.height, 'Mode ' + camera.mode];
+        const details = ['Source ' + camera.width + ' × ' + camera.height, 'Mode ' + camera.mode];
         if (report.battery_percent >= 0) details.push('Battery ' + report.battery_percent + '%');
         if (camera.receipt_age_ms != null) details.push('Receipt age at poll ' + (camera.receipt_age_ms / 1000).toFixed(1) + ' s');
         if (camera.indexed_frames_5s != null) details.push((camera.indexed_frames_5s / 5).toFixed(1) + ' indexed FPS (5 s)');
@@ -294,16 +308,19 @@ async function live(id) {
         if (camera.recent_motion === 1) details.push('Motion observed in last 4 s');
         card.health.textContent = details.join(' · ');
         if (card.time === camera.last_at) return;
+        const selectedQuality = liveQuality;
         try {
-          const frame = await requestLiveFrame(camera.id);
-          if (!current(id)) return;
+          const frame = await requestLiveFrame(camera.id, selectedQuality);
+          if (!current(id) || selectedQuality !== liveQuality) return;
           if (!paintLiveFrame(card.img, frame, () => conceal(card, 'No fresh footage'))) return;
           card.time = camera.last_at;
           card.unavailable.hidden = true;
           card.full.disabled = false;
           card.status.classList.add('fresh');
           card.status.textContent = camera.source === 'fixture' ? 'Synthetic fixture' : 'Live';
-        } catch (error) { if (current(id)) conceal(card, 'Frame unavailable'); }
+        } catch (error) {
+          if (current(id) && selectedQuality === liveQuality) conceal(card, 'Frame unavailable');
+        }
       }));
       if (current(id)) message();
     } catch (error) {

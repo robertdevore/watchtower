@@ -4,6 +4,8 @@ Use **Workspace layout** after signing in. Operations opens the dashboard. Live 
 
 In Live view, administrators can see the latest frame's station receipt age at the time of the poll, indexed frames per second over the preceding five seconds, whether the station retained the latest frame, and whether it observed motion in the preceding four seconds. The frame rate counts frames still indexed during the sample window. The age measures time since receipt at the station. It excludes camera encoding, network transit and browser rendering. Live view and the dashboard preview clear footage when its frame-specific freshness interval expires, including during a stalled refresh. Live view also clears the associated indicators.
 
+Use **Live quality** to choose **Full detail** or **Compact (up to 320 × 240)** for the grid. Compact preserves the aspect ratio and sends the existing JPEG when it already fits the preview dimensions. It works over local Command and private Relay. The source resolution remains visible on each tile. **Save displayed frame** copies the selected preview. Use Timeline for the retained JPEG and evidence verification.
+
 ## Dashboard
 
 Operations shows the registered camera count, current receipt of fresh frames, active cameras with stale or no footage, and cameras whose latest fresh frame was retained. Alerts, recent events, health readings and candidate findings come from the local station. Network status identifies the loopback management interface and whether a LAN TLS gateway was configured. Live preview loads an authenticated frame for the selected camera and identifies synthetic sources.

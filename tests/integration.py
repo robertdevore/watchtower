@@ -713,6 +713,32 @@ def verify_media_changes(request, root, admin, black):
     third = upload(3, 9007199254740992, wide_black)
     assert status() == {**third, "captured_at": 0, "sequence": 3}
 
+    live_path = "/v1/live?camera=" + camera_id
+    normalized = (root / "media" / (third["id"] + ".jpg")).read_bytes()
+    headers = {}
+    assert request(live_path, 200, key=admin, response_headers=headers) == normalized
+    assert headers["x-watchtower-live-quality"] == "full"
+    scoped = request("/v1/viewer-sessions", 201, {"action": "create", "label": "Compact preview fixture",
+                     "role": "live", "hours": 1, "cameras": [camera_id]}, admin)
+    compact = request(live_path + "&quality=compact", 200, key=scoped["token"], response_headers=headers)
+    assert headers["x-watchtower-live-quality"] == "compact" and headers["x-watchtower-frame"] == third["id"]
+    assert 0 < int(headers["x-watchtower-live-remaining-ms"]) <= 4000
+    assert compact != normalized and len(compact) < len(normalized)
+    preview = root / "exports" / "compact.jpg"
+    preview.write_bytes(compact)
+    dimensions = command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                         "stream=width,height", "-of", "csv=p=0:s=x", str(preview),
+                         capture_output=True, text=True).stdout.strip()
+    assert dimensions == "320x180"
+    request(live_path + "&quality=unsupported", 400, key=admin)
+    request(live_path + "&quality=compact", 401)
+    request(live_path + "&quality=compact", 401, key=credential)
+    request(live_path + "&quality=compact", 404, key=admin, lan=True)
+    source = root / "media" / (third["id"] + ".jpg")
+    source.write_bytes(b"unverified preview source")
+    request(live_path + "&quality=compact", 409, key=scoped["token"])
+    source.write_bytes(normalized)
+
     recorded = request("/v1/recordings?camera=" + camera_id, 200, key=admin)["frames"]
     assert [(frame["id"], frame["captured_at"]) for frame in recorded] == [
         (third["id"], 0), (second["id"], 1000), (first["id"], 2200000000000),

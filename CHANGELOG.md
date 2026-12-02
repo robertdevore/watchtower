@@ -4,6 +4,7 @@
 
 - Added a Kujo control plane and native Android Camera2 app with separate TLS ingress, single-use enrollment, administrator approval and device revocation.
 - Added live views, timestamped frame storage, motion zones, privacy masks, recording rules, historical playback, evidence verification and export.
+- Added full-detail and compact live preview selection for local and Relay viewers.
 - Added local adapter contracts, FFmpeg ingestion and clip conversion, optional Apple Vision sampling, aggregate analysis, property layouts, and storage maintenance.
 - Added an explicitly started private HTTPS Relay for camera-scoped viewing.
 - Added a local Analyst conversation with camera-scoped observations and on-demand recording citations.

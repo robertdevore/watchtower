@@ -223,6 +223,8 @@ func main() {
 		err = discoveryCommand(os.Args[2:])
 	case len(os.Args) >= 2 && os.Args[1] == "model":
 		err = modelCommand(os.Args[2:])
+	case len(os.Args) == 2 && os.Args[1] == "live-preview":
+		err = livePreview(os.Stdin, os.Stdout)
 	case len(os.Args) == 2 && os.Args[1] == "floor-plan":
 		err = floorPlan(os.Stdin)
 	case len(os.Args) == 6 && os.Args[1] == "backup":

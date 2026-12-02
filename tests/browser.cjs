@@ -105,6 +105,55 @@ async function liveFreshnessFixture(page) {
   }
 }
 
+async function liveQualityFixture(page) {
+  const camera = {id: 'Q'.repeat(22), name: 'Preview fixture', state: 'active', source: 'fixture',
+    freshness: 'fresh', mode: 'continuous', width: 640, height: 360, last_at: 1, health: '{}'};
+  const fullRequested = Promise.withResolvers();
+  const compactRequested = Promise.withResolvers();
+  const releaseFull = Promise.withResolvers();
+  const releaseCompact = Promise.withResolvers();
+  let fullRequests = 0;
+  const response = {
+    contentType: 'image/png', headers: {'X-Watchtower-Live-Remaining-Ms': '4000'},
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'),
+  };
+  await page.route(/\/v1\/cameras\?brief=1$/, route => route.fulfill({json: {cameras: [camera]}}));
+  await page.route(/\/v1\/live\?camera=/, async route => {
+    const quality = new URL(route.request().url()).searchParams.get('quality');
+    if (quality === 'compact') {
+      compactRequested.resolve();
+      await releaseCompact.promise;
+    } else if (++fullRequests === 1) {
+      fullRequested.resolve();
+      await releaseFull.promise;
+    }
+    await route.fulfill({...response, headers: {...response.headers, 'X-Watchtower-Live-Quality': quality || 'full'}});
+  });
+  try {
+    await page.goto(process.env.WATCHTOWER_BROWSER_URL);
+    const token = page.getByLabel('Access token');
+    await token.fill(process.env.WATCHTOWER_TEST_TOKEN);
+    await token.press('Enter');
+    await fullRequested.promise;
+    const card = page.locator('article').filter({hasText: camera.name});
+    const quality = page.getByRole('combobox', {name: 'Live quality'});
+    assert.equal(await quality.inputValue(), 'full');
+    await quality.selectOption('compact');
+    releaseFull.resolve();
+    await compactRequested.promise;
+    assert.equal(await card.locator('img').isVisible(), false, 'a full-detail response in flight cannot overwrite the selected quality');
+    releaseCompact.resolve();
+    await card.locator('img').waitFor({state: 'visible'});
+    assert.match(await card.locator('small').textContent(), /Source 640 × 360/);
+    await quality.selectOption('full');
+    await card.locator('img').waitFor({state: 'visible'});
+    assert.equal(fullRequests, 2);
+  } finally {
+    releaseFull.resolve();
+    releaseCompact.resolve();
+  }
+}
+
 async function recordingDeletionFixture(page) {
   const protectedFrame = {id: 'P'.repeat(22), received_at: 1000, protected: 1};
   const removableFrame = {id: 'R'.repeat(22), camera_id: 'A'.repeat(22), received_at: 2000, protected: 0};
@@ -222,6 +271,12 @@ async function historyPaginationFixture(page) {
     }
     const unexpected = [];
     page.on('pageerror', (error) => unexpected.push(error.message));
+    if (process.env.WATCHTOWER_LIVE_QUALITY_FIXTURE) {
+      await liveQualityFixture(page);
+      assert.deepEqual(unexpected, []);
+      process.stdout.write('Browser live quality selection and stale-response guard passed\n');
+      return;
+    }
     if (process.env.WATCHTOWER_DESKTOP_ALERT_FIXTURE) {
       await desktopAlertFixture(page);
       assert.deepEqual(unexpected, []);

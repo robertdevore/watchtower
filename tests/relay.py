@@ -75,6 +75,10 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         freshness = {}
         assert relayed("/v1/live?camera=" + camera, 200, live["token"], response_headers=freshness).startswith(b"\xff\xd8")
         assert 0 < int(freshness["x-watchtower-live-remaining-ms"]) <= 4000
+        assert relayed("/v1/live?camera=" + camera + "&quality=compact", 200, live["token"],
+                       response_headers=freshness).startswith(b"\xff\xd8")
+        assert freshness["x-watchtower-live-quality"] == "compact"
+        assert 0 < int(freshness["x-watchtower-live-remaining-ms"]) <= 4000
         profile = relayed("/v1/session", 200, review["token"])
         assert profile["transport"] == "relay" and profile["recordings"] and not profile["exports"]
         live_camera, = relayed("/v1/cameras?brief=1", 200, review["token"])["cameras"]
