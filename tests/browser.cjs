@@ -71,6 +71,9 @@ async function desktopAlertFixture(page) {
 }
 
 async function liveFreshnessFixture(page) {
+  const start = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({time: start});
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
   const camera = {id: 'A'.repeat(22), name: 'Freshness fixture', state: 'active', source: 'fixture',
     freshness: 'fresh', mode: 'continuous', width: 320, height: 240, last_at: 1, health: '{}'};
   const pollPaused = Promise.withResolvers();
@@ -95,9 +98,15 @@ async function liveFreshnessFixture(page) {
     await token.fill(process.env.WATCHTOWER_TEST_TOKEN);
     await token.press('Enter');
     const card = page.locator('article').filter({hasText: camera.name});
-    await card.getByText('Synthetic fixture', {exact: true}).waitFor();
-    await pollPaused.promise;
-    await card.getByText('No fresh footage', {exact: true}).waitFor({timeout: 2500});
+    await card.locator('img').waitFor();
+    const stallDeadline = setTimeout(() => pollPaused.reject(new Error('The second camera poll did not start')), 5000);
+    try {
+      await Promise.all([page.clock.runFor(600), pollPaused.promise]);
+    } finally {
+      clearTimeout(stallDeadline);
+    }
+    await page.clock.runFor(1500);
+    await card.getByText('No fresh footage', {exact: true}).waitFor();
     assert.equal(await card.locator('img').isVisible(), false);
     assert.equal(await card.getByRole('button', {name: 'Full screen'}).isEnabled(), false);
   } finally {
