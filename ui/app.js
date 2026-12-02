@@ -756,6 +756,41 @@ async function storage(id) {
   } else if (data.media_available) {
     workspace.append(element('p', 'Recording filesystem capacity unavailable.', 'metrics'));
   }
+  if (data.recording_forecast) {
+    const forecast = data.recording_forecast;
+    const section = element('section', undefined, 'setting');
+    section.append(element('h2', 'Recording storage forecast'));
+    if (forecast.state === 'collecting') {
+      section.append(element('p', 'Collecting at least five minutes of recording history.'));
+    } else if (forecast.state === 'no_recordings') {
+      section.append(element('p', 'No recordings in the measured period. The station has no rate to project.'));
+    } else {
+      const size = bytes => {
+        if (bytes >= 1048576) return formatBytes(bytes);
+        if (bytes >= 1024) return (bytes / 1024).toLocaleString(undefined, {maximumFractionDigits: 1}) + ' KiB';
+        return bytes.toLocaleString() + ' B';
+      };
+      section.append(element('p', size(forecast.bytes_per_day) + ' per day at the measured recording rate.', 'metrics'));
+      const duration = seconds => {
+        if (seconds === 0) return 'now';
+        if (seconds < 60) return 'in less than a minute';
+        if (seconds < 3600) return 'in about ' + Math.round(seconds / 60) + ' min';
+        if (seconds < 86400) return 'in about ' + Math.round(seconds / 3600) + ' hr';
+        const days = Math.round(seconds / 86400);
+        return 'in about ' + days.toLocaleString() + (days === 1 ? ' day' : ' days');
+      };
+      const limits = element('ul');
+      limits.append(element('li', 'Unused media quota · ' + size(forecast.quota_headroom_bytes) +
+        ' · reaches its limit ' + duration(forecast.seconds_to_quota)));
+      if (forecast.seconds_to_filesystem_limit !== null) {
+        limits.append(element('li', 'Writable filesystem space · ' + size(forecast.filesystem_headroom_bytes) +
+          ' · reaches its limit ' + duration(forecast.seconds_to_filesystem_limit)));
+      }
+      section.append(limits, element('p', 'Measured from ' + localTime(forecast.window_from) + ' to ' + localTime(forecast.window_to) +
+        '. Estimates assume this workload continues and no space is reclaimed.', 'muted'));
+    }
+    workspace.append(section);
+  }
   if (data.recording_write_incidents_last_24h?.length) {
     const categories = {
       volume_unavailable: 'volume unavailable', space_exhausted: 'filesystem space exhausted',

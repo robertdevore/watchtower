@@ -1,4 +1,4 @@
-from src.media_index import install_media_index, stored_bytes, retention_candidates
+from src.media_index import install_media_index, stored_bytes, retention_candidates, install_recording_meter, recording_forecast, prune_recording_meter
 
 let db := db_connect("sqlite", ":memory:")
 for sql in split(read_file("src/schema.sql"), ";") {
@@ -64,5 +64,30 @@ db_execute(db,"DELETE FROM event_recording_retention WHERE event_id='long-event'
 assert(len(retention_candidates(db, policies_now, 2, false)) == 3, "removing the longer policy exposes the shorter shared policy")
 db_execute(db,"DELETE FROM frames WHERE id='linked'",[])
 assert(len(db_query(db,"SELECT 1 FROM event_recording_retention WHERE frame_id='linked'",[])) == 0, "removed footage releases all linked policies")
+install_recording_meter(db,60001)
+install_recording_meter(db,120000)
+assert(db_query(db,"PRAGMA user_version",[])[0]["user_version"] == 19, "recording meter schema version")
+assert(len(db_query(db,"SELECT * FROM recorded_minute",[])) == 0, "migration cannot infer bytes already expired")
+let filesystem := {"available_bytes":20,"read_only":false}
+assert(recording_forecast(db,315000,0,100,true,filesystem)["state"] == "collecting", "at least five finished minutes")
+assert(recording_forecast(db,435000,0,100,true,filesystem)["state"] == "no_recordings", "zero samples produce no estimate")
+db_execute(db,"INSERT INTO frames VALUES ('meter-record','a',120000,0,'x',600,1,0,'[]'),('meter-buffer','a',180000,0,'x',360,0,0,'[]'),('meter-recent','a',600010,0,'x',6000,1,0,'[]')",[])
+db_begin_immediate(db)
+db_execute(db,"UPDATE frames SET recorded=1 WHERE id='meter-buffer'",[])
+db_rollback(db)
+assert(recording_forecast(db,615000,0,100,true,filesystem)["recorded_bytes"] == 600, "a rolled-back promotion contributes nothing")
+db_execute(db,"UPDATE frames SET recorded=1 WHERE id='meter-buffer'",[])
+db_execute(db,"UPDATE frames SET recorded=1 WHERE id='meter-buffer'",[])
+db_execute(db,"DELETE FROM frames WHERE id='meter-record'",[])
+let forecast := recording_forecast(db,615000,33,133,true,filesystem)
+assert(forecast["window_from"] == 120000 && forecast["window_to"] == 600000 && forecast["minutes"] == 8, "counts only complete minutes after setup")
+assert(forecast["recorded_frames"] == 2 && forecast["recorded_bytes"] == 960 && forecast["bytes_per_day"] == 172800, "promotion counts once and deletion does not hide previous writes")
+assert(forecast["seconds_to_quota"] == 50 && forecast["seconds_to_filesystem_limit"] == 10, "separate quota and physical capacity estimates")
+let read_only := recording_forecast(db,615000,134,133,true,{"available_bytes":20,"read_only":true})
+assert(read_only["seconds_to_quota"] == 0 && read_only["seconds_to_filesystem_limit"] == null && read_only["filesystem_state"] == "read_only", "physical headroom is unavailable while read-only")
+assert(recording_forecast(db,615000,33,133,false,null)["filesystem_state"] == "unavailable", "detached volume has no estimate")
+assert(recording_forecast(db,615000,33,133,true,null)["filesystem_state"] == "capacity_unknown", "missing telemetry has no estimate")
+prune_recording_meter(db,86655000)
+assert(len(db_query(db,"SELECT * FROM recorded_minute WHERE minute<4",[])) == 0, "meter counts age out independently of media retention")
 db_close(db)
-print("Media index migration, expiration order, and transactional accounting passed")
+print("Media index migration, expiration order, transactional accounting and recording forecast passed")

@@ -425,6 +425,10 @@ async function recordingDeletionFixture(page) {
     }, {times: 1});
     await page.getByRole('button', {name: 'Storage & diagnostics', exact: true}).click();
     await page.getByText(/^Recording filesystem ·/).waitFor();
+    await page.getByRole('heading', {name: 'Recording storage forecast'}).waitFor();
+    await page.getByText(/per day at the measured recording rate/).waitFor();
+    await page.getByText(/^Unused media quota ·/).waitFor();
+    await page.getByText(/^Writable filesystem space ·/).waitFor();
     await page.getByText(/^Station peak resident memory ·/).waitFor();
     await page.getByText(/^Station CPU since start ·/).waitFor();
     await page.getByText(/^LAN gateway ·/).waitFor();

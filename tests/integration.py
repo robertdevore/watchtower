@@ -164,7 +164,8 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (18,)
+        assert database.execute("PRAGMA user_version").fetchone() == (19,)
+        assert database.execute("SELECT sum(bytes) FROM recorded_minute").fetchone()[0] >= 65536
         assert database.execute("SELECT label FROM recording_bookmarks WHERE frame_id=?", (evidence["id"],)).fetchone() == ("Enrollment review",)
         assert database.execute("SELECT hours FROM event_recording_retention").fetchall() == [(48,)]
         assert database.execute("SELECT retention_hours FROM cameras WHERE name='Synthetic evaluation'").fetchone() == (72,)
@@ -195,6 +196,10 @@ os._exit(0)
             DROP TRIGGER frames_total_delete;
             DROP TRIGGER frames_total_resize;
             DROP TABLE media_totals;
+            DROP TRIGGER recorded_minute_insert;
+            DROP TRIGGER recorded_minute_promote;
+            DROP TABLE recorded_minute;
+            DROP TABLE recording_meter;
             DROP TABLE motion_baseline_coverage;
             DROP TABLE motion_baseline_policies;
             DROP TABLE motion_baseline_samples;
@@ -259,7 +264,8 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (18,)
+            assert database.execute("PRAGMA user_version").fetchone() == (19,)
+            assert database.execute("SELECT count(*) FROM recorded_minute").fetchone() == (0,)
             assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         for rejected_token in (evidence["admin"], rotated, recovered):
@@ -856,6 +862,17 @@ def run(service, root, core, gateway, env, black, motion):
     assert json.loads(analyst_cli.stdout)["count"] == history["count"]
     request("/v1/session", 404, {}, live["token"], lan=True)
     request("/v1/diagnostics", 401, key=review["token"])
+    fixture_minute = int(time.time() // 60) - 6
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("UPDATE recording_meter SET started_at=? WHERE id=1", (fixture_minute * 60000,))
+        database.execute("INSERT INTO recorded_minute VALUES(?,65536,2)", (fixture_minute,))
+    diagnostics = request("/v1/diagnostics", 200, key=admin)
+    forecast = diagnostics["recording_forecast"]
+    assert forecast["state"] == "measured" and forecast["minutes"] >= 5 and forecast["recorded_bytes"] >= 65536
+    expected_rate = forecast["recorded_bytes"] * 1440 / forecast["minutes"]
+    assert expected_rate <= forecast["bytes_per_day"] <= expected_rate + 1
+    assert forecast["quota_headroom_bytes"] == max(0, diagnostics["settings"]["quota_bytes"] - diagnostics["media_bytes"])
+    assert forecast["filesystem_headroom_bytes"] == diagnostics["media_filesystem"]["available_bytes"]
     receipt_path = "/v1/diagnostic-receipt"
     request(receipt_path, 401, key=review["token"])
     request(receipt_path, 401, key=key)

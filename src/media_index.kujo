@@ -18,6 +18,69 @@ export func stored_bytes(db) {
     return db_query(db, "SELECT bytes FROM media_totals WHERE id=1", [])[0]["bytes"]
 }
 
+export func install_recording_meter(db, now) {
+    db_begin_immediate(db)
+    try {
+        db_execute(db, "CREATE TABLE IF NOT EXISTS recording_meter (id INTEGER PRIMARY KEY CHECK(id=1), started_at INTEGER NOT NULL CHECK(started_at>=0))", [])
+        db_execute(db, "INSERT OR IGNORE INTO recording_meter(id,started_at) VALUES(1,?)", [now])
+        db_execute(db, "CREATE TABLE IF NOT EXISTS recorded_minute (minute INTEGER PRIMARY KEY CHECK(minute>=0), bytes INTEGER NOT NULL CHECK(bytes>0), frames INTEGER NOT NULL CHECK(frames>0))", [])
+        let count_frame := "INSERT INTO recorded_minute VALUES(NEW.received_at/60000,NEW.bytes,1) ON CONFLICT(minute) DO UPDATE SET bytes=bytes+excluded.bytes,frames=frames+1"
+        db_execute(db, "CREATE TRIGGER IF NOT EXISTS recorded_minute_insert AFTER INSERT ON frames WHEN NEW.recorded=1 BEGIN " + count_frame + "; END", [])
+        db_execute(db, "CREATE TRIGGER IF NOT EXISTS recorded_minute_promote AFTER UPDATE OF recorded ON frames WHEN OLD.recorded=0 AND NEW.recorded=1 BEGIN " + count_frame + "; END", [])
+        db_execute(db, "PRAGMA user_version=19", [])
+        db_commit(db)
+    } except error {
+        db_rollback(db)
+        throw("recording meter migration failed")
+    }
+}
+
+func completed_recording_minute(now) {
+    # A frame can enter the recording index later through pre-event promotion.
+    return max(0, to_int(floor((now - 15000) / 60000.0)))
+}
+
+export func prune_recording_meter(db, now) {
+    db_execute(db, "DELETE FROM recorded_minute WHERE minute<?", [completed_recording_minute(now)-1440])
+}
+
+export func recording_forecast(db, now, used, quota, online, volume) {
+    let started := db_query(db, "SELECT started_at FROM recording_meter WHERE id=1", [])[0]["started_at"]
+    let end := completed_recording_minute(now)
+    let start := min(end, max(end - 1440, to_int(ceil(started / 60000.0))))
+    let minutes := end - start
+    let sample := db_query(db, "SELECT coalesce(sum(bytes),0) AS bytes,coalesce(sum(frames),0) AS frames FROM recorded_minute WHERE minute>=? AND minute<?", [start,end])[0]
+    let quota_headroom := max(0, quota-used)
+    mut free := null
+    mut filesystem_state := "unavailable"
+    if online {
+        filesystem_state = "capacity_unknown"
+        if volume != null {
+            filesystem_state = "writable"
+            if volume["read_only"] { filesystem_state = "read_only" }
+            else { free = volume["available_bytes"] }
+        }
+    }
+    mut forecast := {
+        "state":"collecting","window_from":start*60000,"window_to":end*60000,"minutes":minutes,
+        "recorded_bytes":sample["bytes"],"recorded_frames":sample["frames"],"bytes_per_day":null,
+        "quota_headroom_bytes":quota_headroom,"filesystem_headroom_bytes":free,"filesystem_state":filesystem_state,
+        "seconds_to_quota":null,"seconds_to_filesystem_limit":null
+    }
+    if minutes < 5 { return forecast }
+    if sample["bytes"] == 0 {
+        forecast["state"] = "no_recordings"
+        return forecast
+    }
+    let bytes_per_second := sample["bytes"] / (minutes * 60.0)
+    forecast["state"] = "measured"
+    forecast["bytes_per_day"] = to_int(ceil(bytes_per_second * 86400))
+    # Float results avoid integer overflow for volumes far larger than the measured workload.
+    forecast["seconds_to_quota"] = ceil(quota_headroom / bytes_per_second)
+    if free != null { forecast["seconds_to_filesystem_limit"] = ceil(free / bytes_per_second) }
+    return forecast
+}
+
 export func retention_candidates(db, now, default_hours, over_quota) {
     let buffer_cutoff := now - 15000
     if over_quota {

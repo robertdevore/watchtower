@@ -1,4 +1,4 @@
-from media_index import install_media_index, stored_bytes, retention_candidates
+from media_index import install_media_index, install_recording_meter, prune_recording_meter, recording_forecast, stored_bytes, retention_candidates
 from capture_rate import next_frame_slot
 from analyst import analyst_question, analyst_camera, analyst_answer
 from admin import admin_credential
@@ -54,7 +54,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 18 { throw("station data requires a newer Watchtower release") }
+if storage_version > 19 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -96,7 +96,7 @@ if storage_version < 15 {
     add_column("cameras", "retention_hours", "INTEGER CHECK(retention_hours BETWEEN 1 AND 8760)")
 }
 db_execute(setup_db, "CREATE INDEX IF NOT EXISTS cameras_retention_override ON cameras(retention_hours) WHERE retention_hours IS NOT NULL", [])
-if storage_version < 18 { db_execute(setup_db, "PRAGMA user_version=18", []) }
+if storage_version < 19 { install_recording_meter(setup_db, current_timestamp()) }
 db_execute(setup_db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE manual_started_at<>0 OR manual_until<>0", [])
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}',motion_cells='' WHERE zone_state<>'{}' OR motion_cells<>''", [])
 let unfinished_backup := db_query(setup_db, "SELECT r.id FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id WHERE r.status='running' AND w.kind='backup' ORDER BY r.started_at DESC,r.id LIMIT 1", [])
@@ -1562,14 +1562,18 @@ func diagnostics(db, req) {
     let available := media_online()
     mut volume := null
     if available { volume = diagnostics_filesystem() }
+    let now := current_timestamp()
+    let limits := settings(db)
+    let bytes := stored_bytes(db)
     let write_failures := db_query(db, "SELECT coalesce(json_extract(detail,'$.write_category'),json_extract(detail,'$.reason'),'unclassified') AS category,count(*) AS incidents FROM events WHERE kind='recording_write_failure' AND time>=? GROUP BY category ORDER BY category LIMIT 16",
-        [current_timestamp()-86400000])
+        [now-86400000])
     return json(200, {
         "schema": "watchtower.diagnostics/v1",
-        "settings": settings(db),
-        "media_bytes": stored_bytes(db),
+        "settings": limits,
+        "media_bytes": bytes,
         "media_available": available,
         "media_filesystem": volume,
+        "recording_forecast": recording_forecast(db, now, bytes, limits["quota_bytes"], available, volume),
         "station_process": diagnostics_process(),
         "gateway": diagnostics_gateway(),
         "pending_media_removals": one(db, "SELECT count(*) AS count FROM media_purge", [])["count"],
@@ -2307,6 +2311,7 @@ func maintain(db, req) {
     db_execute(db, "DELETE FROM tickets WHERE expires_at<=?", [now])
     db_execute(db, "DELETE FROM viewer_sessions WHERE expires_at<=?", [now])
     sample_command(db, now, stored_bytes(db), limits["quota_bytes"])
+    prune_recording_meter(db, now)
     let detail := to_json({"newly_stale_cameras": newly_stale, "within_quota": within})
     db_execute(db, "INSERT INTO automation VALUES('maintenance',?,1,?) ON CONFLICT(job) DO UPDATE SET last_run=excluded.last_run,runs=runs+1,detail=excluded.detail", [now, detail])
     return json(200, {"newly_stale_cameras": newly_stale, "within_quota": within})

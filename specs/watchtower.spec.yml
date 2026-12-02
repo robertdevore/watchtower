@@ -16,6 +16,7 @@ acceptance_criteria:
   - "Timeline supports a bounded date range and private administrator bookmarks for an exact recording. Bookmarks survive backup and show when their media has expired or been deleted."
   - "A local administrator can start and stop a bounded manual recording window. Capture respects the deadline and approved pauses. Restart and backup clear open windows."
   - "Event-only recording retains the frame that generated an eligible motion or object observation, including object presence changes. Zone policy and pauses apply."
+  - "Storage diagnostics project daily recorded JPEG bytes and show separate media quota and writable filesystem runway. Measurements count committed recording bytes, including pre-event promotions, and survive media deletion."
   - "Intel Mac fixture profiles report process and storage use, ingest and live latency, retained throughput, detection, outage recovery, and missed capture slots with measured workload limits."
   - "The source install provides local dependency and platform preflight checks, a signed development APK build, and instructions for upgrade and rollback."
   - "Optional Relay binds an explicit private listener, checks the approved peer CIDR and TLS host, and serves only camera-scoped viewing to valid viewer grants."
