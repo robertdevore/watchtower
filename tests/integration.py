@@ -1252,8 +1252,8 @@ def run(service, root, core, gateway, env, black, motion):
 
     request("/v1/cameras", 400, {"id": camera, "segment_seconds": 31}, admin)
     captured_segments = []
-    for duration in (12, 9):
-        request("/v1/cameras", 200, {"id": camera, "mode": "continuous", "segment_seconds": duration}, admin)
+    for segment_seconds in (12, 9):
+        request("/v1/cameras", 200, {"id": camera, "mode": "continuous", "segment_seconds": segment_seconds}, admin)
         results = []
         for _ in range(2):
             sequence += 1
@@ -1261,8 +1261,8 @@ def run(service, root, core, gateway, env, black, motion):
             results.append(submit(sequence, black))
         catalogue_path = "/v1/recordings?group=segments&camera=" + camera
         segment = request(catalogue_path, 200, key=admin)["segments"][0]
-        assert segment["segment_seconds"] == duration and segment["frames"] == 2
-        segment_path = f"/v1/recordings?camera={camera}&segment_start={segment['started_at']}&segment_seconds={duration}"
+        assert segment["segment_seconds"] == segment_seconds and segment["frames"] == 2
+        segment_path = f"/v1/recordings?camera={camera}&segment_start={segment['started_at']}&segment_seconds={segment_seconds}"
         frames_in_segment = request(segment_path, 200, key=review["token"])["frames"]
         assert [item["id"] for item in reversed(frames_in_segment)] == [item["id"] for item in results]
         captured_segments.append((segment, results[0]["id"]))
