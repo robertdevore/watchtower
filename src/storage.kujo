@@ -14,7 +14,7 @@ func validate(db) {
     db_execute(db, "PRAGMA trusted_schema=OFF", [])
     db_execute(db, "PRAGMA foreign_keys=ON", [])
     let version := db_query(db, "PRAGMA user_version", [])[0]["user_version"]
-    if version < 3 || version > 17 { throw("unsupported storage schema") }
+    if version < 3 || version > 18 { throw("unsupported storage schema") }
     let integrity := db_query(db, "PRAGMA integrity_check(1)", [])
     if len(integrity) != 1 || integrity[0]["integrity_check"] != "ok" { throw("SQLite integrity check failed") }
     if len(db_query(db, "SELECT 1 FROM pragma_foreign_key_check LIMIT 1", [])) > 0 { throw("invalid SQLite references") }
@@ -30,6 +30,10 @@ func validate(db) {
         let inconsistent := db_query(db, "SELECT 1 FROM recording_bookmarks b JOIN frames f ON f.id=b.frame_id WHERE f.camera_id<>b.camera_id OR f.received_at<>b.received_at OR f.recorded<>1 LIMIT 1", [])
         if len(inconsistent) != 0 { throw("invalid recording bookmark") }
     }
+    if version >= 18 {
+        let inconsistent := db_query(db, "SELECT 1 FROM cameras WHERE (manual_started_at<>0 OR manual_until<>0) AND (mode<>'manual' OR state<>'active' OR manual_started_at<=0 OR manual_until<=manual_started_at OR manual_until-manual_started_at>3600000) LIMIT 1", [])
+        if len(inconsistent) != 0 { throw("invalid manual recording window") }
+    }
     if version >= 8 {
         let plans := db_query(db, "SELECT property_id,length(jpeg) AS bytes FROM property_floor_plans LIMIT 17", [])
         if len(plans) > 16 { throw("floor plan count exceeded") }
@@ -43,15 +47,20 @@ func validate(db) {
 validate(db)
 
 func transient_camera_fields(db) {
+    let version := db_query(db, "PRAGMA user_version", [])[0]["user_version"]
     mut fields := [
         ["last_at", "0"], ["last_frame", "NULL"], ["last_grid", "NULL"], ["outage", "0"],
         ["last_motion", "0"], ["last_object", "0"], ["health", "'{}'"],
     ]
-    if db_query(db, "PRAGMA user_version", [])[0]["user_version"] >= 10 {
+    if version >= 10 {
         fields = push(fields, ["zone_state", "'{}'"])
     }
     if len(db_query(db, "SELECT name FROM pragma_table_info('cameras') WHERE name='last_upload'", [])) > 0 {
         fields = push(fields, ["last_upload", "'null'"])
+    }
+    if version >= 18 {
+        fields = push(fields, ["manual_started_at","0"])
+        fields = push(fields, ["manual_until","0"])
     }
     return fields
 }

@@ -20,6 +20,8 @@ A schedule uses UTC weekdays, with Sunday as 0. Start and end are minutes since 
 
 For reactive recording, use **Use camera mode**, **Observe only**, **Motion**, **Objects**, or **Motion or objects**. The camera must already be in a reactive recording mode. A qualifying trigger can retain the full privacy-filtered image, with at most three seconds of eligible pre-event footage and five seconds of tail while the schedule stays open. Observations remain available when a zone is observe-only. Continuous and scheduled recording follow the camera policy. Recording-off and pause rules take priority over zone triggers.
 
+With the camera in **Event only**, the same zone settings select the types of observations that retain an image. **Use camera mode** permits motion and object observations. The recording contains only each frame that generated a qualifying observation.
+
 ## Object observations
 
 The local adapter returns labels, confidence and boxes. Each zone can set a confidence floor and an allowlist. An empty allowlist permits the labels the configured model provides. Boxes are associated by their center after exclusion checks. Overlapping same-class detections are deduplicated. Repeated unchanged aggregate detections are grouped and may be reported again after one minute.

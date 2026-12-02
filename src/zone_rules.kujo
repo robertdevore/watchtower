@@ -167,6 +167,19 @@ export func trigger_allowed(zone, mode, source) {
     return policy == "either" || policy == source || (policy == "inherit" && mode == source)
 }
 
+export func retain_event_frame(zones, motion_events, object_zones) {
+    for zone in zones {
+        let policy := zone_field(zone, "recording", "inherit")
+        let name := zone["name"]
+        if contains(["inherit","either","object"], policy) && contains(object_zones,name) { return true }
+        if !contains(["inherit","either","motion"], policy) { continue }
+        for event in motion_events {
+            if event["zone"] == name { return true }
+        }
+    }
+    return false
+}
+
 export func motion_reducer(zones, observations, prior, now) {
     mut next := {}
     mut events := []

@@ -3,7 +3,7 @@ from capture_rate import next_frame_slot
 from analyst import analyst_question, analyst_camera, analyst_answer
 from admin import admin_credential
 from detectors import discover_models, detector_capabilities, detector_named, verified_detector, note_inference
-from zone_rules import zone_field, clean_zones, clean_masks, clean_exclusions, active_zones, compiled_exclusions, grid_exclusions, motion_reducer, retention_window
+from zone_rules import zone_field, clean_zones, clean_masks, clean_exclusions, active_zones, compiled_exclusions, grid_exclusions, motion_reducer, retention_window, retain_event_frame
 from presence import scoped_detections, presence_sample, retain_active_presence, object_signature
 from command_center import command_panels, layout_panels, observe_ingest, sample_command, dashboard_history
 from cartographer import property_geometry, property_cameras, property_sensors, property_observations
@@ -54,7 +54,7 @@ let setup_db := db_connect("sqlite", root + "/state.sqlite")
 let max_frame := 1048576
 
 let storage_version := db_query(setup_db, "PRAGMA user_version", [])[0]["user_version"]
-if storage_version > 17 { throw("station data requires a newer Watchtower release") }
+if storage_version > 18 { throw("station data requires a newer Watchtower release") }
 db_execute(setup_db, "PRAGMA foreign_keys=ON", [])
 db_query(setup_db, "PRAGMA journal_mode=WAL", [])
 for statement in split(read_file("src/schema.sql"), ";") {
@@ -84,6 +84,8 @@ add_column("cameras", "zone_state", "TEXT NOT NULL DEFAULT '{}'")
 add_column("cameras", "next_frame_at", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "motion_analysis_after", "INTEGER NOT NULL DEFAULT 0")
 add_column("cameras", "last_upload", "TEXT NOT NULL DEFAULT 'null'")
+add_column("cameras", "manual_started_at", "INTEGER NOT NULL DEFAULT 0")
+add_column("cameras", "manual_until", "INTEGER NOT NULL DEFAULT 0")
 add_column("frames", "buffer_mode", "TEXT NOT NULL DEFAULT ''")
 add_column("properties", "camera_map", "TEXT NOT NULL DEFAULT '[]'")
 add_column("properties", "sensors", "TEXT NOT NULL DEFAULT '[]'")
@@ -94,7 +96,8 @@ if storage_version < 15 {
     add_column("cameras", "retention_hours", "INTEGER CHECK(retention_hours BETWEEN 1 AND 8760)")
 }
 db_execute(setup_db, "CREATE INDEX IF NOT EXISTS cameras_retention_override ON cameras(retention_hours) WHERE retention_hours IS NOT NULL", [])
-if storage_version < 17 { db_execute(setup_db, "PRAGMA user_version=17", []) }
+if storage_version < 18 { db_execute(setup_db, "PRAGMA user_version=18", []) }
+db_execute(setup_db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE manual_started_at<>0 OR manual_until<>0", [])
 db_execute(setup_db, "UPDATE cameras SET zone_state='{}',motion_cells='' WHERE zone_state<>'{}' OR motion_cells<>''", [])
 let unfinished_backup := db_query(setup_db, "SELECT r.id FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id WHERE r.status='running' AND w.kind='backup' ORDER BY r.started_at DESC,r.id LIMIT 1", [])
 if len(unfinished_backup) == 1 {
@@ -359,7 +362,8 @@ func status(db, req) {
 }
 
 func camera_rows(db) {
-    return db_query(db, "SELECT id,name,group_name,tags,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,retention_hours,last_at,last_motion,health,width,height,outage,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [current_timestamp() - 4000])
+    let now := current_timestamp()
+    return db_query(db, "SELECT id,name,group_name,tags,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,retention_hours,last_at,last_motion,health,width,height,outage,CASE WHEN manual_until>? THEN manual_until END AS manual_recording_until,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [now, now - 4000])
 }
 
 func cameras(db, req, session) {
@@ -383,6 +387,25 @@ func configured_motion_cells(configured, excluded) {
     return compile_motion_cells(configured, excluded)
 }
 
+func manual_recording(db, row, action, data) {
+    let id := row["id"]
+    if row["state"] != "active" || row["mode"] != "manual" { return problem(409, "manual_recording_unavailable") }
+    let now := current_timestamp()
+    if action == "stop-recording" {
+        if row["manual_until"] > now { audit(db, id, "manual_recording_stopped") }
+        db_execute(db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE id=?", [id])
+        return json(200, {"id":id,"manual_recording_until":null})
+    }
+    let minutes := field(data,"duration_minutes",0)
+    if !bounded_int(minutes,1,60) { return problem(400, "invalid_manual_recording_duration") }
+    if recording_calendar(db,id,now,false)["paused"] { return problem(409, "recording_paused") }
+    if row["manual_until"] > now { return json(200, {"id":id,"manual_recording_until":row["manual_until"]}) }
+    let deadline := now + minutes * 60000
+    db_execute(db, "UPDATE cameras SET manual_started_at=?,manual_until=? WHERE id=?", [now,deadline,id])
+    audit(db, id, "manual_recording_started")
+    return json(200, {"id":id,"manual_recording_until":deadline})
+}
+
 func configuration(db, req) {
     let data := read_json_limited(req, 65536)
     let id := field(data, "id", "")
@@ -390,6 +413,7 @@ func configuration(db, req) {
     let row := one(db, "SELECT * FROM cameras WHERE id=? AND state<>'revoked'", [id])
     if row == null { return problem(404, "unknown_camera") }
     let action := field(data, "action", "configure")
+    if contains(["start-recording","stop-recording"], action) { return manual_recording(db,row,action,data) }
     if contains(["approve", "disable", "enable", "revoke", "rotate"], action) {
         if action == "approve" && row["state"] != "pending" { return problem(409, "invalid_transition") }
         if action == "disable" && row["state"] != "active" { return problem(409, "invalid_transition") }
@@ -400,11 +424,11 @@ func configuration(db, req) {
         if action == "revoke" { state = "revoked" }
         if action == "rotate" {
             let credential := token()
-            db_execute(db, "UPDATE cameras SET credential=?,sequence=0,last_at=0,last_grid=NULL,zone_state='{}' WHERE id=?", [sha256(credential), id])
+            db_execute(db, "UPDATE cameras SET credential=?,sequence=0,last_at=0,last_grid=NULL,zone_state='{}',manual_started_at=0,manual_until=0 WHERE id=?", [sha256(credential), id])
             audit(db, id, "rotate")
             return json(200, {"id": id, "state": state, "credential": credential})
         }
-        db_execute(db, "UPDATE cameras SET state=?,last_at=0,last_grid=NULL,outage=0,zone_state='{}' WHERE id=?", [state, id])
+        db_execute(db, "UPDATE cameras SET state=?,last_at=0,last_grid=NULL,outage=0,zone_state='{}',manual_started_at=0,manual_until=0 WHERE id=?", [state, id])
         if state == "disabled" || state == "revoked" {
             db_execute(db, "UPDATE alerts SET resolved_at=?,resolution=? WHERE camera_id=? AND resolved_at IS NULL", [current_timestamp(), "camera_" + state, id])
         }
@@ -434,7 +458,7 @@ func configuration(db, req) {
     let masks := clean_masks(field(data, "masks", parse_json(row["masks"])))
     let input_zones := field(data, "zones", null)
     let exclusions := clean_exclusions(field(data, "exclusions", parse_json(row["exclusions"])))
-    if !valid_string(name, 1, 80) || !valid_string(group_name, 0, 80) || !contains(["off", "continuous", "motion", "object", "scheduled"], mode) {
+    if !valid_string(name, 1, 80) || !valid_string(group_name, 0, 80) || !contains(["off", "continuous", "motion", "object", "scheduled", "manual", "event"], mode) {
         return problem(400, "invalid_camera_settings")
     }
     if masks == null || exclusions == null { return problem(400, "invalid_regions") }
@@ -452,6 +476,9 @@ func configuration(db, req) {
     }
     if mode != row["mode"] || geometry_changed {
         db_execute(db, "UPDATE cameras SET capture_policy_at=?,last_motion=0,last_object=0,zone_state='{}' WHERE id=?", [current_timestamp(), id])
+    }
+    if mode != row["mode"] && row["manual_until"] != 0 {
+        db_execute(db, "UPDATE cameras SET manual_started_at=0,manual_until=0 WHERE id=?", [id])
     }
     mut cells := row["excluded_cells"]
     if cells == "" || encoded_masks != row["masks"] || encoded_exclusions != row["exclusions"] {
@@ -732,10 +759,12 @@ func offer_object_alerts(db, camera, at, event, objects, named) {
     }
 }
 
-func observe_objects(db, camera, at, id, configured, zones, inference, prior) {
+func observe_objects(db, camera, at, id, configured, zones, inference, prior, track_events) {
     let previous := retain_active_presence(zone_field(prior, "objects", {}), zones)
     let stamp := zone_field(prior, "sampled_at", 0)
     mut latest := {"objects":previous, "sampled_at":stamp, "object_signature":zone_field(prior, "object_signature", ""), "object_emitted_at":zone_field(prior, "object_emitted_at", 0)}
+    mut event_zones := []
+    if track_events { latest["event_zones"] = event_zones }
     if inference["state"] != "sampled" { return latest }
     let objects := inference["objects"]
     let signature := object_signature(objects)
@@ -743,6 +772,13 @@ func observe_objects(db, camera, at, id, configured, zones, inference, prior) {
     if len(objects)>0 && (signature != latest["object_signature"] || at-latest["object_emitted_at"] >= 60000) {
         let event := recording_event(db, camera, at, id, "object", {"model":model, "objects":objects})
         offer_object_alerts(db, camera, at, event, objects, len(configured)>0)
+        if track_events {
+            for object in objects {
+                for name in object["zones"] {
+                    if !contains(event_zones,name) { event_zones = push(event_zones,name) }
+                }
+            }
+        }
         latest["object_emitted_at"]=at
     }
     let transitions := presence_sample(zones, objects, previous, stamp, at)
@@ -750,6 +786,7 @@ func observe_objects(db, camera, at, id, configured, zones, inference, prior) {
         let detail := {"zone":change["zone"], "class":change["class"], "transition":change["transition"], "count":change["count"],
             "model":model, "basis":"two_successive_samples"}
         let event := recording_event(db, camera, at, id, change["kind"], detail)
+        if track_events && !contains(event_zones,change["zone"]) { event_zones = push(event_zones,change["zone"]) }
         if len(configured)>0 {
             signal_alert(db, "zone", camera, change["zone"], at, event, detail)
         }
@@ -757,6 +794,7 @@ func observe_objects(db, camera, at, id, configured, zones, inference, prior) {
     latest["objects"]=transitions["state"]
     latest["sampled_at"]=at
     latest["object_signature"]=signature
+    if track_events { latest["event_zones"] = event_zones }
     return latest
 }
 
@@ -940,8 +978,17 @@ func frame(db, req, prepared, worker_media) {
     let scheduled := calendar["open"] || (!calendar["custom"] && alert_schedule(commit_at, row["schedule_start"], row["schedule_end"]))
     let reactive := retention_window(zones, mode, motion["confirmed"], inference["objects"], zone_field(prior, "retention", {}),
         now, limits["motion_enabled"] == 1, selected_detector != null && limits["object_enabled"] == 1, calendar["paused"])
-    if !calendar["paused"] && (mode == "continuous" || (mode == "scheduled" && scheduled) || reactive["retain"]) { recorded = 1 }
     db_execute(db, "SAVEPOINT frame_retention", [])
+    mut tracking := null
+    if !calendar["paused"] {
+        if mode == "continuous" || (mode == "scheduled" && scheduled) || reactive["retain"] { recorded = 1 }
+        if mode == "manual" && row["manual_started_at"] > 0 && now >= row["manual_started_at"] && commit_at < row["manual_until"] { recorded = 1 }
+        if mode == "event" {
+            # Decide from the same object events that will be committed with this image.
+            tracking = observe_objects(db, row["id"], now, id, configured, zones, inference, prior, true)
+            if retain_event_frame(zones, motion["events"], tracking["event_zones"]) { recorded = 1 }
+        }
+    }
     let online := media_online()
     if online && !expire(db, commit_at, limits, jpg_size, online) {
         db_execute(db, "ROLLBACK TO frame_retention", [])
@@ -975,7 +1022,7 @@ func frame(db, req, prepared, worker_media) {
         if len(configured)>0 { signal_alert(db, "zone", row["id"], observation["zone"], now, event, {"zone":observation["zone"], "source":"motion"}) }
     }
     let exposure := observe_exposure(db,row["id"],now,id,observations,zone_field(prior,"exposure",{}))
-    let tracking := observe_objects(db, row["id"], now, id, configured, zones, inference, prior)
+    if tracking == null { tracking = observe_objects(db, row["id"], now, id, configured, zones, inference, prior, false) }
     if scan {
         db_execute(db, "UPDATE cameras SET last_inference=? WHERE id=?", [now, row["id"]])
         note_inference(db,limits["object_model"],inference["state"],inference_elapsed,now)

@@ -29,7 +29,7 @@ from event_stream import verify_event_stream
 from command_center import verify_command_center, verify_motion_finding
 from exchange import verify_clip_exchange, verify_exchange_exports, verify_overwatch_correlation
 from workflows import verify_scheduled_backup_restart, verify_workflows
-from perimeter import verify_perimeter
+from perimeter import verify_perimeter, verify_recording_modes
 from relay import verify_relay
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -164,7 +164,7 @@ os._exit(0)
     existing = subprocess.run(["./watchtower", "backup", "restore", str(backup), str(restored)], cwd=ROOT, env=env, capture_output=True)
     assert existing.returncode != 0 and (restored / "admin.token").is_file()
     with sqlite3.connect(restored / "state.sqlite") as database:
-        assert database.execute("PRAGMA user_version").fetchone() == (17,)
+        assert database.execute("PRAGMA user_version").fetchone() == (18,)
         assert database.execute("SELECT label FROM recording_bookmarks WHERE frame_id=?", (evidence["id"],)).fetchone() == ("Enrollment review",)
         assert database.execute("SELECT hours FROM event_recording_retention").fetchall() == [(48,)]
         assert database.execute("SELECT retention_hours FROM cameras WHERE name='Synthetic evaluation'").fetchone() == (72,)
@@ -259,7 +259,7 @@ os._exit(0)
         else:
             raise RuntimeError("restored station did not become ready")
         with sqlite3.connect(restored / "state.sqlite") as database:
-            assert database.execute("PRAGMA user_version").fetchone() == (17,)
+            assert database.execute("PRAGMA user_version").fetchone() == (18,)
             assert database.execute("SELECT count(*) FROM cameras WHERE retention_hours IS NOT NULL").fetchone() == (0,)
             assert database.execute("SELECT bytes=(SELECT coalesce(sum(bytes),0) FROM frames) FROM media_totals WHERE id=1").fetchone() == (1,)
         for rejected_token in (evidence["admin"], rotated, recovered):
@@ -988,7 +988,8 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/report-schedules", 200, {"action": "set_enabled", "id": schedule["id"], "enabled": 0}, admin)
     if env.get("WATCHTOWER_PLAYWRIGHT"):
         command("node", "tests/browser.cjs", env=dict(env, WATCHTOWER_TEST_TOKEN=admin,
-            WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_BROWSER_PLAN_B64=base64.b64encode(floor_plan_png()).decode()))
+            WATCHTOWER_BROWSER_URL=f"http://127.0.0.1:{core}", WATCHTOWER_EVIDENCE_FRAME=frame,
+            WATCHTOWER_BROWSER_PLAN_B64=base64.b64encode(floor_plan_png()).decode()))
     module_status = request("/v1/modules", 200, key=admin)["modules"]
     if any(module.get("available") for module in module_status):
         request("/v1/storage", 200, {"object_enabled": 1}, admin)
@@ -1196,6 +1197,7 @@ def run(service, root, core, gateway, env, black, motion):
         exposures = db.execute("SELECT frame_id,json_extract(detail,'$.direction') FROM events WHERE camera_id=? AND kind='exposure_change' AND json_extract(detail,'$.zone')=?", (camera, zone["name"])).fetchall()
     assert exposures == [(bright, "brighter")], exposures
     print("Uniform exposure change observed independently with bounded event frequency")
+    verify_recording_modes(request, submit, root, admin, review["token"], camera, black, motion, sequence + 3)
 
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
     request("/v1/device/status", 401, {}, key, True)
@@ -1220,6 +1222,8 @@ def run(service, root, core, gateway, env, black, motion):
     assert any(row["frame_id"] == frame and row["result"] != "verified" for row in corrupted["sections"][0]["rows"])
     path.write_bytes(stored)
     verify_media_changes(request, root, admin, black)
+    request("/v1/cameras", 200, {"id": adapter_id, "mode": "manual"}, admin)
+    request("/v1/cameras", 200, {"id": adapter_id, "action": "start-recording", "duration_minutes": 15}, admin)
     adapter_credential = json.loads(config.read_text())["credential"]
     print(json.dumps({"fixture": "synthetic", "single_lan_loopback_frame_ms": round(duration * 1000, 1), "result": "passed"}))
     return {"id": frame, "bytes": stored, "admin": admin, "device": adapter_credential}

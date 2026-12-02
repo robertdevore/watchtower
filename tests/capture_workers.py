@@ -220,12 +220,41 @@ def exercise(checkout, root, service, core, lan, entered, pause, fail):
     evidence = request("/v1/evidence?id=" + protected["id"], 200, token=admin)
     assert evidence["verified"] and evidence["frame"]["digest"] == hashlib.sha256(masked).hexdigest()
     request("/v1/storage", 200, {"object_enabled":1}, admin)
-    time.sleep(.15)
+    request("/v1/cameras", 200, {"id":camera,"mode":"event","masks":[]}, admin)
+    with sqlite3.connect(root / "state.sqlite") as db:
+        quota, = db.execute("SELECT quota_bytes FROM settings WHERE id=1").fetchone()
+        db.execute("UPDATE settings SET quota_bytes=0 WHERE id=1")
+    try:
+        time.sleep(.15)
+        assert upload(6, 507)["error"] == "media_quota_full"
+        assert not any(row["kind"] == "object" for row in request("/v1/events", 200, token=admin)["events"])
+    finally:
+        with sqlite3.connect(root / "state.sqlite") as db:
+            db.execute("UPDATE settings SET quota_bytes=? WHERE id=1", (quota,))
+    observed = upload(6, 201)
+    assert observed["recorded"]
+    matching, = [row for row in request("/v1/events", 200, token=admin)["events"] if row["kind"] == "object"]
+    assert matching["frame_id"] == observed["id"] and matching["footage_available"]
+
+    request("/v1/cameras", 200, {"id":camera,"mode":"manual"}, admin)
+    with sqlite3.connect(root / "state.sqlite") as db:
+        db.execute("UPDATE cameras SET last_inference=0 WHERE id=?", (camera,))
+    time.sleep(.16)
+    prepared, _ = change_during_sample(
+        lambda: request("/v1/cameras", 200, {"id":camera,"action":"start-recording","duration_minutes":1}, admin),
+        201, seq=7,
+    )
+    assert not prepared["recorded"], "manual start cannot retain a frame received before the operator action"
+    time.sleep(.16)
+    assert upload(8, 201)["recorded"]
+    with sqlite3.connect(root / "state.sqlite") as db:
+        db.execute("UPDATE cameras SET last_inference=0 WHERE id=?", (camera,))
+    time.sleep(.16)
     revoked, _ = change_during_sample(
-        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=6
+        lambda: request("/v1/cameras", 200, {"id":camera, "action":"revoke"}, admin), 403, seq=9
     )
     assert revoked["error"] == "device_unavailable"
-    assert len(list((root / "media").glob("*.jpg"))) == 5
+    assert len(list((root / "media").glob("*.jpg"))) == 8
 
     ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
     narrow = request("/v1/device/claim", 201, {"ticket":ticket, "name":"Rotated fixture", "source":"fixture"}, gateway=True)

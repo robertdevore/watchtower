@@ -41,6 +41,7 @@
 - Added retention overrides for recordings linked to individual events.
 - Added confirmed administrator deletion of unprotected recordings in Timeline and the station CLI.
 - Added Timeline date ranges and private bookmarks for individual recordings.
+- Added bounded manual recording windows and event-only recording.
 - Moved scheduled LAN Vision samples into bounded native workers and revalidated authorization and privacy policy before saving the frame.
 - Added station-readiness retries before Android camera acquisition, supervised desktop notification consent, and a confirmed local alert webhook.
 - Added synthetic verification and a separate physical Android acceptance procedure. Release readiness remains open.

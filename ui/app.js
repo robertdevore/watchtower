@@ -411,13 +411,40 @@ async function cameras(id) {
       }));
     }
     card.append(controls);
+    if (camera.state === 'active' && camera.mode === 'manual') {
+      const manual = element('div', undefined, 'row');
+      const minutes = input(manual, 'Manual recording minutes', '15');
+      minutes.type = 'number';
+      minutes.min = 1;
+      minutes.max = 60;
+      minutes.required = true;
+      const status = element('output');
+      function showDeadline(deadline) {
+        status.textContent = deadline ? 'Manual window ends ' + localTime(deadline) : 'Manual recording stopped';
+      }
+      showDeadline(camera.manual_recording_until);
+      manual.append(action('Start recording', async () => {
+        if (!minutes.reportValidity()) return;
+        const result = await request('cameras', {id: camera.id, action: 'start-recording', duration_minutes: minutes.valueAsNumber});
+        if (current(id)) showDeadline(result.manual_recording_until);
+      }), action('Stop recording', async () => {
+        await request('cameras', {id: camera.id, action: 'stop-recording'});
+        if (current(id)) showDeadline(null);
+      }), status);
+      card.append(manual);
+    }
     const config = element('details');
     config.append(element('summary', 'Configure recording and regions'));
     const name = input(config, 'Camera name', camera.name);
     const group = input(config, 'Group', camera.group_name);
     const tags = input(config, 'Tags (JSON list)', camera.tags, 'textarea');
     const mode = labeled(config, 'Recording mode', element('select'));
-    for (const value of ['off', 'continuous', 'motion', 'object', 'scheduled']) mode.append(element('option', value));
+    for (const [value, label] of [['off', 'Off'], ['continuous', 'Continuous'], ['motion', 'Motion'], ['object', 'Object'],
+      ['scheduled', 'Scheduled'], ['manual', 'Manual'], ['event', 'Event only']]) {
+      const option = element('option', label);
+      option.value = value;
+      mode.append(option);
+    }
     mode.value = camera.mode;
     const retention = input(config, 'Camera retention in hours (blank uses station policy)', camera.retention_hours ?? '');
     retention.type = 'number';

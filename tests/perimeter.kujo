@@ -1,4 +1,4 @@
-from src.zone_rules import clean_zones, active_zones, zone_schedule, motion_reducer, retention_window, grid_exclusions, clean_exclusions
+from src.zone_rules import clean_zones, active_zones, zone_schedule, motion_reducer, retention_window, grid_exclusions, clean_exclusions, retain_event_frame
 from src.presence import scoped_detections, presence_sample, object_signature
 from src.motion import motion_in_zones
 
@@ -31,6 +31,12 @@ assert(recorded["retain"] && recorded["pulse"],"matching reactive policy can ret
 assert(!retention_window(regions,"off",third["confirmed"],[],{},10400,true,false,false)["retain"],"zone cannot enable recording")
 assert(!retention_window(regions,"motion",third["confirmed"],[],recorded["state"],10500,true,false,true)["retain"],"pause takes priority")
 assert(!retention_window([],"motion",[],[],recorded["state"],10500,true,false,false)["retain"],"closing schedule drops prior retention tail")
+assert(retain_event_frame(regions, second["events"], []), "event-only mode retains an emitted motion event")
+assert(!retain_event_frame(regions, third["events"], []), "continued motion between observations does not retain an event frame")
+assert(!retain_event_frame(regions, [], ["Loading area"]), "a motion-only zone does not retain object events")
+let inherited := active_zones([], 10400)
+assert(retain_event_frame(inherited, [], ["Entire frame"]), "the default zone retains emitted object observations")
+assert(!retain_event_frame([], [], ["Entire frame"]), "closed zones do not retain an event frame")
 
 let packet := {"label":"package","confidence":0.83,"rect":[10,10,100,120]}
 let duplicate := {"label":"package","confidence":0.91,"rect":[15,15,102,120]}

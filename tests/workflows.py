@@ -56,6 +56,8 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
     assert feed(16), "a camera in scheduled mode should follow its approved recording window"
     pause = create("recording-pause", camera, {"duration_minutes": 60})
     assert not feed(17), "scheduled pause must override the recording window"
+    request("/v1/cameras", 200, {"id": camera, "mode": "manual"}, admin)
+    assert request("/v1/cameras", 409, {"id": camera, "action": "start-recording", "duration_minutes": 1}, admin)["error"] == "recording_paused"
     request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
     assert not feed(18), "scheduled pause must override continuous recording"
     enable(pause, 0)
@@ -91,10 +93,13 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
             for task in pending:
                 assert task.result()["attempted"] <= 2
     with ThreadPoolExecutor(max_workers=2) as pool:
+        request("/v1/cameras", 200, {"id": camera, "mode": "manual"}, admin)
+        request("/v1/cameras", 200, {"id": camera, "action": "start-recording", "duration_minutes": 1}, admin)
         pending = [pool.submit(request, "/v1/backup-workflow-maintenance", 200, {}, admin) for _ in range(2)]
         for task in pending:
             assert task.result()["attempted"] <= 1
     wait_for_backup(jobs["backup"])
+    request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
 
     runs = [row for row in request("/v1/workflow-runs", 200, key=admin)["runs"] if row["workflow_id"] in expected]
     assert len(runs) == len(expected), runs
@@ -116,6 +121,8 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
     if env.get("WATCHTOWER_RUNLEDGER_ROOT"):
         attach_runledger_receipt(Path(env["WATCHTOWER_RUNLEDGER_ROOT"]), root, env, receipt.stdout.strip())
     archive = root / results["backup"]["result"]["directory"]
+    with closing(sqlite3.connect(archive / "state.sqlite")) as database:
+        assert database.execute("SELECT mode,manual_started_at,manual_until FROM cameras WHERE id=?", (camera,)).fetchone() == ("manual", 0, 0)
     verify = subprocess.run(["./watchtower", "backup", "verify", str(archive)], env=env,
                             capture_output=True, text=True, timeout=15)
     assert verify.returncode == 0 and json.loads(verify.stdout)["recordings_verified"] > 0, verify
@@ -171,7 +178,11 @@ def verify_scheduled_backup_restart(root, env):
             else:
                 assert result is None and error == "station_restarted"
 
+    with closing(sqlite3.connect(root / "state.sqlite")) as db:
+        camera, = db.execute("SELECT id FROM cameras WHERE state='active' AND mode='manual' AND manual_until>?", (int(time.time()*1000),)).fetchone()
     replay_restart(published, "complete")
+    with closing(sqlite3.connect(root / "state.sqlite")) as db:
+        assert db.execute("SELECT mode,manual_started_at,manual_until FROM cameras WHERE id=?", (camera,)).fetchone() == ("manual", 0, 0)
     replay_restart(missing, "interrupted")
     assert not (root / "backups" / missing).exists()
     archived_frame = next((root / "backups" / published / "media").glob("*.jpg"))
