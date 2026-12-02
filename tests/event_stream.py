@@ -96,6 +96,23 @@ def verify_event_stream(cwd, station, env, request, admin, viewer, camera, other
         assert response.status == 200
         assert next_event(response)["id"] == second
         request("/v1/viewer-sessions", 200, {"action": "revoke", "id": grant["id"]}, admin)
-        assert next_event(response) is None, "revocation must end the established stream"
+        with sqlite3.connect(station / "state.sqlite") as db:
+            db.execute("BEGIN IMMEDIATE")
+            queued = {row[0] for row in db.execute(
+                "SELECT id FROM events WHERE camera_id=? AND rowid>(SELECT rowid FROM events WHERE id=?)",
+                (camera, second))}
+            post_revocation = secrets.token_urlsafe(16)
+            db.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,'','post_revocation_fixture','{}')",
+                       (post_revocation, camera, int(time.time() * 1000)))
+        # A batch authorized before revocation may already be in the stream buffer.
+        for _ in range(len(queued) + 1):
+            event = next_event(response)
+            if event is None:
+                break
+            assert event["id"] != post_revocation, "revoked stream delivered a newly committed observation"
+            assert event["event"] == "observation" and event["id"] in queued, "unexpected observation after revocation"
+            queued.remove(event["id"])
+        else:
+            raise AssertionError("revocation must end the established stream")
     request(path, 401, key=token)
     print("Local incremental event streaming, commit-order resume and viewer revocation passed")
