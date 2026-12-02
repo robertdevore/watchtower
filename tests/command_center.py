@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import time
+from urllib.parse import urlencode
 
 
 def verify_command_center(request, admin, viewer, camera, frame, payload_bytes):
@@ -85,6 +86,43 @@ def verify_motion_finding(request, station, admin, viewer, camera, frame, captur
     request("/v1/maintenance", 200, {}, admin)
     incident, = [item for item in request("/v1/alerts", 200, key=admin)["alerts"] if item["rule_id"] == rule["id"]]
     assert incident["event_id"] == observation and json.loads(incident["detail"])["finding_id"] == finding["id"]
+    context = "/v1/recordings/context"
+    request(context, 401, key=viewer)
+    request(context + "?camera=bad", 400, key=admin)
+    path = context + "?camera=" + camera
+    current = request(path, 200, key=admin)
+    alert, = [item for item in current["alerts"] if item["id"] == incident["id"]]
+    provisional, = [item for item in current["findings"] if item["provisional"]]
+    receipt = finding["support"][0]["recording_received_at"]
+    assert alert["recording_id"] == provisional["recording_id"] == frame
+    assert alert["recording_received_at"] == provisional["recording_received_at"] == receipt
+    earlier = request(path + "&before=" + str(alert["opened_at"]), 200, key=admin)["alerts"]
+    assert all(item["id"] != alert["id"] for item in earlier)
+
+    # Use the persisted comparison for an older UTC hour, independently of today's comparison.
+    historical_zone = "Café + freight"
+    previous = (hour - 1) * hour_ms
+    saved = {**finding["baseline"], "similar_window_events": 5, "median": 1, "threshold": 4}
+    with sqlite3.connect(station / "state.sqlite") as db:
+        db.execute("INSERT INTO motion_baseline_comparisons VALUES(?,?,?,?)",
+                   (camera, historical_zone, hour - 1, json.dumps(saved)))
+        db.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES (?,?,?,?,'motion',?)",
+                   ("W" * 22, camera, previous + 10, frame, json.dumps({"zone": historical_zone})))
+    historical = path + "&" + urlencode({"since": previous + 15, "before": previous + hour_ms, "zone": historical_zone})
+    history = request(historical, 200, key=admin)
+    closed, = history["findings"]
+    assert not closed["provisional"] and closed["classification"] == "inferred"
+    assert closed["from"] == previous and closed["to"] == previous + hour_ms
+    assert closed["baseline"] == saved and closed["recording_id"] == frame
+    assert closed["recording_received_at"] == receipt and not history["alerts"] and not history["findings_has_more"]
+    assert request(historical.replace(camera, "Z" * 22), 200, key=admin)["findings"] == []
+    with sqlite3.connect(station / "state.sqlite") as db:
+        db.execute("DELETE FROM events WHERE id=?", ("W" * 22,))
+    no_media, = request(historical, 200, key=admin)["findings"]
+    assert no_media["recording_id"] is None and no_media["recording_received_at"] is None
+    with sqlite3.connect(station / "state.sqlite") as db:
+        db.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES (?,?,?,?,'motion',?)",
+                   ("W" * 22, camera, previous + 10, frame, json.dumps({"zone": historical_zone})))
     path = "/v1/motion-baselines"
     request(path + "?camera=" + camera, 401, key=viewer)
     request(path, 401, {"camera_id": camera, "action": "freeze"}, viewer)

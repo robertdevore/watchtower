@@ -16,6 +16,7 @@ Management requests carry the installation's administrator bearer credential and
 | Exact normalized JPEG | GET `/v1/recordings/frame?id=ID` |
 | Confirmed removal of a retained frame | POST `/v1/recordings/delete` |
 | Private Timeline bookmarks | GET and POST `/v1/recordings/bookmarks` |
+| Private Timeline alert and finding history | GET `/v1/recordings/context` |
 | Observations and alert acknowledgement | GET `/v1/events?since=MS&before=MS`, POST `/v1/events/ack` |
 | Frame verification and protection | GET `/v1/evidence?id=ID`, POST `/v1/evidence` |
 | Properties | GET and POST `/v1/properties` |
@@ -29,6 +30,8 @@ Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. 
 For camera configuration, `retention_hours` accepts an integer from 1 to 8,760, or `null` to inherit the station setting. Omitting it preserves the camera's existing policy. The full administrator camera list returns the stored override. The byte quota and protected-recording behavior apply across all cameras.
 
 GET `/v1/events` accepts optional `camera`, `kind`, `zone`, `since` and exclusive `before` filters. `kind` is the exact event identifier, such as `motion` or `camera_stale`. `zone` matches the exact observation zone, including a zone in an object observation. The station applies camera grants and filters before the 250-result limit and reports `has_more` when further matches exist. `recording_received_at` is the station receipt timestamp for the linked retained JPEG, or null when it is unavailable.
+
+Administrator-only `GET /v1/recordings/context` accepts optional `camera`, exact `zone`, `since` and exclusive `before`. Alerts are placed by `opened_at` and include their current state and most recently linked retained recording. Findings contain a saved baseline comparison for an overlapping UTC hour or a provisional current-hour comparison when the range includes the evaluation time. The station retains closed comparisons for its existing 31-day window. Each list has a 50-result limit with its own `has_more` flag. A recording citation provides both its ID and station receipt timestamp, or nulls when no footage is retained.
 
 Camera configuration accepts integer `segment_seconds` from 5 to 30. It defaults to 30. Changing the value starts a new recording window for subsequent captures. The administrator camera list supplies the setting. GET `/v1/recordings?camera=ID&group=segments&since=MS&before=MS` returns the newest 100 segments intersecting the requested frame range, with `has_more` when earlier entries are available. Each result provides `started_at`, `segment_seconds`, `first_received_at`, `last_received_at`, `frames` and `bytes`. Counts reflect indexed frames inside the requested range. GET `/v1/recordings?camera=ID&segment_start=MS&segment_seconds=N` selects the exact segment, with optional `since` and `before` to trim the result. Access follows the recording viewer grant. Legacy footage appears in 30-second UTC windows.
 

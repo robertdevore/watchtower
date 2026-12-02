@@ -1,15 +1,20 @@
 from motion_baseline import motion_hour, baseline_candidates, compare_motion_candidate
 
 export func motion_findings(db, now, scope) {
+    return scoped_motion_findings(db,now,scope,"")
+}
+
+export func scoped_motion_findings(db, now, scope, zone_filter) {
     let hour := motion_hour(now)
     let start := hour * 3600000
     mut findings := []
     for candidate in baseline_candidates(db,hour,scope) {
         let camera := candidate["camera_id"]
         let zone := candidate["zone"]
+        if zone_filter != "" && zone_filter != zone { continue }
         let baseline := compare_motion_candidate(db,candidate,hour)
         if baseline["state"] != "mature" || !baseline["elevated"] { continue }
-        let support := db_query(db, "SELECT e.id,e.frame_id,e.time,json_extract(e.detail,'$.zone') AS zone,f.id AS recording_id FROM events e LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=e.camera_id AND f.recorded=1 WHERE e.camera_id=? AND e.kind='motion' AND e.time>=? AND e.time<=? AND (?='' OR json_extract(e.detail,'$.zone')=?) ORDER BY (f.id IS NOT NULL) DESC,e.time DESC,e.id LIMIT 20", [camera,start,now,zone,zone])
+        let support := db_query(db, "SELECT e.id,e.frame_id,e.time,json_extract(e.detail,'$.zone') AS zone,f.id AS recording_id,f.received_at AS recording_received_at FROM events e LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=e.camera_id AND f.recorded=1 WHERE e.camera_id=? AND e.kind='motion' AND e.time>=? AND e.time<=? AND (?='' OR json_extract(e.detail,'$.zone')=?) ORDER BY (f.id IS NOT NULL) DESC,e.time DESC,e.id LIMIT 20", [camera,start,now,zone,zone])
         mut supporting_event := null
         if len(support) > 0 { supporting_event = support[0]["id"] }
         mut key := "elevated_motion:" + camera + ":" + to_string(hour)
@@ -31,6 +36,27 @@ export func motion_findings(db, now, scope) {
             "limitation": "Counts represent observed motion and sampling coverage can vary.",
             "suggested_verification": "Review the motion events and any retained recordings. Check for changes in lighting, weather or camera position."
         })
+    }
+    return findings
+}
+
+export func closed_motion_findings(db, camera, zone, since, before, limit) {
+    let rows := db_query(db,
+        "WITH selected AS (SELECT h.camera_id,h.zone,h.hour,h.comparison FROM motion_baseline_comparisons h JOIN cameras c ON c.id=h.camera_id " +
+        "WHERE h.hour BETWEEN ? AND ? AND c.source<>'fixture' AND (?='' OR h.camera_id=?) AND (?='' OR h.zone=?) " +
+        "AND json_extract(h.comparison,'$.state')='mature' AND json_extract(h.comparison,'$.elevated')=1 ORDER BY h.hour DESC,h.camera_id,h.zone LIMIT ?) " +
+        "SELECT h.*,f.id AS recording_id,f.received_at AS recording_received_at FROM selected h " +
+        "LEFT JOIN events e ON e.id=(SELECT s.id FROM events s JOIN frames r ON r.id=s.frame_id AND r.camera_id=s.camera_id AND r.recorded=1 " +
+        "WHERE s.camera_id=h.camera_id AND s.kind='motion' AND s.time>=h.hour*3600000 AND s.time<(h.hour+1)*3600000 " +
+        "AND (h.zone='' OR json_extract(s.detail,'$.zone')=h.zone) ORDER BY s.time DESC,s.id LIMIT 1) " +
+        "LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=h.camera_id AND f.recorded=1 ORDER BY h.hour DESC,h.camera_id,h.zone",
+        [motion_hour(since),motion_hour(before - 1),camera,camera,zone,zone,limit])
+    mut findings := []
+    for row in rows {
+        let start := row["hour"] * 3600000
+        findings = push(findings,{"camera_id":row["camera_id"],"zone":row["zone"],"from":start,"to":start + 3600000,
+            "classification":"inferred","provisional":false,"baseline":parse_json(row["comparison"]),
+            "recording_id":row["recording_id"],"recording_received_at":row["recording_received_at"]})
     }
     return findings
 }

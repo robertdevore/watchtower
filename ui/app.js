@@ -501,6 +501,8 @@ async function recordings(id) {
   eventZone.maxLength = 80;
   const eventRows = element('div', undefined, 'stack');
   eventPanel.append(element('summary', 'Timeline events'), eventControls, eventRows);
+  const contextRows = isAdministrator() ? element('div', undefined, 'stack') : null;
+  if (contextRows) eventPanel.append(contextRows);
   let eventRequest = 0;
   let zoomBounds = null;
   let latestEventTime = null;
@@ -708,10 +710,12 @@ async function recordings(id) {
     if (!eventPanel.open) return;
     const serial = ++eventRequest;
     const search = reviewFilters();
-    if (eventType.value) search.set('kind', eventType.value);
     if (eventZone.value.trim()) search.set('zone', eventZone.value.trim());
+    const context = contextRows ? request('recordings/context?' + search) : null;
+    if (eventType.value) search.set('kind', eventType.value);
     eventRows.replaceChildren();
-    const {events: matches, has_more} = await request('events?' + search);
+    contextRows?.replaceChildren();
+    const [{events: matches, has_more}, history] = await Promise.all([request('events?' + search), context]);
     if (!current(id) || !eventPanel.open || serial !== eventRequest) return;
     latestEventTime = matches[0]?.time ?? null;
     if (!matches.length) eventRows.append(element('p', 'No events match these filters.'));
@@ -731,6 +735,42 @@ async function recordings(id) {
         })));
       } else row.append(element('span', 'No retained recording.', 'muted'));
       eventRows.append(row);
+    }
+    if (history) showContext(history);
+  }
+  function showContext(history) {
+    function appendRecording(row, entry, label) {
+      if (!entry.recording_id || entry.recording_received_at == null) {
+        row.append(element('span', 'No retained recording.', 'muted'));
+        return;
+      }
+      row.append(action(label, () => load({
+        frame_id: entry.recording_id, camera_id: entry.camera_id, received_at: entry.recording_received_at,
+      })));
+    }
+    contextRows.append(element('h2', 'Alert history'));
+    if (!history.alerts.length) contextRows.append(element('p', 'No alerts opened in this range.'));
+    if (history.alerts_has_more) contextRows.append(element('p', 'Showing the newest 50 alerts. Narrow the range to see earlier alerts.'));
+    for (const alert of history.alerts) {
+      const row = element('article', undefined, 'record');
+      const status = alert.resolved_at ? alert.resolution.replaceAll('_', ' ') : alert.acknowledged_at ? 'Acknowledged' : 'Active';
+      row.append(element('h3', alert.label), element('span', alert.severity + ' · ' + status),
+        element('small', 'Opened ' + localTime(alert.opened_at) + ' · Last seen ' + localTime(alert.last_seen)));
+      appendRecording(row, alert, 'Open alert recording');
+      contextRows.append(row);
+    }
+    contextRows.append(element('h2', 'Intelligence findings'));
+    if (!history.findings.length) contextRows.append(element('p', 'No elevated motion findings in this range.'));
+    if (history.findings_has_more) contextRows.append(element('p', 'Showing the newest 50 findings. Narrow the range to see earlier findings.'));
+    for (const finding of history.findings) {
+      const row = element('article', undefined, 'record');
+      const {baseline} = finding;
+      row.append(element('h3', 'Elevated motion' + (finding.zone ? ' · ' + finding.zone : '')),
+        element('span', (finding.provisional ? 'Provisional inference' : 'Inference for a closed UTC hour') + ' · ' +
+          baseline.similar_window_events + ' observed motion events · Comparable-hour median ' + baseline.median),
+        element('small', localTime(finding.from) + ' – ' + localTime(finding.to)));
+      appendRecording(row, finding, 'Open finding recording');
+      contextRows.append(row);
     }
   }
   async function loadBookmarks() {

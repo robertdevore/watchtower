@@ -243,6 +243,9 @@ async function recordingDeletionFixture(page) {
       await page.getByRole('button', {name: 'Timeline', exact: true}).click();
       await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
       assert.equal(await page.getByRole('button', {name: 'Verify evidence'}).count(), 0);
+      await page.getByText('Timeline events', {exact: true}).click();
+      await page.getByText('No events match these filters.').or(page.locator('details[open] .record').first()).waitFor();
+      assert.equal(await page.getByRole('heading', {name: 'Alert history'}).count(), 0);
       await page.getByRole('button', {name: 'Analyst', exact: true}).click();
       await page.getByLabel('Ask about activity').fill('Show motion last 24 hours');
       await page.getByRole('button', {name: 'Ask Analyst'}).click();
@@ -263,6 +266,20 @@ async function recordingDeletionFixture(page) {
       await page.getByText(/ms before cursor/).first().waitFor();
       await page.getByText(/No retained frame within/).first().waitFor();
       assert.equal(await page.locator('.command-sync-grid article').count(), 2);
+      await page.getByRole('button', {name: 'Timeline', exact: true}).click();
+      await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
+      await page.getByLabel('Camera', {exact: true}).selectOption({label: 'File fixture'});
+      await page.getByRole('button', {name: 'Load recordings'}).click();
+      await page.getByText('Timeline events', {exact: true}).click();
+      await page.getByRole('heading', {name: 'Motion review fixture'}).waitFor();
+      const closedFinding = page.locator('article').filter({hasText: /^Elevated motion · Café \+ freight/});
+      await closedFinding.getByText(/^Inference for a closed UTC hour/).waitFor();
+      const citedFinding = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname === '/v1/recordings/frame' && url.searchParams.get('id') === process.env.WATCHTOWER_FINDING_FRAME;
+      });
+      await closedFinding.getByRole('button', {name: 'Open finding recording'}).click();
+      assert.equal((await citedFinding).status(), 200);
       await page.getByRole('button', {name: 'Intelligence', exact: true}).click();
       await page.getByRole('heading', {name: 'Elevated motion · File fixture'}).waitFor();
       await page.getByText('Motion baselines', {exact: true}).click();

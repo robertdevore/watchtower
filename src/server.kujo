@@ -12,7 +12,7 @@ from workflows import workflow_types, workflow_options, workflow_boundary, workf
 from motion import compile_motion_cells, measure_motion_cells, motion_observations
 from reports import build_report, render_report, report_catalog, report_known, scheduled_period, redact_report, packwrite_report
 from alerts import alert_schedule, signal_alert, resolve_signal, observe_alert_health, summarize_alerts
-from intelligence import motion_findings
+from intelligence import motion_findings, scoped_motion_findings, closed_motion_findings
 from motion_baseline import motion_hour, observe_motion_baselines, finalize_motion_baselines, motion_baseline_policy, motion_baseline_status, set_motion_baseline, clear_camera_motion_baselines
 
 let root := env("WATCHTOWER_DATA")
@@ -1208,6 +1208,60 @@ func event_list(db, req, session) {
         events = push(events,row)
     }
     return json(200, {"events":events,"has_more":len(rows)>250})
+}
+
+func timeline_context(db, req) {
+    let query := req["query"]
+    let camera := field(query,"camera","")
+    let zone := trim(field(field(req,"query_decoded",query),"zone",""))
+    if camera != "" && !valid_id(camera) { return problem(400,"invalid_camera") }
+    if zone != "" && !valid_string(zone,1,80) { return problem(400,"invalid_event_zone") }
+    let now := current_timestamp()
+    let since := int_query(query,"since",0)
+    let before := min(now + 1,page(req))
+    if before <= since {
+        return json(200,{"alerts":[],"findings":[],"alerts_has_more":false,"findings_has_more":false})
+    }
+    let matches := db_query(db,
+        "SELECT a.id,a.camera_id,r.label,a.severity,a.opened_at,a.last_seen,a.acknowledged_at,a.resolved_at,a.resolution, " +
+        "f.id AS recording_id,f.received_at AS recording_received_at FROM alerts a JOIN alert_rules r ON r.id=a.rule_id " +
+        "LEFT JOIN events e ON e.id=a.event_id AND e.camera_id=a.camera_id LEFT JOIN frames f ON f.id=e.frame_id AND f.camera_id=a.camera_id AND f.recorded=1 " +
+        "WHERE a.opened_at>=? AND a.opened_at<? AND (?='' OR a.camera_id=?) " +
+        "AND (?='' OR json_extract(a.detail,'$.zone')=?) ORDER BY a.opened_at DESC,a.id LIMIT 51",
+        [since,before,camera,camera,zone,zone])
+    mut alerts := []
+    for row in matches {
+        if len(alerts) == 50 { break }
+        alerts = push(alerts,row)
+    }
+    mut findings := []
+    mut findings_has_more := false
+    if now >= since && now < before {
+        mut scope := null
+        if camera != "" { scope = camera }
+        for finding in scoped_motion_findings(db,now,scope,zone) {
+            if len(findings) == 50 {
+                findings_has_more = true
+                break
+            }
+            mut recording := null
+            mut received := null
+            if len(finding["support"]) > 0 {
+                recording = finding["support"][0]["recording_id"]
+                received = finding["support"][0]["recording_received_at"]
+            }
+            findings = push(findings,{"camera_id":finding["camera_id"],"zone":finding["zone"],"from":finding["from"],
+                "to":now,"classification":"inferred","provisional":true,"baseline":finding["baseline"],
+                "recording_id":recording,"recording_received_at":received})
+        }
+    }
+    let history := closed_motion_findings(db,camera,zone,since,before,51 - len(findings))
+    if len(findings) + len(history) > 50 { findings_has_more = true }
+    for finding in history {
+        if len(findings) == 50 { break }
+        findings = push(findings,finding)
+    }
+    return json(200,{"alerts":alerts,"findings":findings,"alerts_has_more":len(matches)>50,"findings_has_more":findings_has_more})
 }
 
 func set_event_retention(db, req) {
@@ -2474,6 +2528,7 @@ server = server.route("GET", "/v1/recordings/bookmarks", admin_route(recording_b
 server = server.route("POST", "/v1/recordings/bookmarks", admin_route(edit_recording_bookmark, true))
 server = server.route("POST", "/v1/analyst", viewer_route(ask_analyst, "recordings"))
 server = server.route("GET", "/v1/events", viewer_route(event_list, "recordings"))
+server = server.route("GET", "/v1/recordings/context", admin_route(timeline_context, false))
 server = server.route("GET", "/v1/events/feed", viewer_route(event_feed, "recordings"))
 server = server.route("POST", "/v1/events/ack", admin_route(acknowledge, true))
 server = server.route("POST", "/v1/events/retention", admin_route(set_event_retention, true))
