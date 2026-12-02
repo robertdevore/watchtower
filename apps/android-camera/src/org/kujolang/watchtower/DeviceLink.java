@@ -35,13 +35,7 @@ final class DeviceLink {
     record Reply(int status, JSONObject json) {}
 
     DeviceLink(String address, String pin) throws Exception {
-        URI supplied = new URI(address.trim());
-        if (!"https".equalsIgnoreCase(supplied.getScheme()) || supplied.getHost() == null
-                || supplied.getUserInfo() != null || supplied.getQuery() != null
-                || supplied.getFragment() != null || !supplied.getPath().matches("/?")) {
-            throw new IllegalArgumentException("Enter the HTTPS camera address shown by Watchtower");
-        }
-        endpoint = new URI("https", null, supplied.getHost(), supplied.getPort(), null, null, null);
+        endpoint = PairingQr.gateway(address);
         fingerprint = pin.replace(":", "").replace(" ", "").toLowerCase(Locale.ROOT);
         if (!fingerprint.matches("[a-f0-9]{64}")) throw new IllegalArgumentException("Enter the full SHA-256 certificate fingerprint");
         tls = SSLContext.getInstance("TLS");

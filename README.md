@@ -25,8 +25,8 @@ The [demonstration guide](docs/demo.md) covers the synthetic and physical walkth
 Use Android API 35, SDK Build Tools 35.0.0, and JDK 17. Set `ANDROID_HOME` and run `scripts/build-android`. It signs and verifies `build/watchtower-camera.apk` with a local development key. The build also creates `build/watchtower-camera-sideload.zip` with installation instructions and a verification receipt. Install the APK over an authorized USB debugging connection. [Build and verification instructions](docs/installation.md#android-camera)
 
 1. Start Watchtower with `WATCHTOWER_LAN=MAC_PRIVATE_IP:8781 ./watchtower start`, substituting the Mac's private address that the phone can reach.
-2. In Command, open **Cameras**, create a pairing ticket, and run `./watchtower gateway-info` on the Mac to read the TLS fingerprint.
-3. On the phone, enter the HTTPS address, the full fingerprint from the Mac, a camera name, and the complete ticket. Request pairing.
+2. In Command, open **Cameras → Pair with a QR code**, enter the phone-reachable HTTPS gateway address, and create a code. Keep the code private. It contains a single-use ticket that expires after five minutes.
+3. On the phone, choose **Scan pairing QR code**, scan the code locally, and check the displayed address and certificate fingerprint against `./watchtower gateway-info`. Enter a camera name and tap **Request pairing**. To pair manually, use **Create pairing ticket** in Command and type the HTTPS address, full fingerprint and ticket on the phone.
 4. In Command, refresh the camera list and approve the request after confirming the phone's name. Choose a recording mode on that camera. Open **Pairing status** or run `./watchtower pair-status` to check available tickets, requests awaiting approval, and recent enrollment activity.
 5. Start the camera on the phone and grant camera permission. Keep the app foregrounded for streaming. The handset shows the paired station, capture format and upload acknowledgments, with **Stop camera** and **Dim display** controls. Open **Live view** on the Mac.
 

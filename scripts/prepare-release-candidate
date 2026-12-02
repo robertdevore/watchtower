@@ -34,6 +34,17 @@ def digest(path):
     return checksum.hexdigest()
 
 
+def android_notices(commit):
+    paths = {"LICENSE": "LICENSE", "LICENSE-R8": "apps/android-camera/LICENSE-R8"}
+    scanner_license = "apps/android-camera/vendor/LICENSE-ZXING"
+    exists = subprocess.run(["git", "cat-file", "-e", f"{commit}:{scanner_license}"], cwd=ROOT,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    if exists:
+        paths["LICENSE-ZXING"] = scanner_license
+    return {name: subprocess.check_output(["git", "show", f"{commit}:{path}"], cwd=ROOT)
+            for name, path in paths.items()}
+
+
 def verify_station(archive, commit, platform, arch):
     root = archive.name.removesuffix(".tar.gz")
     with tarfile.open(archive) as bundle:
@@ -106,9 +117,8 @@ def android_artifacts(scratch, candidate, commit, release):
     subprocess.run(command, cwd=source, env=env, check=True)
     apk = artifact_dir / "watchtower-camera.apk"
     sideload = artifact_dir / "watchtower-camera-sideload.zip"
-    notices = {"LICENSE": (source / "LICENSE").read_bytes(),
-               "LICENSE-R8": (source / "apps/android-camera/LICENSE-R8").read_bytes()}
-    result = verify_android(apk, sideload, "release" if release else "development", notices, verify_signer, source)
+    result = verify_android(apk, sideload, "release" if release else "development",
+                            android_notices(commit), verify_signer, source)
     for path in (apk, sideload):
         shutil.copyfile(path, candidate / path.name)
     return result
@@ -168,12 +178,8 @@ def verify_candidate(directory, expected_checksums, expected_signer):
         raise RuntimeError("Unsupported Android signing mode")
     if android["signing"] == "release" and not expected_signer:
         raise RuntimeError("Release verification requires the approved signer digest")
-    notices = {
-        "LICENSE": subprocess.check_output(["git", "show", f"{commit}:LICENSE"], cwd=ROOT),
-        "LICENSE-R8": subprocess.check_output(["git", "show", f"{commit}:apps/android-camera/LICENSE-R8"], cwd=ROOT),
-    }
     android_result = verify_android(directory / apk, directory / sideload, android["signing"],
-                                    notices, [entries[apk], expected_signer or android["signer_sha256"]])
+                                    android_notices(commit), [entries[apk], expected_signer or android["signer_sha256"]])
     if manifest["stations"] != station_results or android != android_result:
         raise RuntimeError("Candidate manifest does not match the verified artifacts")
     print(f"Verified Watchtower candidate {commit} ({android['signing']})")

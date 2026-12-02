@@ -37,19 +37,26 @@ esac
 source scripts/android-toolchain
 android_toolchain
 app=apps/android-camera
+qr_jar="$app/vendor/zxing-core-3.5.4.jar"
+if [[ $(shasum -a 256 "$qr_jar" | cut -d ' ' -f 1) != 71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13 ]]; then
+    echo 'ZXing QR dependency checksum mismatch' >&2
+    exit 1
+fi
 mkdir -p build
 work=$(mktemp -d "$PWD/build/android.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/classes" "$work/dex" "$work/tests" "$work/assets"
-javac --release 17 -Xlint:all -classpath "$jar" -d "$work/classes" "$app"/src/org/kujolang/watchtower/*.java
-javac --release 17 -Xlint:all -classpath "$jar:$work/classes" -d "$work/tests" tests/android/*.java
+javac --release 17 -Xlint:all -classpath "$jar:$qr_jar" -d "$work/classes" "$app"/src/org/kujolang/watchtower/*.java
+javac --release 17 -Xlint:all -classpath "$jar:$qr_jar:$work/classes" -d "$work/tests" tests/android/*.java
 java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.CameraTuningTest
 java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.CaptureStartupTest
 java -classpath "$jar:$work/classes:$work/tests" org.kujolang.watchtower.UploadTimingTest
+java -classpath "$jar:$qr_jar:$work/classes:$work/tests" org.kujolang.watchtower.PairingQrTest
 jar --create --file "$work/classes.jar" --date=1980-01-01T00:00:02Z -C "$work/classes" .
-"$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar"
+"$tools/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes.jar" "$qr_jar"
 cp LICENSE "$work/assets/LICENSE"
 cp "$app/LICENSE-R8" "$work/assets/LICENSE-R8"
+cp "$app/vendor/LICENSE-ZXING" "$work/assets/LICENSE-ZXING"
 "$tools/aapt2" link -I "$jar" --manifest "$app/AndroidManifest.xml" -A "$work/assets" -o "$work/unsigned.apk"
 touch -t 198001010000.02 "$work/dex/classes.dex"
 (cd "$work/dex" && zip -q -X "$work/unsigned.apk" classes.dex)
@@ -64,9 +71,10 @@ scripts/verify-android-apk "$work/sideload/watchtower-camera.apk" "" "$expected_
 cp "$app/SIDELOAD.md" "$work/sideload/INSTALL.md"
 cp LICENSE "$work/sideload/LICENSE"
 cp "$app/LICENSE-R8" "$work/sideload/LICENSE-R8"
+cp "$app/vendor/LICENSE-ZXING" "$work/sideload/LICENSE-ZXING"
 (
     cd "$work/sideload"
-    files=(watchtower-camera.apk verification.json INSTALL.md LICENSE LICENSE-R8)
+    files=(watchtower-camera.apk verification.json INSTALL.md LICENSE LICENSE-R8 LICENSE-ZXING)
     touch -t 198001010000.02 "${files[@]}"
     zip -q -X "$work/watchtower-camera-sideload.zip" "${files[@]}"
 )

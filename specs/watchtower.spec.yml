@@ -43,6 +43,7 @@ acceptance_criteria:
   - "Command renders live station status and source-labeled historical charts, persists custom workspaces, and synchronizes playback within authorized camera grants."
   - "Recording and event inspection resolve exact IDs through the local API and CLI. Relay and local viewer inspection enforce the same camera scope and redaction as the history lists."
   - "The local administrator can inspect unexpired ticket availability, pending cameras, and paged enrollment activity without retrieving tickets or device credentials."
+  - "A local administrator can display a private, expiring enrollment QR code carrying the gateway certificate pin. Android scans it in the foreground and fills the pairing form before the user explicitly requests enrollment and the administrator approves the device."
   - "The local API and CLI let administrators inspect a registered camera by ID without returning device credentials or exposing the operation through Relay or the camera gateway."
   - "Property event associations are inferred from explicit approved mappings and bounded time proximity, cite retained evidence, and lose access when a camera is revoked."
   - "Cartographer saves private property layouts with verified floor plans, registered camera geometry, authorized sensor markers, and scoped observations."

@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.net.ssl.SSLException;
 
 public final class CameraActivity extends Activity implements TextureView.SurfaceTextureListener {
+    private static final int PAIRING_SCAN = 21;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean();
     private final AtomicLong sequence = new AtomicLong();
@@ -66,7 +67,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
     private TextView tuningStatus;
     private EditText address, pin, ticket, name;
     private Spinner lens, resolution, fps, quality, rotation, focus, exposure, lighting;
-    private Button pair, start, stop, dim;
+    private Button scan, pair, start, stop, dim;
     private DeviceLink link;
     private String credential = "";
     private String pairedName = "";
@@ -122,6 +123,8 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         pin = input(settings, "Certificate SHA-256 fingerprint", false);
         ticket = input(settings, "Single-use pairing ticket", true);
+        ticket.setSaveEnabled(false);
+        scan = button(settings, "Scan pairing QR code", view -> openPairingScanner());
         pair = button(settings, "Request pairing", view -> requestPairing());
         lens = options(settings, "Camera", "Rear", "Front");
         resolution = options(settings, "Maximum capture size", "640 × 480", "1280 × 720");
@@ -186,6 +189,26 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         return button;
     }
 
+    @SuppressWarnings("deprecation")
+    private void openPairingScanner() {
+        startActivityForResult(new Intent(this, PairingQrActivity.class), PAIRING_SCAN);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PAIRING_SCAN || result != RESULT_OK || data == null) return;
+        try {
+            PairingQr.Data pairing = PairingQr.parse(data.getStringExtra(PairingQr.EXTRA));
+            address.setText(pairing.address());
+            pin.setText(pairing.fingerprint());
+            ticket.setText(pairing.ticket());
+            state.setText("Pairing code read · Check the address and fingerprint, then request pairing");
+        } catch (IllegalArgumentException error) {
+            state.setText("Invalid Watchtower pairing QR code");
+        }
+    }
+
     private void requestPairing() {
         String server = address.getText().toString();
         String expected = pin.getText().toString();
@@ -195,6 +218,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             state.setText("Enter a camera name and the complete pairing ticket.");
             return;
         }
+        scan.setEnabled(false);
         pair.setEnabled(false);
         start.setEnabled(false);
         state.setText("Requesting pairing…");
@@ -221,7 +245,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             } catch (Exception error) {
                 runOnUiThread(() -> state.setText("Pairing failed. Check the HTTPS address, fingerprint and network."));
             } finally {
-                runOnUiThread(() -> { pair.setEnabled(true); start.setEnabled(true); });
+                runOnUiThread(() -> { scan.setEnabled(true); pair.setEnabled(true); start.setEnabled(true); });
             }
         });
     }
@@ -236,6 +260,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             return;
         }
         start.setEnabled(false);
+        scan.setEnabled(false);
         pair.setEnabled(false);
         final int run = ++generation;
         DeviceLink configuredLink = link;
@@ -645,6 +670,7 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
         if (start != null) {
             state.setText(reason);
             start.setEnabled(true);
+            scan.setEnabled(true);
             pair.setEnabled(true);
             stop.setEnabled(false);
             for (View control : new View[]{format, connection, tuningStatus, stop, dim}) control.setVisibility(View.GONE);

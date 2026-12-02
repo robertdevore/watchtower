@@ -10,6 +10,7 @@ Management requests carry the installation's administrator bearer credential and
 | --- | --- |
 | Readiness | GET `/v1/health` |
 | Enrollment ticket | POST `/v1/pairing` |
+| Single-use enrollment QR image | POST `/v1/pairing/qr` |
 | Availability and enrollment history | GET `/v1/pairing` |
 | Camera list and configuration | GET and POST `/v1/cameras` |
 | One camera's administrator configuration and state | GET `/v1/cameras/inspect?id=ID` |
@@ -159,6 +160,8 @@ The bundle envelope contains `schema`, `payload_json`, and the SHA-256 of the ex
 Version `watchtower.evidence-bundle/v1` contains a creation timestamp and one to four explicitly selected JPEG entries. Version `watchtower.evidence-bundle/v2` adds a `report` attachment with the private `watchtower.report/v1` document and a `run_id`. The run identifier is null for a manual report. A version 2 bundle can contain zero to four JPEGs. Each JPEG belongs to a reported camera and has a station receipt time at or after `from` and before `to`. The file limit is 8 MiB.
 
 ## Camera adapter contract
+
+The administrator can POST `{"address":"https://192.168.1.10:8781"}` to `/v1/pairing/qr` while the camera gateway is configured. Use the address the camera can reach. The 201 response contains `png_base64` and the ticket's absolute `expires_at` in epoch milliseconds. Treat the image as a credential. The UTF-8 QR payload consists of four newline-separated fields in order: `watchtower-pair:v1`, the HTTPS gateway origin, the lowercase SHA-256 of the gateway's DER certificate, and the one-use ticket. The standard claim endpoint consumes the ticket. Scanning only fills the local Android pairing form. The user requests enrollment explicitly and an administrator approves the pending camera.
 
 1. Obtain an administrator-issued five-minute ticket.
 2. POST `{name,ticket,source}` to `/v1/device/claim`. Source is android, jpeg-adapter or fixture, with android as default. Successful claim returns a 22-character camera identifier and a 43-character bearer credential. The ticket is consumed atomically.

@@ -580,6 +580,39 @@ async function cameras(id) {
     if (pairingStatus.open) await refreshPairingStatus();
   }));
   workspace.append(pairing, element('p', 'Approve pending cameras after checking the name on the device.'), action('Refresh cameras', () => openPanel('cameras')));
+  const qr = element('details', undefined, 'setting');
+  qr.append(element('summary', 'Pair with a QR code'));
+  const gateway = input(qr, 'HTTPS camera gateway address', '');
+  gateway.placeholder = 'https://192.168.1.10:8781';
+  const picture = element('img');
+  picture.alt = 'Single-use Watchtower pairing QR code';
+  picture.width = 240;
+  picture.height = 240;
+  picture.hidden = true;
+  const deadline = element('output');
+  let qrExpiry;
+  let qrRequest = 0;
+  gateway.addEventListener('input', () => {
+    qrRequest++;
+    clearTimeout(qrExpiry);
+    clearImage(picture);
+    deadline.textContent = '';
+  });
+  qr.append(action('Create pairing QR code', async () => {
+    const serial = ++qrRequest;
+    const data = await request('pairing/qr', {address: gateway.value.trim()});
+    if (!current(id) || !qr.open || serial !== qrRequest) return;
+    clearTimeout(qrExpiry);
+    const png = Uint8Array.from(atob(data.png_base64), character => character.charCodeAt(0));
+    paint(picture, new Blob([png], {type: 'image/png'}));
+    deadline.textContent = 'Private pairing code · Expires ' + localTime(data.expires_at);
+    qrExpiry = setTimeout(() => {
+      clearImage(picture);
+      deadline.textContent = 'Pairing code expired';
+    }, Math.max(0, data.expires_at - Date.now()));
+    if (pairingStatus.open) await refreshPairingStatus();
+  }), deadline, picture);
+  workspace.append(qr);
   workspace.append(pairingStatus);
   const {cameras: rows} = await request('cameras');
   if (!current(id)) return;

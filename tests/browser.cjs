@@ -632,6 +632,17 @@ async function historyPaginationFixture(page) {
     await pairing.locator('summary').press('Enter');
     await pairing.getByText(/^Available tickets \d+ .*Pending approval \d+$/).waitFor();
     await pairing.getByText(/^Camera approved · /).first().waitFor();
+    if (process.env.WATCHTOWER_LAN) {
+      const qr = page.locator('details').filter({has: page.getByText('Pair with a QR code', {exact: true})});
+      await qr.locator('summary').press('Enter');
+      await qr.getByLabel('HTTPS camera gateway address').fill('https://' + process.env.WATCHTOWER_LAN);
+      const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/v1/pairing/qr');
+      const [, rendered] = await Promise.all([qr.getByRole('button', {name: 'Create pairing QR code'}).press('Enter'), response]);
+      assert.equal(rendered.status(), 201);
+      const image = qr.getByRole('img', {name: 'Single-use Watchtower pairing QR code'});
+      await image.waitFor();
+      await page.waitForFunction(() => [...document.images].some(img => img.alt === 'Single-use Watchtower pairing QR code' && img.naturalWidth === 360));
+    }
     await page.getByText('Discover ONVIF cameras', {exact: true}).click();
     const interfaces = page.waitForResponse((response) => response.url().endsWith('/v1/camera-discovery'));
     await page.getByRole('button', {name: 'Load eligible interfaces'}).click();

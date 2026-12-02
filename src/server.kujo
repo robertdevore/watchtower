@@ -330,14 +330,39 @@ func audit(db, camera, action) {
     db_execute(db, "INSERT INTO audit(time,camera_id,action) VALUES(?,?,?)", [current_timestamp(), camera, action])
 }
 
+func ticket_capacity(db, now) {
+    db_execute(db, "DELETE FROM tickets WHERE expires_at<=?", [now])
+    return one(db, "SELECT count(*) AS count FROM tickets", [])["count"] < 32
+}
+
+func save_ticket(db, value, expires) {
+    db_execute(db, "INSERT INTO tickets VALUES(?,?)", [sha256(value), expires])
+    audit(db, null, "ticket_created")
+}
+
 func ticket(db, req) {
     let now := current_timestamp()
-    db_execute(db, "DELETE FROM tickets WHERE expires_at<=?", [now])
-    if one(db, "SELECT count(*) AS count FROM tickets", [])["count"] >= 32 { return problem(429, "pending_ticket_limit") }
+    if !ticket_capacity(db,now) { return problem(429, "pending_ticket_limit") }
     let value := token()
-    db_execute(db, "INSERT INTO tickets VALUES(?,?)", [sha256(value), now + 300000])
-    audit(db, null, "ticket_created")
+    save_ticket(db,value,now + 300000)
     return json(201, {"ticket": value, "expires_at": now + 300000})
+}
+
+func pairing_qr(db, req) {
+    if gateway_configured == null || gateway_configured == "" { return problem(409,"camera_gateway_unavailable") }
+    let address := field(read_json_limited(req,1024),"address","")
+    if !valid_string(address,1,253) { return problem(400,"invalid_pairing_address") }
+    if !ticket_capacity(db,current_timestamp()) { return problem(429,"pending_ticket_limit") }
+    let value := token()
+    let rendered := spawn_process(["build/watchtower-native","pairing-qr",root + "/device.crt"],
+        {"stdin":to_json({"address":trim(address),"ticket":value}),"timeout_ms":2000,"max_output_bytes":16384,"inherit_env":false})
+    if !rendered.success || rendered.stdout_truncated { return problem(503,"pairing_qr_unavailable") }
+    let picture := parse_json(rendered.stdout)
+    if field(picture,"error","") == "invalid_pairing_address" { return problem(400,"invalid_pairing_address") }
+    if type_of(field(picture,"png",null)) != "string" { return problem(503,"pairing_qr_unavailable") }
+    let expires := current_timestamp() + 300000
+    save_ticket(db,value,expires)
+    return json(201,{"png_base64":picture["png"],"expires_at":expires})
 }
 
 func pairing_status(db, req) {
@@ -2747,6 +2772,7 @@ let administrator_api := [
     ["POST", "/v1/viewer-sessions", manage_sessions, "write"],
     ["GET", "/v1/pairing", pairing_status, "read"],
     ["POST", "/v1/pairing", ticket, "write"],
+    ["POST", "/v1/pairing/qr", pairing_qr, "write"],
     ["POST", "/v1/cameras", configuration, "write"],
     ["GET", "/v1/cameras/inspect", camera_inspect, "read"],
     ["GET", "/v1/camera-discovery", discovery_interfaces, "read"],

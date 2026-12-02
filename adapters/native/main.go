@@ -225,6 +225,8 @@ func main() {
 		err = modelCommand(os.Args[2:])
 	case len(os.Args) == 2 && os.Args[1] == "live-preview":
 		err = livePreview(os.Stdin, os.Stdout)
+	case len(os.Args) == 3 && os.Args[1] == "pairing-qr":
+		err = pairingCode(os.Args[2], os.Stdin, os.Stdout)
 	case len(os.Args) == 2 && os.Args[1] == "floor-plan":
 		err = floorPlan(os.Stdin)
 	case len(os.Args) == 6 && os.Args[1] == "backup":

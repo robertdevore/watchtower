@@ -947,7 +947,7 @@ def run(service, root, core, gateway, env, black, motion):
     assert capabilities["event_stream"] == {"listen": env["WATCHTOWER_EVENT_STREAM"], "path": "/v1/events/stream"}
     operations = {(op["method"], op["path"]) for op in capabilities["operations"]}
     assert len(operations) == len(capabilities["operations"])
-    assert {("GET", "/v1/pairing"), ("POST", "/v1/pairing"), ("GET", "/v1/cameras/inspect"),
+    assert {("GET", "/v1/pairing"), ("POST", "/v1/pairing"), ("POST", "/v1/pairing/qr"), ("GET", "/v1/cameras/inspect"),
             ("POST", "/v1/properties/floor-plan"), ("POST", "/v1/maintenance"),
             ("GET", "/v1/capabilities"), ("GET", "/v1/diagnostics")} <= operations
     assert not any(path.startswith("/v1/device/") or path.startswith("/_") for method, path in operations)
@@ -1046,6 +1046,19 @@ def run(service, root, core, gateway, env, black, motion):
     assert json.loads(command("./watchtower", "pair-status", env=env, capture_output=True, text=True).stdout) == page
     failed = subprocess.run(["./watchtower", "pair-status", "abc"], cwd=ROOT, env=env, capture_output=True, text=True)
     assert failed.returncode == 2 and json.loads(failed.stdout) == {"error": "invalid_pairing_cursor"}
+    qr = "/v1/pairing/qr"
+    qr_input = {"address": f"https://127.0.0.1:{gateway}"}
+    request(qr, 401, qr_input)
+    request(qr, 401, qr_input, key)
+    request(qr, 404, qr_input, admin, lan=True)
+    assert request(qr, 400, {"address": "http://camera.local:8781"}, admin)["error"] == "invalid_pairing_address"
+    assert request("/v1/pairing", 200, key=admin)["available_tickets"] == 0
+    qr_headers = {}
+    rendered = request(qr, 201, qr_input, admin, response_headers=qr_headers)
+    assert qr_headers["cache-control"] == "no-store" and set(rendered) == {"png_base64", "expires_at"}
+    assert base64.b64decode(rendered["png_base64"], validate=True).startswith(b"\x89PNG\r\n\x1a\n")
+    qr_status = request("/v1/pairing", 200, key=admin)
+    assert qr_status["available_tickets"] == 1 and qr_status["next_expiry_at"] == rendered["expires_at"]
     assert request("/v1/cameras", 200, key=admin)["cameras"][0]["retention_hours"] is None
     assert request("/v1/cameras", 400, {"id": camera, "retention_hours": 0}, admin)["error"] == "invalid_camera_retention"
     request("/v1/cameras", 200, {"id": camera, "retention_hours": 2}, admin)
@@ -1402,6 +1415,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/reports", 401, {"kind": "motion"}, key=review["token"])
     request("/v1/pairing", 401, {}, review["token"])
     request("/v1/pairing", 401, key=review["token"])
+    request(qr, 401, qr_input, review["token"])
     request(inspection + camera, 401, key=review["token"])
     request("/v1/viewer-sessions", 401, {}, review["token"])
     assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
