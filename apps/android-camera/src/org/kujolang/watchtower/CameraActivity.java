@@ -550,8 +550,11 @@ public final class CameraActivity extends Activity implements TextureView.Surfac
             int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
             if (level >= 0 && scale > 0) output.put("X-Watchtower-Battery", String.valueOf(100 * level / scale));
             int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-            output.put("X-Watchtower-Charging", status == BatteryManager.BATTERY_STATUS_CHARGING
-                    || status == BatteryManager.BATTERY_STATUS_FULL ? "1" : "0");
+            if (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL) {
+                output.put("X-Watchtower-Charging", "1");
+            } else if (status == BatteryManager.BATTERY_STATUS_DISCHARGING || status == BatteryManager.BATTERY_STATUS_NOT_CHARGING) {
+                output.put("X-Watchtower-Charging", "0");
+            }
         }
         if (Build.VERSION.SDK_INT >= 29) {
             output.put("X-Watchtower-Thermal", String.valueOf(getSystemService(PowerManager.class).getCurrentThermalStatus()));
