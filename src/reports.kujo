@@ -44,7 +44,24 @@ func gaps(db, camera, start, end) {
 }
 
 func health_rows(db, camera) {
-    return db_query(db, "SELECT id AS camera_id,name,state,mode,last_at,outage,sequence,width,height,json_extract(health,'$.battery_percent') AS battery_percent,json_extract(health,'$.thermal') AS thermal_level,json_extract(health,'$.charging') AS charging FROM cameras WHERE (? IS NULL OR id=?) ORDER BY id LIMIT 100", [camera, camera])
+    return db_query(db, "SELECT id AS camera_id,name,state,mode,last_at,outage,sequence,width,height,nullif(json_extract(health,'$.battery_percent'),-1) AS battery_percent,nullif(json_extract(health,'$.thermal'),-1) AS thermal_level,nullif(json_extract(health,'$.charging'),-1) AS charging FROM cameras WHERE (? IS NULL OR id=?) ORDER BY id LIMIT 100", [camera, camera])
+}
+
+func ingest_statistics(db, camera, first_hour, end_hour) {
+    return interval_rows(db, "SELECT camera_id,count(*) AS observed_hours,sum(frames) AS accepted_frames,sum(payload_bytes) AS jpeg_payload_bytes," +
+        "sum(frames)*1.0/(count(*)*3600) AS mean_accepted_fps,sum(payload_bytes)*8.0/(count(*)*3600000) AS mean_payload_kbit_s," +
+        "sum(process_ms)*1.0/sum(frames) AS mean_processing_ms,sum(ack_samples) AS ack_samples," +
+        "sum(ack_total_ms)*1.0/nullif(sum(ack_samples),0) AS mean_upload_ack_ms,max(ack_max_ms) AS ack_max_ms " +
+        "FROM command_ingest WHERE hour>=? AND hour<? AND (? IS NULL OR camera_id=?) GROUP BY camera_id ORDER BY camera_id LIMIT 100",
+        camera, first_hour, end_hour)
+}
+
+func recent_power_readings(db, camera, first_hour, end_hour) {
+    return interval_rows(db, "WITH ranked AS (SELECT camera_id,hour*3600000 AS time,battery_percent,thermal_level,charging," +
+        "row_number() OVER (PARTITION BY camera_id ORDER BY hour DESC) AS rank FROM command_ingest " +
+        "WHERE hour>=? AND hour<? AND (? IS NULL OR camera_id=?) AND (battery_percent IS NOT NULL OR thermal_level IS NOT NULL OR charging IS NOT NULL)) " +
+        "SELECT camera_id,time,battery_percent,thermal_level,charging FROM ranked WHERE rank=1 ORDER BY camera_id LIMIT 100",
+        camera, first_hour, end_hour)
 }
 
 func incident_rows(db, camera, start, end) {
@@ -98,7 +115,7 @@ export func build_report(db, root, kind, camera, start, end, at) {
     if contains(["daily-activity", "coverage", "storage", "infrastructure", "performance"], kind) {
         sections = push(sections, section("Indexed recordings", "frames", recordings(db, camera, start, end)))
     }
-    if contains(["daily-activity", "coverage", "infrastructure"], kind) {
+    if contains(["daily-activity", "coverage", "infrastructure", "performance"], kind) {
         let breaks := gaps(db, camera, start, end)
         sections = push(sections, section("Intervals between retained frames over five seconds", "frames", breaks))
         limitations = push(limitations, "Intervals use pairs of retained frames inside the requested window. A gap can result from event-only capture or retention. Windows with no retained frames and window edges have no measured gap length.")
@@ -131,12 +148,21 @@ export func build_report(db, root, kind, camera, start, end, at) {
         limitations = push(limitations, "Indexed bytes exclude filesystem overhead and orphan files. Current station allocation covers all cameras, even when recording results are scoped.")
         if allocation[0]["station_indexed_bytes"] >= allocation[0]["quota_bytes"] * 0.9 { recommendations = push(recommendations, "Review retention and available storage before the configured quota is reached.") }
     }
-    if kind == "performance" {
-        let bucket_start := to_int(floor((start + 3599999) / 3600000.0))
-        let bucket_end := to_int(floor(end / 3600000.0))
-        let activity := interval_rows(db, "SELECT camera_id,count(*) AS observed_hours,sum(frames) AS accepted_frames,sum(motion_events) AS motion_events,max(frames) AS busiest_hour_frames FROM coverage WHERE hour>=? AND hour<? AND (? IS NULL OR camera_id=?) GROUP BY camera_id ORDER BY camera_id", camera, bucket_start, bucket_end)
-        sections = push(sections, section("Complete UTC hour buckets", "coverage", activity))
-        limitations = push(limitations, "Hourly counters show accepted frames. They omit incomplete boundary hours and cannot establish camera encoding rate, disk throughput, or end-to-end latency.")
+    if contains(["weekly-health", "performance"], kind) {
+        let first_hour := to_int(floor((start + 3599999) / 3600000.0))
+        let end_hour := to_int(floor(end / 3600000.0))
+        if kind == "weekly-health" {
+            sections = push(sections, section("Latest historical camera health", "command_ingest", recent_power_readings(db, camera, first_hour, end_hour)))
+            limitations = push(limitations, "Historical health uses the most recent complete UTC hour with a reported battery, thermal or charging value for each camera. Missing fields for that hour remain empty.")
+        } else {
+            let activity := interval_rows(db, "SELECT camera_id,count(*) AS observed_hours,sum(frames) AS accepted_frames,sum(motion_events) AS motion_events,max(frames) AS busiest_hour_frames FROM coverage WHERE hour>=? AND hour<? AND (? IS NULL OR camera_id=?) GROUP BY camera_id ORDER BY camera_id", camera, first_hour, end_hour)
+            sections = push(sections, section("Complete UTC hour buckets", "coverage", activity))
+            let ingress := ingest_statistics(db, camera, first_hour, end_hour)
+            sections = push(sections, section("Measured camera ingest", "command_ingest", ingress))
+            limitations = push(limitations, "Ingest rates use complete UTC hours with at least one accepted frame. JPEG payload bytes exclude transport overhead. Mean station processing is weighted by accepted frames.")
+            limitations = push(limitations, "Upload acknowledgment times include transfer and station handling for successful requests reported by the camera. The mean is weighted by available samples. These data leave camera encoding, failed requests and one-way network latency unmeasured.")
+            if len(ingress) > 0 { recommendations = push(recommendations, "Compare station processing with reported upload acknowledgment times and the linked outage or recording observations.") }
+        }
     }
     if kind == "evidence" {
         let receipts := verified_frames(db, root, camera, start, end)
@@ -315,6 +341,9 @@ export func redact_report(report, max_rows) {
     document["sections"] = sections
     document["redaction"] = "identifiers"
     document["limitations"] = push(report["limitations"], "Camera and zone names, evidence identifiers and digests are withheld. Timing and counts remain private operational data.")
+    if report["kind"] == "performance" {
+        document["limitations"] = push(document["limitations"], "Identifier-redacted performance reports withhold payload, rate and timing measurements.")
+    }
     if max_rows < 400 {
         document["limitations"] = push(document["limitations"], "Each section contains up to " + to_string(max_rows) + " retained rows.")
     }

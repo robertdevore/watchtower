@@ -7,6 +7,7 @@ acceptance_criteria:
   - "A supported browser can move one authorized live feed into picture-in-picture without a second frame request. The floating feed expires on the same deadline, clears on pause, and closes when access or the session ends."
   - "Live View switches between one authorized camera and a configurable responsive grid. Pause clears footage and stops image requests. Delayed requests for one camera leave other previews usable, and fetch time reflects the browser request."
   - "Local and Relay Live view can request a bounded, aspect-ratio-preserving compact preview with the same authorization, integrity and freshness controls as full-detail JPEGs."
+  - "Manual and scheduled Camera Performance reports export accepted frame and payload rates and measured timing for complete UTC hours. Weekly Camera Health reports include the latest complete hour with reported power or thermal values. Identifier-redacted reports keep existing peer exchange fields."
   - "Administrator camera history shows hourly charging state and device-reported upload acknowledgment mean and maximum. Only accepted adjacent uploads contribute valid measurements."
   - "Administrator diagnostic receipts expose aggregate health and suggested checks while excluding camera identity, footage, configuration, network addresses and credentials."
   - "Administrator diagnostics expose live LAN and Vision worker slots and backpressure counters. The camera listener cannot serve diagnostics."

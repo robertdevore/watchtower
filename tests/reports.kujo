@@ -1,5 +1,7 @@
 from src.reports import build_report, render_report, report_catalog, scheduled_period, redact_report, packwrite_report
 
+from src.command_center import install_link_history, observe_ingest
+
 let ms := 86400000
 let daily := scheduled_period(15 * ms + 7 * 3600000, "daily", 1, 8)
 assert(daily["from"] == 13 * ms && daily["to"] == 14 * ms, "daily rollover before schedule hour")
@@ -10,6 +12,7 @@ let db := db_connect("sqlite", ":memory:")
 for sql in split(read_file("src/schema.sql"), ";") {
     if len(trim(sql)) > 0 { db_execute(db, sql, []) }
 }
+install_link_history(db)
 db_execute(db, "ALTER TABLE cameras ADD COLUMN outage INTEGER NOT NULL DEFAULT 0", [])
 db_execute(db, "INSERT INTO cameras(id,name,source,credential,state) VALUES('c1','=1+2 <fixture>','fixture','x','active')", [])
 db_execute(db, "INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES('test','c1',1000,'frame','motion',?)", [to_json({"zone":"Yard"})])
@@ -31,5 +34,48 @@ let redacted := redact_report(report, 15)
 assert(redacted["camera_id"] == "Camera 1", "stable report-local alias")
 let brief := packwrite_report(redacted)
 assert(contains(brief, "&lt;fixture&gt;") == 0 && contains(brief, "| c1 |") == 0, "PackWrite omits original names and camera ids")
+let hour := 3600000
+let health := {"battery_percent":81,"charging":0,"thermal":2}
+let partial_health := {"battery_percent":-1,"charging":1,"thermal":-1}
+observe_ingest(db, "c1", 1, 9000, 100, health, 900)
+observe_ingest(db, "c1", hour+1, 100, 10, health, 40)
+observe_ingest(db, "c1", hour+2, 200, 20, health, 80)
+observe_ingest(db, "c1", 2*hour+1, 300, 30, partial_health, 180)
+observe_ingest(db, "c1", 2*hour+2, 400, 40, partial_health, -1)
+observe_ingest(db, "c1", 3*hour+1, 9000, 100, health, 900)
+db_execute(db, "INSERT INTO cameras(id,name,source,credential,state) VALUES('c2','Other fixture','fixture','y','active')", [])
+observe_ingest(db, "c2", 2*hour+1, 77, 3, health, -1)
+
+func report_section(document, name) {
+    for block in document["sections"] {
+        if block["name"] == name { return block["rows"] }
+    }
+    throw("missing report section " + name)
+}
+
+let performance := build_report(db, ".", "performance", "c1", 10, 3*hour+100, 4*hour)
+let measurements := report_section(performance, "Measured camera ingest")
+assert(len(measurements) == 1, "camera scope excludes other station rows")
+let summary := measurements[0]
+assert(summary["camera_id"] == "c1" && summary["observed_hours"] == 2 && summary["accepted_frames"] == 4 &&
+       summary["jpeg_payload_bytes"] == 1000, "only complete hours contribute to ingest totals")
+assert(summary["mean_processing_ms"] == 25 && summary["ack_samples"] == 3 &&
+       summary["mean_upload_ack_ms"] == 100 && summary["ack_max_ms"] == 180, "timings are weighted by frame or sample count")
+assert(summary["mean_accepted_fps"] == 4.0/7200 && summary["mean_payload_kbit_s"] == 8000.0/7200000,
+       "rates use hours with accepted frames")
+let unmatched := report_section(build_report(db,".","performance","c2",10,3*hour+100,4*hour),"Measured camera ingest")[0]
+assert(unmatched["ack_samples"] == 0 && unmatched["mean_upload_ack_ms"] == null && unmatched["ack_max_ms"] == null,
+       "missing acknowledgment measurements stay null")
+let private_export := render_report(performance,"csv")
+assert(contains(private_export,"mean_upload_ack_ms") && contains(private_export,"jpeg_payload_bytes"), "private exports include measurements")
+let released := report_section(redact_report(performance,100),"Measured camera ingest")[0]
+assert(released["camera_id"] == "Camera 1" && has_key(released,"mean_upload_ack_ms") == 0 && has_key(released,"jpeg_payload_bytes") == 0,
+       "identifier redaction keeps compatibility with the peer exchange allowlist")
+
+let power := report_section(build_report(db,".","weekly-health","c1",10,3*hour+100,4*hour),"Latest historical camera health")
+assert(len(power)==1 && power[0]["time"] == 2*hour && power[0]["charging"] == 1 && power[0]["battery_percent"] == null &&
+       power[0]["thermal_level"] == null, "weekly history selects the newest complete measured hour and preserves missing values")
+assert(len(report_section(build_report(db,".","performance","c1",1,hour,2*hour),"Measured camera ingest")) == 0,
+       "partial-only report periods omit hourly aggregates")
 db_close(db)
 print("Reporting evaluation passed")

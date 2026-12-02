@@ -690,6 +690,49 @@ def verify_reconciliation(station, env, orphan, evidence):
     assert not (portable / "media" / batch.parent.name).exists()
 
 
+def verify_ingest_reports(request, root, admin, camera):
+    hour_ms = 3_600_000
+    hour = (int(time.time()) // 86400 - 1) * 24 + 12
+    period = {"camera_id": camera, "from": hour * hour_ms, "to": (hour + 1) * hour_ms}
+
+    def report_rows(document, section):
+        return next(block["rows"] for block in document["sections"] if block["name"] == section)
+
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("""
+            INSERT INTO command_ingest(camera_id,hour,frames,payload_bytes,process_ms,battery_percent,thermal_level,
+                                       sample_at,charging,ack_samples,ack_total_ms,ack_max_ms)
+            VALUES(?,?,4,8640,40,90,2,?,1,2,190,110)
+        """, (camera, hour, hour * hour_ms + 1))
+    schedule = None
+    try:
+        performance = request("/v1/reports", 200, {**period, "kind": "performance"}, admin)
+        measured, = report_rows(performance, "Measured camera ingest")
+        assert (measured["camera_id"], measured["accepted_frames"], measured["jpeg_payload_bytes"]) == (camera, 4, 8640)
+        assert (measured["mean_processing_ms"], measured["ack_samples"], measured["mean_upload_ack_ms"], measured["ack_max_ms"]) == (10, 2, 95, 110)
+        redacted = request("/v1/reports", 200, {**period, "kind": "performance", "redaction": "identifiers"}, admin)
+        assert report_rows(redacted, "Measured camera ingest") == [
+            {"camera_id": "Camera 1", "observed_hours": 1, "accepted_frames": 4},
+        ]
+        csv = request("/v1/reports", 200, {**period, "kind": "performance", "format": "csv"}, admin)
+        assert b"mean_upload_ack_ms,95" in csv
+        weekly = request("/v1/reports", 200, {**period, "kind": "weekly-health"}, admin)
+        assert report_rows(weekly, "Latest historical camera health") == [
+            {"camera_id": camera, "time": hour * hour_ms, "battery_percent": 90, "thermal_level": 2, "charging": 1},
+        ]
+        schedule = request("/v1/report-schedules", 201, {"name": "Ingest fixture report", "kind": "performance",
+                           "camera_id": camera, "cadence": "daily", "hour": 0}, admin)
+        request("/v1/report-maintenance", 200, {}, admin)
+        run, = [row for row in request("/v1/report-runs", 200, key=admin)["runs"] if row["schedule_id"] == schedule["id"]]
+        archived = request("/v1/report-runs", 200, {"id": run["id"]}, admin)
+        assert report_rows(archived, "Measured camera ingest") == [measured]
+    finally:
+        if schedule is not None:
+            request("/v1/report-schedules", 200, {"action": "set_enabled", "id": schedule["id"], "enabled": 0}, admin)
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("DELETE FROM command_ingest WHERE camera_id=? AND hour=?", (camera, hour))
+
+
 def verify_media_changes(request, root, admin, black):
     ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
     camera = request("/v1/device/claim", 201, {"name": "Media changes fixture", "ticket": ticket,
@@ -1244,6 +1287,7 @@ def run(service, root, core, gateway, env, black, motion):
             assert report["sections"][0]["rows"][0]["observations"] == 1
         if kind == "evidence":
             assert any(row["frame_id"] == frame and row["result"] == "verified" for row in report["sections"][0]["rows"])
+    verify_ingest_reports(request, root, admin, camera)
     request("/v1/reports", 400, {"kind": "motion", "from": 0, "to": 0}, admin)
     request("/v1/reports", 400, {"kind": "motion", "format": "pdf"}, admin)
     for output, marker in [("csv", b"section,source,row,field,value"), ("markdown", b"# Motion Activity Report"), ("html", b"<!doctype html>")]:
