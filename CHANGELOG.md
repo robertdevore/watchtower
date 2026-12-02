@@ -4,6 +4,7 @@
 
 - Added a Kujo control plane and native Android Camera2 app with separate TLS ingress, single-use enrollment, administrator approval and device revocation.
 - Added live views, timestamped frame storage, motion zones, privacy masks, recording rules, historical playback, evidence verification and export.
+- Added offline evidence bundles for manual and scheduled reports with optional selected recordings.
 - Added measured camera ingest and historical health to performance and weekly health reports.
 - Added hourly charging and camera upload acknowledgment measurements to Command history.
 - Added a floating Live View preview in browsers with Document Picture-in-Picture support.

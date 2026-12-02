@@ -155,6 +155,45 @@ def verify_evidence_bundle(env, root, exports, frame, stored, prior_id, prior_by
     envelope["payload_sha256"] = hashlib.sha256(envelope["payload_json"].encode()).hexdigest()
     changed.write_text(json.dumps(envelope))
     assert bundle_command("verify", changed, success=False)["error"] == "evidence_frame_checksum_mismatch"
+    report_bundle = exports / "report-evidence.json"
+    report_output = exports / "report-only.json"
+    source_frame = first["evidence"]["frame"]
+    timestamps = [item["evidence"]["frame"]["received_at"] for item in payload["frames"]]
+    selection = {"kind": "evidence", "camera_id": source_frame["camera_id"],
+                 "from": min(timestamps), "to": max(timestamps) + 1}
+    bundle_command("create-report", report_bundle, json.dumps(selection), frame, station=True, success=False)
+    boundary = {**selection, "to": source_frame["received_at"], "from": source_frame["received_at"] - 1}
+    refused = bundle_command("create-report", report_bundle, json.dumps(boundary), frame, "--confirm",
+                             station=True, success=False)
+    assert refused["error"] == "evidence_frame_out_of_report_scope" and not report_bundle.exists()
+    report_receipt = bundle_command("create-report", report_bundle, json.dumps(selection), frame, prior_id,
+                                    "--confirm", station=True)
+    report_digest = hashlib.sha256(report_bundle.read_bytes()).hexdigest()
+    assert report_receipt["schema"] == "watchtower.evidence-bundle/v2"
+    assert report_receipt["report"] == {"kind": "evidence", "from": selection["from"], "to": selection["to"], "run_id": None}
+    assert report_receipt["frame_ids"] == [frame, prior_id] and report_receipt["file_sha256"] == report_digest
+    assert bundle_command("verify", report_bundle, "--sha256", report_digest) == report_receipt
+    assert bundle_command("extract-report", bundle, report_output, "--sha256", checksum,
+                          success=False)["error"] == "report_not_in_evidence_bundle"
+    bundle_command("extract-report", report_bundle, report_output, "--sha256", checksum, success=False)
+    assert not report_output.exists()
+    report_extraction = bundle_command("extract-report", report_bundle, report_output, "--sha256", report_digest)
+    assert report_extraction["report_sha256"] == hashlib.sha256(report_output.read_bytes()).hexdigest()
+    assert report_output.stat().st_mode & 0o777 == 0o600
+    report_envelope = json.loads(report_bundle.read_bytes())
+    report_payload = json.loads(report_envelope["payload_json"])
+    assert json.loads(report_output.read_bytes()) == report_payload["report"]["document"]
+    bundle_command("extract-report", report_bundle, report_output, "--sha256", report_digest, success=False)
+
+    # Even internally consistent bytes must obey the declared camera scope.
+    other_camera = "z" * 22
+    document = report_payload["report"]["document"]
+    document["camera_id"] = other_camera
+    document["camera_scope"] = [{"camera_id": other_camera}]
+    report_envelope["payload_json"] = json.dumps(report_payload)
+    report_envelope["payload_sha256"] = hashlib.sha256(report_envelope["payload_json"].encode()).hexdigest()
+    changed.write_text(json.dumps(report_envelope))
+    assert bundle_command("verify", changed, success=False)["error"] == "evidence_frame_out_of_report_scope"
     assert not Path(offline["WATCHTOWER_DATA"]).exists()
 
 
@@ -1332,6 +1371,17 @@ def run(service, root, core, gateway, env, black, motion):
     verify_exchange_exports(env, root, camera, frame, stored)
     archived = request("/v1/report-runs", 200, {"id": history[0]["id"]}, admin)
     assert archived["to"] - archived["from"] == 86400000
+    saved_bundle = exports / "scheduled-report-bundle.json"
+    saved_selection = json.dumps({"run_id": history[0]["id"]})
+    saved = command("./watchtower", "evidence-bundle", "create-report", str(saved_bundle),
+                    saved_selection, "--confirm", env=env, capture_output=True, text=True)
+    saved_receipt = json.loads(saved.stdout)
+    assert saved_receipt["frame_ids"] == [] and saved_receipt["report"]["run_id"] == history[0]["id"]
+    saved_report = exports / "scheduled-report.json"
+    offline = dict(env, WATCHTOWER_DATA=str(root / "no-station"), WATCHTOWER_PORT=str(port()))
+    command("./watchtower", "evidence-bundle", "extract-report", str(saved_bundle), str(saved_report),
+            "--sha256", saved_receipt["file_sha256"], env=offline, capture_output=True)
+    assert json.loads(saved_report.read_bytes()) == archived
     if env.get("WATCHTOWER_REPORT_PDF_BROWSER"):
         chromium = env["WATCHTOWER_REPORT_PDF_BROWSER"]
         for mode, selection in (("report", {"kind": "evidence", "camera_id": camera}),

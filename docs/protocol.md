@@ -138,6 +138,12 @@ The same administrator response includes `gateway.state` as `disabled`, `unavail
 
 Administrator-only `GET /v1/diagnostic-receipt` returns `watchtower.diagnostic-receipt/v1`. The receipt contains volume state and whole-percent free space, station process and gateway aggregates, pending media removals, and a list of recommended check codes. The server includes only the listed Vision failure counts and excludes detector output.
 
+## Local evidence bundle format
+
+The bundle envelope contains `schema`, `payload_json`, and the SHA-256 of the exact `payload_json` string in `payload_sha256`. Offline extraction additionally requires the SHA-256 of the complete file from a trusted record. Each embedded JPEG is checked against the digest and byte count in its evidence manifest.
+
+Version `watchtower.evidence-bundle/v1` contains a creation timestamp and one to four explicitly selected JPEG entries. Version `watchtower.evidence-bundle/v2` adds a `report` attachment with the private `watchtower.report/v1` document and a `run_id`. The run identifier is null for a manual report. A version 2 bundle can contain zero to four JPEGs. Each JPEG belongs to a reported camera and has a station receipt time at or after `from` and before `to`. The file limit is 8 MiB.
+
 ## Camera adapter contract
 
 1. Obtain an administrator-issued five-minute ticket.

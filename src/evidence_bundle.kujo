@@ -2,8 +2,10 @@ from admin import admin_credential
 from client import station_request
 from exchange_protocol import exchange_digest, exchange_id
 from motion import replay_recorded_motion
+from reports import report_known
 
 let bundle_schema := "watchtower.evidence-bundle/v1"
+let report_bundle_schema := "watchtower.evidence-bundle/v2"
 let bundle_limit := 8388608
 let frame_limit := 1048576
 let selection_limit := 4
@@ -21,8 +23,8 @@ func publish(path, content) {
     if sync_directory_beneath("/",parent) != true { throw("evidence_file_directory_sync_failed_after_publish") }
 }
 
-func station(base, token, path) {
-    match station_request(base,token,"GET",path,"",6000) {
+func station(base, token, method, path, body) {
+    match station_request(base,token,method,path,body,6000) {
         case Ok(response): {
             if response["_status"] != 200 { throw("station_evidence_unavailable") }
             return response
@@ -50,23 +52,88 @@ func verify_frame(evidence, jpeg) {
     return data
 }
 
+func check_report(attachment) {
+    if type_of(attachment) != "dict" || len(keys(attachment)) != 2 || has_key(attachment,"run_id") == 0 ||
+       (attachment["run_id"] != null && !exchange_id(attachment["run_id"])) {
+        throw("invalid_evidence_report")
+    }
+    let report := attachment["document"]
+    if type_of(report) != "dict" || report["schema"] != "watchtower.report/v1" || !report_known(report["kind"]) ||
+       report["classification"] != "private" || report["redaction"] != "none" ||
+       type_of(report["from"]) != "int" || type_of(report["to"]) != "int" || report["from"] < 0 ||
+       report["to"] <= report["from"] || report["to"] - report["from"] > 2678400000 ||
+       type_of(report["generated_at"]) != "int" || report["generated_at"] < report["to"] ||
+       type_of(report["sections"]) != "array" || type_of(report["camera_scope"]) != "array" ||
+       len(report["camera_scope"]) > 100 || has_key(report,"camera_id") == 0 ||
+       byte_length(to_json(report)) > 1500000 {
+        throw("invalid_evidence_report")
+    }
+    mut scope := []
+    for camera in report["camera_scope"] {
+        if type_of(camera) != "dict" || !exchange_id(camera["camera_id"]) || contains(scope,camera["camera_id"]) {
+            throw("invalid_evidence_report_scope")
+        }
+        scope = push(scope,camera["camera_id"])
+    }
+    if report["camera_id"] != null && scope != [report["camera_id"]] { throw("invalid_evidence_report_scope") }
+    return scope
+}
+
+func check_report_frame(report, scope, frame) {
+    if !contains(scope,frame["camera_id"]) || frame["received_at"] < report["from"] || frame["received_at"] >= report["to"] {
+        throw("evidence_frame_out_of_report_scope")
+    }
+}
+
+func fetch_report(base, token, selection) {
+    if byte_length(selection) > 8192 { throw("invalid_evidence_report_selection") }
+    let input := parse_json(selection)
+    if type_of(input) != "dict" { throw("invalid_evidence_report_selection") }
+    mut run := null
+    mut path := "/v1/reports"
+    mut request := input
+    if has_key(input,"run_id") {
+        run = input["run_id"]
+        if len(keys(input)) != 1 || !exchange_id(run) { throw("invalid_evidence_report_selection") }
+        path = "/v1/report-runs"
+        request = {"id":run}
+    } else {
+        if !report_known(input["kind"]) { throw("invalid_evidence_report_selection") }
+        for key in keys(input) {
+            if !contains(["kind","camera_id","from","to"],key) { throw("invalid_evidence_report_selection") }
+        }
+    }
+    request["format"] = "json"
+    request["redaction"] = "none"
+    let document := parse_json(station(base,token,"POST",path,to_json(request))["_body"])
+    return {"run_id":run,"document":document}
+}
+
 func verify_bundle(text, expected, selected) {
     let checksum := sha256(text)
     if expected != "" && (!exchange_digest(expected) || checksum != expected) {
         throw("evidence_bundle_checksum_mismatch")
     }
     let envelope := parse_json(text)
-    if type_of(envelope) != "dict" || len(keys(envelope)) != 3 || envelope["schema"] != bundle_schema ||
+    if type_of(envelope) != "dict" || len(keys(envelope)) != 3 || !contains([bundle_schema,report_bundle_schema],envelope["schema"]) ||
        !exchange_digest(envelope["payload_sha256"]) || type_of(envelope["payload_json"]) != "string" {
         throw("invalid_evidence_bundle")
     }
     let payload_text := envelope["payload_json"]
     if sha256(payload_text) != envelope["payload_sha256"] { throw("evidence_payload_checksum_mismatch") }
     let payload := parse_json(payload_text)
-    if type_of(payload) != "dict" || len(keys(payload)) != 2 || type_of(payload["created_at"]) != "int" ||
-       payload["created_at"] < 1 || type_of(payload["frames"]) != "array" ||
-       len(payload["frames"]) < 1 || len(payload["frames"]) > selection_limit {
+    let has_report := envelope["schema"] == report_bundle_schema
+    if type_of(payload) != "dict" || type_of(payload["created_at"]) != "int" || payload["created_at"] < 1 ||
+       type_of(payload["frames"]) != "array" || len(payload["frames"]) > selection_limit ||
+       (!has_report && (len(keys(payload)) != 2 || len(payload["frames"]) == 0)) ||
+       (has_report && len(keys(payload)) != 3) {
         throw("invalid_evidence_bundle_payload")
+    }
+    mut report := null
+    mut scope := []
+    if has_report {
+        scope = check_report(payload["report"])
+        report = payload["report"]["document"]
     }
     mut ids := []
     mut extracted := null
@@ -74,7 +141,9 @@ func verify_bundle(text, expected, selected) {
     for item in payload["frames"] {
         if type_of(item) != "dict" || len(keys(item)) != 2 { throw("invalid_evidence_bundle_item") }
         let data := verify_frame(item["evidence"],item["jpeg_base64"])
-        let id := item["evidence"]["frame"]["id"]
+        let frame := item["evidence"]["frame"]
+        if has_report { check_report_frame(report,scope,frame) }
+        let id := frame["id"]
         if contains(ids,id) { throw("duplicate_evidence_frame") }
         ids = push(ids,id)
         if id == selected {
@@ -82,11 +151,15 @@ func verify_bundle(text, expected, selected) {
             selected_evidence = item["evidence"]
         }
     }
-    return {"receipt":{"schema":bundle_schema,"verified":true,"file_sha256":checksum,
-        "created_at":payload["created_at"],"frame_ids":ids},"selected":extracted,"evidence":selected_evidence}
+    mut receipt := {"schema":envelope["schema"],"verified":true,"file_sha256":checksum,
+        "created_at":payload["created_at"],"frame_ids":ids}
+    if has_report {
+        receipt["report"] = {"kind":report["kind"],"from":report["from"],"to":report["to"],"run_id":payload["report"]["run_id"]}
+    }
+    return {"receipt":receipt,"selected":extracted,"evidence":selected_evidence,"report":report}
 }
 
-func create_bundle(destination, ids) {
+func create_bundle(destination, ids, selection) {
     absolute_file(destination)
     if file_exists(destination) { throw("new_evidence_destination_required") }
     mut unique_ids := []
@@ -97,15 +170,33 @@ func create_bundle(destination, ids) {
     }
     let token := admin_credential(env("WATCHTOWER_DATA"))
     let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
-    mut frames := []
+    mut report := null
+    mut scope := []
+    if selection != null {
+        report = fetch_report(base,token,selection)
+        scope = check_report(report)
+    }
+    mut manifests := []
     for id in ids {
-        let evidence := parse_json(station(base,token,"/v1/evidence?id=" + id)["_body"])
+        let evidence := parse_json(station(base,token,"GET","/v1/evidence?id=" + id,"")["_body"])
         if evidence["verified"] != true || evidence["frame"]["id"] != id { throw("station_evidence_unverified") }
-        let jpeg := station(base,token,"/v1/export/frame?id=" + id)["_body_bytes"]
+        if report != null { check_report_frame(report["document"],scope,evidence["frame"]) }
+        manifests = push(manifests,evidence)
+    }
+    mut frames := []
+    for evidence in manifests {
+        let id := evidence["frame"]["id"]
+        let jpeg := station(base,token,"GET","/v1/export/frame?id=" + id,"")["_body_bytes"]
         frames = push(frames,{"evidence":evidence,"jpeg_base64":encode_base64(jpeg)})
     }
-    let payload := to_json({"created_at":current_timestamp(),"frames":frames})
-    let text := to_json({"schema":bundle_schema,"payload_sha256":sha256(payload),"payload_json":payload}) + "\n"
+    mut document := {"created_at":current_timestamp(),"frames":frames}
+    mut schema := bundle_schema
+    if report != null {
+        document["report"] = report
+        schema = report_bundle_schema
+    }
+    let payload := to_json(document)
+    let text := to_json({"schema":schema,"payload_sha256":sha256(payload),"payload_json":payload}) + "\n"
     if byte_length(text) > bundle_limit { throw("evidence_bundle_too_large") }
     let result := verify_bundle(text,"","")
     publish(destination,text)
@@ -118,7 +209,12 @@ func run(command) {
     if action == "create" && count >= 4 && count <= selection_limit + 3 && command[count-1] == "--confirm" {
         mut ids := []
         for index in range(2,count-1) { ids = push(ids,command[index]) }
-        return create_bundle(command[1],ids)
+        return create_bundle(command[1],ids,null)
+    }
+    if action == "create-report" && count >= 4 && count <= selection_limit + 4 && command[count-1] == "--confirm" {
+        mut ids := []
+        for index in range(3,count-1) { ids = push(ids,command[index]) }
+        return create_bundle(command[1],ids,command[2])
     }
     if action == "verify" && (count == 2 || (count == 4 && command[2] == "--sha256")) {
         mut expected := ""
@@ -136,6 +232,15 @@ func run(command) {
         replay["verified"] = true
         replay["file_sha256"] = result["receipt"]["file_sha256"]
         return replay
+    }
+    if action == "extract-report" && count == 5 && command[3] == "--sha256" {
+        if !exchange_digest(command[4]) { throw("invalid_evidence_bundle_checksum") }
+        let result := verify_bundle(read_file_beneath("/",absolute_file(command[1]),bundle_limit),command[4],"")
+        if result["report"] == null { throw("report_not_in_evidence_bundle") }
+        let document := to_json(result["report"]) + "\n"
+        publish(command[2],document)
+        return {"verified":true,"file_sha256":result["receipt"]["file_sha256"],
+            "report_sha256":sha256(document),"bytes":byte_length(document)}
     }
     if action == "extract" && count == 6 && command[4] == "--sha256" {
         if !exchange_id(command[2]) || !exchange_digest(command[5]) { throw("invalid_evidence_selection") }
