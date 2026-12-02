@@ -340,6 +340,30 @@ func ticket(db, req) {
     return json(201, {"ticket": value, "expires_at": now + 300000})
 }
 
+func pairing_status(db, req) {
+    let cursor := field(req["query"],"before","")
+    if has_key(req["query"],"before") != 0 && !regex_match(cursor,"^[1-9][0-9]{0,14}$") {
+        return problem(400,"invalid_pairing_cursor")
+    }
+    mut before := 0
+    if cursor != "" { before = to_int(cursor) }
+    let now := current_timestamp()
+    db_begin(db)
+    let available := one(db,"SELECT count(*) AS count,min(expires_at) AS next_expiry_at FROM tickets WHERE expires_at>?",[now])
+    let pending := db_query(db,"SELECT id,name,source FROM cameras WHERE state='pending' ORDER BY name,id",[])
+    let entries := db_query(db,"SELECT id,time,camera_id,action FROM audit WHERE action IN ('ticket_created','device_claimed','approve','rotate','revoke') AND (?=0 OR id<?) ORDER BY id DESC LIMIT 51",[before,before])
+    db_commit(db)
+    mut activity := []
+    for row in entries {
+        if len(activity) == 50 { break }
+        activity = push(activity,row)
+    }
+    mut next := null
+    if len(entries) > 50 { next = activity[49]["id"] }
+    return json(200,{"schema":"watchtower.pairing-status/v1","available_tickets":available["count"],
+        "next_expiry_at":available["next_expiry_at"],"pending_cameras":pending,"activity":activity,"next_before":next})
+}
+
 func claim(db, req) {
     if header(req, "host") != host { return problem(403, "invalid_host") }
     let data := read_json(req)
@@ -2713,6 +2737,7 @@ let viewer_api := [
 let administrator_api := [
     ["GET", "/v1/viewer-sessions", list_sessions, "read"],
     ["POST", "/v1/viewer-sessions", manage_sessions, "write"],
+    ["GET", "/v1/pairing", pairing_status, "read"],
     ["POST", "/v1/pairing", ticket, "write"],
     ["POST", "/v1/cameras", configuration, "write"],
     ["GET", "/v1/camera-discovery", discovery_interfaces, "read"],

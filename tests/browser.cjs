@@ -602,6 +602,10 @@ async function historyPaginationFixture(page) {
       return;
     }
     await page.getByRole('button', {name: 'Cameras', exact: true}).click();
+    const pairing = page.locator('details').filter({has: page.getByText('Pairing status', {exact: true})});
+    await pairing.locator('summary').press('Enter');
+    await pairing.getByText(/^Available tickets \d+ .*Pending approval \d+$/).waitFor();
+    await pairing.getByText(/^Camera approved · /).first().waitFor();
     await page.getByText('Discover ONVIF cameras', {exact: true}).click();
     const interfaces = page.waitForResponse((response) => response.url().endsWith('/v1/camera-discovery'));
     await page.getByRole('button', {name: 'Load eligible interfaces'}).click();

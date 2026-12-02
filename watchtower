@@ -59,6 +59,7 @@ Watchtower commands
   command-layouts | command-layout JSON  Inspect or save Command Center layouts
   viewers | viewer JSON   List, create, rotate or revoke scoped viewer sessions
   pair                     Create a five-minute enrollment ticket
+  pair-status [BEFORE_ID]  Read pending cameras and recent enrollment activity
   cameras | camera JSON    List or configure cameras
   zones CAMERA_ID          Read current zone schedule and sample diagnostics
   recordings | events     Read recent recordings or events

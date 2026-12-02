@@ -10,6 +10,7 @@ Management requests carry the installation's administrator bearer credential and
 | --- | --- |
 | Readiness | GET `/v1/health` |
 | Enrollment ticket | POST `/v1/pairing` |
+| Availability and enrollment history | GET `/v1/pairing` |
 | Camera list and configuration | GET and POST `/v1/cameras` |
 | Current JPEG | GET `/v1/live?camera=ID` |
 | Recording metadata | GET `/v1/recordings?camera=ID&since=MS&before=MS` |
@@ -30,6 +31,8 @@ Management requests carry the installation's administrator bearer credential and
 Use `GET /v1/capabilities` with an existing bearer credential to discover the methods and paths available to that role on the local station or through Relay. The `watchtower.api-capabilities/v1` response contains the API version, role, transport and operations. Each operation has `method` and `path`. Continue to send the bearer with each request. Routes still check camera grants, input and current resource state. Local review and export roles and local administrators also receive the optional configured loopback event-stream listener. Other callers receive a null `event_stream`. The camera TLS gateway uses the separate device routes below.
 
 Run `./watchtower capabilities` to inspect the local administrator's operations.
+
+Administrator-only GET `/v1/pairing` returns `watchtower.pairing-status/v1`. It reports the count of unexpired tickets and when the next expires, cameras awaiting approval, and up to 50 retained activity entries ordered by descending audit ID. Activity includes ticket creation, device claim, approval, rotation, and revocation. Use the returned `next_before` as the exclusive `before` ID for older entries. The status contains neither ticket values nor credential material. The same status is available through `./watchtower pair-status [BEFORE_ID]`. The camera gateway and Relay exclude this route.
 
 Live quality defaults to `full`. The optional `quality=compact` returns a JPEG within 320 × 240 pixels with the source aspect ratio preserved. A source already within those bounds is returned byte for byte. Both variants identify the source frame with `X-Watchtower-Frame`, report the selected variant in `X-Watchtower-Live-Quality`, and include the remaining freshness budget in `X-Watchtower-Live-Remaining-Ms`. The station verifies the retained or temporary source JPEG digest before preparing a compact preview. The same camera grants and freshness limits apply through Relay.
 

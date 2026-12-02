@@ -550,11 +550,37 @@ async function cameras(id) {
   heading('Cameras');
   workspace.append(cameraDiscoveryPanel());
   const pairing = element('output');
+  const pairingStatus = element('details', undefined, 'setting');
+  const pairingSummary = element('output');
+  const pairingActivity = element('ul');
+  pairingStatus.append(element('summary', 'Pairing status'), pairingSummary, pairingActivity);
+  const pairingLabels = {
+    ticket_created: 'Ticket created', device_claimed: 'Camera claimed', approve: 'Camera approved',
+    rotate: 'Credential rotated', revoke: 'Camera revoked',
+  };
+  let pairingRequest = 0;
+  async function refreshPairingStatus() {
+    const serial = ++pairingRequest;
+    const status = await request('pairing');
+    if (!current(id) || !pairingStatus.open || serial !== pairingRequest) return;
+    pairingSummary.textContent = 'Available tickets ' + status.available_tickets +
+      (status.next_expiry_at ? ' · Next expiry ' + localTime(status.next_expiry_at) : '') +
+      ' · Pending approval ' + status.pending_cameras.length;
+    pairingActivity.replaceChildren(...status.activity.map(entry => element('li',
+      pairingLabels[entry.action] + ' · ' + localTime(entry.time) + (entry.camera_id ? ' · ' + entry.camera_id : ''))));
+    if (!status.activity.length) pairingActivity.append(element('li', 'No enrollment activity'));
+  }
+  pairingStatus.addEventListener('toggle', () => {
+    if (pairingStatus.open) refreshPairingStatus().catch(error => { if (current(id)) message(error.message); });
+  });
   workspace.append(action('Create pairing ticket', async () => {
     const data = await request('pairing', {});
+    if (!current(id)) return;
     pairing.textContent = data.ticket + ' · Expires ' + localTime(data.expires_at);
+    if (pairingStatus.open) await refreshPairingStatus();
   }));
   workspace.append(pairing, element('p', 'Approve pending cameras after checking the name on the device.'), action('Refresh cameras', () => openPanel('cameras')));
+  workspace.append(pairingStatus);
   const {cameras: rows} = await request('cameras');
   if (!current(id)) return;
   const list = element('div', undefined, 'stack');

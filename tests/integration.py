@@ -947,7 +947,7 @@ def run(service, root, core, gateway, env, black, motion):
     assert capabilities["event_stream"] == {"listen": env["WATCHTOWER_EVENT_STREAM"], "path": "/v1/events/stream"}
     operations = {(op["method"], op["path"]) for op in capabilities["operations"]}
     assert len(operations) == len(capabilities["operations"])
-    assert {("POST", "/v1/pairing"), ("POST", "/v1/properties/floor-plan"), ("POST", "/v1/maintenance"),
+    assert {("GET", "/v1/pairing"), ("POST", "/v1/pairing"), ("POST", "/v1/properties/floor-plan"), ("POST", "/v1/maintenance"),
             ("GET", "/v1/capabilities"), ("GET", "/v1/diagnostics")} <= operations
     assert not any(path.startswith("/v1/device/") or path.startswith("/_") for method, path in operations)
     cli_capabilities = command("./watchtower", "capabilities", env=env, capture_output=True, text=True)
@@ -967,7 +967,32 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/cameras", 404, {}, admin, lan=True)
     request("/v1/device/claim", 400, {"name": "Invalid", "ticket": "short"}, lan=True)
     request("/v1/device/claim", 413, b"x" * 4097, lan=True)
-    ticket = request("/v1/pairing", 201, {}, admin)["ticket"]
+    request("/v1/pairing", 401)
+    request("/v1/pairing", 404, key=admin, lan=True)
+    for cursor in ("", "0", "abc", "9999999999999999"):
+        assert request("/v1/pairing?before=" + cursor, 400, key=admin)["error"] == "invalid_pairing_cursor"
+    expired_ticket = token_urlsafe(32)
+    now = int(time.time() * 1000)
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("INSERT INTO tickets VALUES (?,?)", (hashlib.sha256(expired_ticket.encode()).hexdigest(), now - 1000))
+        entries = [database.execute("INSERT INTO audit(time,camera_id,action) VALUES(?,NULL,'ticket_created')", (now,)).lastrowid
+                   for _ in range(51)]
+    request("/v1/device/claim", 403, {"name": "Expired", "ticket": expired_ticket, "source": "fixture"}, lan=True)
+    headers = {}
+    page = request("/v1/pairing", 200, key=admin, response_headers=headers)
+    assert headers["cache-control"] == "no-store" and page["schema"] == "watchtower.pairing-status/v1"
+    assert page["available_tickets"] == 0 and page["next_expiry_at"] is None and page["pending_cameras"] == []
+    assert [row["id"] for row in page["activity"]] == entries[:0:-1]
+    older = request("/v1/pairing?before=" + str(page["next_before"]), 200, key=admin)
+    assert [row["id"] for row in older["activity"]] == [entries[0]] and older["next_before"] is None
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.executemany("DELETE FROM audit WHERE id=?", [(entry,) for entry in entries])
+    pairing = request("/v1/pairing", 201, {}, admin)
+    ticket = pairing["ticket"]
+    page = request("/v1/pairing", 200, key=admin)
+    assert page["available_tickets"] == 1 and page["next_expiry_at"] == pairing["expires_at"]
+    assert page["activity"][0]["action"] == "ticket_created" and page["activity"][0]["camera_id"] is None
+    assert ticket not in json.dumps(page) and hashlib.sha256(ticket.encode()).hexdigest() not in json.dumps(page)
     payload = {"name": "Synthetic evaluation", "ticket": ticket, "source": "fixture"}
     from threading import Barrier
     race = Barrier(2)
@@ -983,6 +1008,11 @@ def run(service, root, core, gateway, env, black, motion):
     assert len(devices) == 1
     device = devices[0]
     camera, key = device["camera_id"], device["credential"]
+    page = request("/v1/pairing", 200, key=admin)
+    assert page["available_tickets"] == 0 and page["next_expiry_at"] is None
+    assert page["pending_cameras"] == [{"id": camera, "name": payload["name"], "source": "fixture"}]
+    assert page["activity"][0]["camera_id"] == camera and page["activity"][0]["action"] == "device_claimed"
+    request("/v1/pairing", 401, key=key)
     assert request("/v1/device/status", 200, {}, key, True)["state"] == "pending"
     request("/v1/recordings", 401, key=key)
     request("/v1/recordings/delete", 401, {"id": "A" * 22, "confirm": True}, key)
@@ -996,6 +1026,11 @@ def run(service, root, core, gateway, env, black, motion):
 
     submit(1, black, 403)
     request("/v1/cameras", 200, {"id": camera, "action": "approve"}, admin)
+    page = request("/v1/pairing", 200, key=admin)
+    assert page["pending_cameras"] == [] and page["activity"][0]["action"] == "approve"
+    assert json.loads(command("./watchtower", "pair-status", env=env, capture_output=True, text=True).stdout) == page
+    failed = subprocess.run(["./watchtower", "pair-status", "abc"], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert failed.returncode == 2 and json.loads(failed.stdout) == {"error": "invalid_pairing_cursor"}
     assert request("/v1/cameras", 200, key=admin)["cameras"][0]["retention_hours"] is None
     assert request("/v1/cameras", 400, {"id": camera, "retention_hours": 0}, admin)["error"] == "invalid_camera_retention"
     request("/v1/cameras", 200, {"id": camera, "retention_hours": 2}, admin)
@@ -1351,6 +1386,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/alerts", 401, key=review["token"])
     request("/v1/reports", 401, {"kind": "motion"}, key=review["token"])
     request("/v1/pairing", 401, {}, review["token"])
+    request("/v1/pairing", 401, key=review["token"])
     request("/v1/viewer-sessions", 401, {}, review["token"])
     assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
     visible_events = request("/v1/events", 200, key=review["token"])["events"]
@@ -1708,6 +1744,8 @@ def run(service, root, core, gateway, env, black, motion):
     print("Configured segment boundaries stayed stable and exact archival selection exported")
 
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
+    assert any(row["action"] == "revoke" and row["camera_id"] == camera
+               for row in request("/v1/pairing", 200, key=admin)["activity"])
     request(recording_inspect + frame, 404, key=review["token"])
     request(event_inspect + event_id, 404, key=review["token"])
     request("/v1/device/status", 401, {}, key, True)

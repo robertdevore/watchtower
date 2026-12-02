@@ -27,7 +27,7 @@ Use Android API 35, SDK Build Tools 35.0.0, and JDK 17. Set `ANDROID_HOME` and r
 1. Start Watchtower with `WATCHTOWER_LAN=MAC_PRIVATE_IP:8781 ./watchtower start`, substituting the Mac's private address that the phone can reach.
 2. In Command, open **Cameras**, create a pairing ticket, and run `./watchtower gateway-info` on the Mac to read the TLS fingerprint.
 3. On the phone, enter the HTTPS address, the full fingerprint from the Mac, a camera name, and the complete ticket. Request pairing.
-4. In Command, refresh the camera list and approve the request after confirming the phone's name. Choose a recording mode on that camera.
+4. In Command, refresh the camera list and approve the request after confirming the phone's name. Choose a recording mode on that camera. Open **Pairing status** or run `./watchtower pair-status` to check available tickets, requests awaiting approval, and recent enrollment activity.
 5. Start the camera on the phone and grant camera permission. Keep the app foregrounded for streaming. The handset shows the paired station, capture format and upload acknowledgments, with **Stop camera** and **Dim display** controls. Open **Live view** on the Mac.
 
 The APK targets Android 35 and requires API 26 or later. The development signing key is private and local. Use a dedicated distribution key for production. Keep the same gateway certificate when only the Mac's IP changes. When the gateway certificate changes, obtain the new fingerprint at the workstation and enroll the phone again. [Release signing for direct distribution](docs/installation.md#release-signing-for-direct-distribution)
