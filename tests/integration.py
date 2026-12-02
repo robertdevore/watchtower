@@ -1,6 +1,7 @@
 """Watchtower loopback and TLS integration using generated JPEGs."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from csv import DictReader
 import base64
 import fcntl
 import hashlib
@@ -715,7 +716,8 @@ def verify_ingest_reports(request, root, admin, camera):
             {"camera_id": "Camera 1", "observed_hours": 1, "accepted_frames": 4},
         ]
         csv = request("/v1/reports", 200, {**period, "kind": "performance", "format": "csv"}, admin)
-        assert b"mean_upload_ack_ms,95" in csv
+        measurements = [row["value"] for row in DictReader(csv.decode().splitlines()) if row["field"] == "mean_upload_ack_ms"]
+        assert len(measurements) == 1 and float(measurements[0]) == 95
         weekly = request("/v1/reports", 200, {**period, "kind": "weekly-health"}, admin)
         assert report_rows(weekly, "Latest historical camera health") == [
             {"camera_id": camera, "time": hour * hour_ms, "battery_percent": 90, "thermal_level": 2, "charging": 1},
