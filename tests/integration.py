@@ -22,6 +22,7 @@ import tempfile
 from threading import Thread
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from cartographer import floor_plan_png, verify_cartographer, verify_property_correlations
@@ -811,6 +812,26 @@ def run(service, root, core, gateway, env, black, motion):
     events = request("/v1/events", 200, key=admin)["events"]
     assert len(events) == 1 and events[0]["frame_id"] == moving["id"]
     assert json.loads(events[0]["detail"])["zone"] == "Near wall"
+    filtered_events = "/v1/events?" + urllib.parse.urlencode({"camera": camera, "kind": "motion", "zone": "Near wall"})
+    selected, = request(filtered_events, 200, key=admin)["events"]
+    assert selected["id"] == events[0]["id"] and selected["recording_received_at"] == moving["received_at"]
+    assert request(filtered_events + "&before=" + str(selected["time"]), 200, key=admin)["events"] == []
+    assert request("/v1/events?camera=invalid", 400, key=admin)["error"] == "invalid_camera"
+    assert request("/v1/events?kind=object%2B", 400, key=admin)["error"] == "invalid_event_kind"
+    object_event = token_urlsafe(16)
+    with sqlite3.connect(root / "state.sqlite") as database:
+        database.execute("INSERT INTO events(id,camera_id,time,frame_id,kind,detail) VALUES(?,?,?,?,?,?)",
+                         (object_event, camera, selected["time"], "", "object",
+                          json.dumps({"objects": [{"label": "person", "zones": ["Loading Bay", "Café + freight"]}]})))
+    try:
+        found, = request("/v1/events?kind=object&zone=Loading%20Bay", 200, key=admin)["events"]
+        assert found["id"] == object_event and found["recording_received_at"] is None
+        unicode_query = urllib.parse.urlencode({"kind": "object", "zone": "Café + freight"})
+        assert [row["id"] for row in request("/v1/events?" + unicode_query, 200, key=admin)["events"]] == [object_event]
+        assert request("/v1/events?kind=object&zone=Bay", 200, key=admin)["events"] == []
+    finally:
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("DELETE FROM events WHERE id=?", (object_event,))
     request("/v1/events/ack", 200, {"id": events[0]["id"]}, admin)
     request("/v1/events/retention", 401, {"id": events[0]["id"], "retention_hours": 48}, key)
     request("/v1/events/retention", 400, {"id": events[0]["id"], "retention_hours": 0}, admin)
@@ -958,6 +979,8 @@ def run(service, root, core, gateway, env, black, motion):
     assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
     visible_events = request("/v1/events", 200, key=review["token"])["events"]
     assert any(event["kind"] == "motion" and event["frame_id"] == frame for event in visible_events)
+    listed_motion, = request(filtered_events, 200, key=review["token"])["events"]
+    assert listed_motion["frame_id"] == frame and listed_motion["retention_hours"] is None
     request("/v1/evidence?id=" + frame, 403, key=review["token"])
     request("/v1/export/frame?id=" + frame, 403, key=review["token"])
     assert request("/v1/evidence?id=" + frame, 200, key=export["token"])["verified"]

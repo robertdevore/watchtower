@@ -472,6 +472,14 @@ async function cameras(id) {
   }
 }
 
+const historyEventLabels = {
+  motion: 'Motion', object: 'Object observations', object_enter: 'Object entered zone',
+  object_exit: 'Object left zone', package_presence_changed: 'Package presence changed',
+  equipment_presence_changed: 'Equipment presence changed', exposure_change: 'Exposure changed',
+  camera_stale: 'Camera stopped sending frames', camera_restored: 'Camera resumed',
+  recording_write_failure: 'Recording write failed', recording_write_recovered: 'Recording write recovered',
+};
+
 async function recordings(id) {
   heading('Timeline');
   const filter = element('div', undefined, 'row');
@@ -481,6 +489,21 @@ async function recordings(id) {
   since.type = 'datetime-local';
   const until = input(filter, 'To');
   until.type = 'datetime-local';
+  const windowStatus = element('output');
+  windowStatus.setAttribute('aria-label', 'Visible Timeline range');
+  const zoomControls = element('div', undefined, 'row');
+  const timeAxis = element('div', undefined, 'timeline-axis');
+  timeAxis.hidden = true;
+  const eventPanel = element('details');
+  const eventControls = element('div', undefined, 'row');
+  const eventType = selectControl(eventControls, 'Event type', [['', 'All events'], ...Object.entries(historyEventLabels)]);
+  const eventZone = input(eventControls, 'Zone name');
+  eventZone.maxLength = 80;
+  const eventRows = element('div', undefined, 'stack');
+  eventPanel.append(element('summary', 'Timeline events'), eventControls, eventRows);
+  let eventRequest = 0;
+  let zoomBounds = null;
+  let latestEventTime = null;
   const list = element('div', undefined, 'stack');
   const segmentPanel = element('details');
   const segmentList = element('div', undefined, 'stack');
@@ -606,7 +629,7 @@ async function recordings(id) {
       playbackRequest++;
       const result = await request('recordings/delete', {id: frame.id, confirm: true});
       if (!current(id)) return;
-      await Promise.all([load(), loadBookmarks(), loadSegments()]);
+      await refreshReview();
       if (current(id)) message(result.media_removal_pending ? 'Recording removed from playback. File removal is queued.' : 'Recording deleted.');
     });
     bookmarkLabel.required = true;
@@ -634,10 +657,86 @@ async function recordings(id) {
     if (until.value) search.set('before', Date.parse(until.value));
     return search;
   }
+  function reviewFilters() {
+    const search = new URLSearchParams(filters);
+    if (zoomBounds) {
+      search.set('since', zoomBounds.from);
+      search.set('before', zoomBounds.before);
+    }
+    return search;
+  }
+  function refreshReview(preferredFrame = '') {
+    return Promise.all([load(null, preferredFrame), loadBookmarks(), loadSegments(), loadEvents()]);
+  }
+  function zoom(factor) {
+    const search = reviewFilters();
+    const ceiling = Date.now() + 1;
+    const latest = rows.at(-1)?.received_at ?? latestEventTime;
+    const before = Math.min(ceiling, Number(search.get('before') ?? (latest == null ? ceiling : latest + 1)));
+    const earliest = rows[0]?.received_at ?? before - 300000;
+    const from = Math.max(0, Math.min(before - 1, Number(search.get('since') ?? Math.min(earliest, before - 5000))));
+    const fullWidth = Math.max(1, before - from);
+    const width = factor < 1
+      ? Math.min(fullWidth, Math.max(1000, Math.floor(fullWidth * factor)))
+      : Math.min(ceiling, fullWidth * factor);
+    const focus = displayedFrame?.received_at ?? Math.floor((from + before) / 2);
+    const left = factor < 1 ? from : 0;
+    const right = (factor < 1 ? before : ceiling) - width;
+    const start = Math.max(left, Math.min(right, focus - Math.floor(width / 2)));
+    zoomBounds = {from: start, before: start + width};
+    return refreshReview(displayedFrame?.id);
+  }
+  function showTimeAxis(search) {
+    const from = Number(search.get('since') ?? rows[0]?.received_at);
+    const before = Number(search.get('before') ?? (rows.length ? rows.at(-1).received_at + 1 : undefined));
+    timeAxis.replaceChildren();
+    timeAxis.hidden = !(before > from);
+    if (timeAxis.hidden) return;
+    const track = element('div', undefined, 'timeline-axis-track');
+    track.setAttribute('role', 'img');
+    track.setAttribute('aria-label', rows.length + ' retained frame marks by station receipt time');
+    for (const frame of rows) {
+      const marker = element('span');
+      marker.style.left = ((frame.received_at - from) / (before - from) * 100) + '%';
+      track.append(marker);
+    }
+    const dates = element('div', undefined, 'timeline-axis-dates');
+    dates.append(element('small', localTime(from)), element('small', localTime(before)));
+    timeAxis.append(track, dates);
+  }
+  async function loadEvents() {
+    if (!eventPanel.open) return;
+    const serial = ++eventRequest;
+    const search = reviewFilters();
+    if (eventType.value) search.set('kind', eventType.value);
+    if (eventZone.value.trim()) search.set('zone', eventZone.value.trim());
+    eventRows.replaceChildren();
+    const {events: matches, has_more} = await request('events?' + search);
+    if (!current(id) || !eventPanel.open || serial !== eventRequest) return;
+    latestEventTime = matches[0]?.time ?? null;
+    if (!matches.length) eventRows.append(element('p', 'No events match these filters.'));
+    if (has_more) eventRows.append(element('p', 'Showing the newest 250 matching events. Zoom in or narrow the filters.'));
+    for (const event of matches) {
+      const row = element('article', undefined, 'record');
+      let detail;
+      try { detail = JSON.parse(event.detail); } catch {}
+      const objects = Array.isArray(detail?.objects) ? detail.objects : [];
+      const zones = [...new Set([detail?.zone, ...objects.flatMap(object => object?.zones ?? [])].filter(Boolean))];
+      row.append(element('h3', historyEventLabels[event.kind] || event.kind.replaceAll('_', ' ')),
+        element('small', localTime(event.time)));
+      if (zones.length) row.append(element('span', zones.join(', ')));
+      if (event.footage_available && event.recording_received_at != null) {
+        row.append(action('Open event recording', () => load({
+          frame_id: event.frame_id, camera_id: event.camera_id, received_at: event.recording_received_at,
+        })));
+      } else row.append(element('span', 'No retained recording.', 'muted'));
+      eventRows.append(row);
+    }
+  }
   async function loadBookmarks() {
     if (!bookmarks?.open) return;
     const serial = ++bookmarkRequest;
-    const {bookmarks: saved} = await request('recordings/bookmarks?' + filters);
+    const {bookmarks: saved} = await request('recordings/bookmarks?' + reviewFilters());
     if (!current(id) || !bookmarks.open || serial !== bookmarkRequest) return;
     bookmarkList.replaceChildren();
     if (!saved.length) bookmarkList.append(element('p', 'No bookmarks in this range.'));
@@ -659,7 +758,7 @@ async function recordings(id) {
     if (!segmentPanel.open) return;
     const serial = ++segmentRequest;
     segmentList.replaceChildren();
-    const search = new URLSearchParams(filters);
+    const search = reviewFilters();
     if (!search.has('camera')) return;
     search.set('group', 'segments');
     const {segments, has_more} = await request('recordings?' + search);
@@ -676,14 +775,15 @@ async function recordings(id) {
     }
   }
   segmentPanel.addEventListener('toggle', () => loadSegments().catch(error => { if (current(id)) message(error.message); }));
-  async function load(selection = null) {
+  eventControls.append(action('Filter events', loadEvents));
+  eventPanel.addEventListener('toggle', () => loadEvents().catch(error => { if (current(id)) message(error.message); }));
+  async function load(selection = null, preferredFrame = '') {
     stopPlayback();
     const serial = ++playbackRequest;
     clearImage(img);
     setDisplayedFrame(null);
     player.hidden = true;
-    if (!selection) filters = recordingFilters().toString();
-    const search = new URLSearchParams(filters);
+    const search = reviewFilters();
     const bookmark = selection?.frame_id ? selection : null;
     if (bookmark) {
       search.set('camera', bookmark.camera_id);
@@ -696,17 +796,37 @@ async function recordings(id) {
     const response = await request('recordings?' + search);
     if (!current(id) || serial !== playbackRequest) return;
     rows = bookmark ? response.frames.filter(frame => frame.id === bookmark.frame_id) : response.frames.reverse();
+    showTimeAxis(search);
+    windowStatus.textContent = zoomBounds
+      ? 'Zoomed to ' + localTime(zoomBounds.from) + ' – ' + localTime(zoomBounds.before)
+      : 'Using the selected date range.';
     const gaps = rows.filter((frame, index) => index > 0 && frame.received_at - rows[index - 1].received_at > 5000).length;
     list.textContent = rows.length ? rows.length + ' retained frames · ' + localTime(rows[0].received_at) + ' to ' + localTime(rows.at(-1).received_at) : 'No recordings in this range.';
     if (gaps) list.append(element('p', gaps + (gaps === 1 ? ' recording gap longer than five seconds.' : ' recording gaps longer than five seconds.'), 'muted'));
-    if (bookmark && !rows.length) message('Bookmarked recording unavailable.');
+    if (!selection && rows.length === response.limit) list.append(element('p', 'Showing the newest available frames in this range.', 'muted'));
+    if (bookmark && !rows.length) message('Linked recording unavailable.');
     if (!rows.length) return;
     slider.max = rows.length - 1;
     player.hidden = false;
-    await show(0);
+    await show(Math.max(0, rows.findIndex(frame => frame.id === preferredFrame)));
   }
-  filter.append(action('Load recordings', () => Promise.all([load(), loadBookmarks(), loadSegments()])));
-  workspace.append(filter, segmentPanel, list, player);
+  filter.append(action('Load recordings', () => {
+    const search = recordingFilters();
+    if (search.has('since') && search.has('before') && Number(search.get('since')) >= Number(search.get('before'))) {
+      message('Choose a To time later than From.');
+      return;
+    }
+    filters = search.toString();
+    zoomBounds = null;
+    latestEventTime = null;
+    return refreshReview();
+  }));
+  zoomControls.append(action('Zoom in', () => zoom(0.5)), action('Zoom out', () => zoom(2)),
+    action('Reset zoom', () => {
+      zoomBounds = null;
+      return refreshReview(displayedFrame?.id);
+    }), windowStatus);
+  workspace.append(filter, zoomControls, timeAxis, segmentPanel, eventPanel, list, player);
   if (bookmarks) {
     bookmarks.append(element('summary', 'Bookmarks'), bookmarkList);
     bookmarks.addEventListener('toggle', () => loadBookmarks().catch(error => { if (current(id)) message(error.message); }));
@@ -720,6 +840,7 @@ async function recordings(id) {
     option.value = row.id;
     camera.append(option);
   }
+  filters = recordingFilters().toString();
   await load();
 }
 
@@ -738,9 +859,8 @@ async function events(id) {
   for (const observation of observations.events) {
     const detail = JSON.parse(observation.detail);
     const row = element('article', undefined, 'record');
-    const labels = {object: 'Object observations', camera_stale: 'Camera stopped sending frames', camera_restored: 'Camera resumed', recording_write_failure: 'Recording write failed', recording_write_recovered: 'Recording write recovered'};
     const transition = ['object_enter', 'object_exit', 'package_presence_changed', 'equipment_presence_changed'].includes(observation.kind);
-    const title = observation.kind === 'motion' ? detail.zone : (labels[observation.kind] || observation.kind.replaceAll('_', ' '));
+    const title = observation.kind === 'motion' ? detail.zone : (historyEventLabels[observation.kind] || observation.kind.replaceAll('_', ' '));
     row.append(element('h2', title), element('span', names.get(observation.camera_id) || observation.camera_id),
       element('small', localTime(observation.time)));
     if (transition) row.append(element('span', [detail.zone, detail.class, detail.transition === 'enter' ? 'Presence confirmed' : 'Absence confirmed'].join(' · ')));

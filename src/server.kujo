@@ -1178,8 +1178,36 @@ func historical(db, req, session) {
 }
 
 func event_list(db, req, session) {
-    let rows := db_query(db, "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available,CASE WHEN ?='' THEN r.hours END AS retention_hours FROM events e LEFT JOIN frames f ON e.frame_id=f.id AND e.camera_id=f.camera_id LEFT JOIN event_recording_retention r ON r.event_id=e.id WHERE e.time<? AND e.time>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=e.camera_id AND c.state<>'revoked')) ORDER BY e.time DESC,e.id LIMIT 250", [session["id"],page(req), int_query(req["query"], "since", 0), session["id"], session["id"]])
-    return json(200, {"events": rows})
+    let query := req["query"]
+    let camera := field(query,"camera","")
+    let kind := field(query,"kind","")
+    let zone := field(field(req,"query_decoded",query),"zone","")
+    if camera != "" && !valid_id(camera) { return problem(400,"invalid_camera") }
+    if kind != "" && (len(kind)>48 || !regex_match(kind,"^[a-z][a-z0-9_]*$")) { return problem(400,"invalid_event_kind") }
+    if zone != "" && !valid_string(zone,1,80) { return problem(400,"invalid_event_zone") }
+    let viewer := session["id"]
+    mut sql := "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available,CASE WHEN f.recorded=1 THEN f.received_at END AS recording_received_at,CASE WHEN ?='' THEN r.hours END AS retention_hours FROM events e LEFT JOIN frames f ON e.frame_id=f.id AND e.camera_id=f.camera_id LEFT JOIN event_recording_retention r ON r.event_id=e.id WHERE e.time<? AND e.time>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=e.camera_id AND c.state<>'revoked'))"
+    mut parameters := [viewer,page(req),int_query(query,"since",0),viewer,viewer]
+    if camera != "" {
+        sql += " AND e.camera_id=?"
+        parameters = push(parameters,camera)
+    }
+    if kind != "" {
+        sql += " AND e.kind=?"
+        parameters = push(parameters,kind)
+    }
+    if zone != "" {
+        let detail := "CASE WHEN json_valid(e.detail) THEN e.detail ELSE '{}' END"
+        sql += " AND (json_extract(" + detail + ",'$.zone')=? OR (e.kind='object' AND EXISTS(SELECT 1 FROM json_each(" + detail + ",'$.objects') o JOIN json_each(CASE WHEN o.type='object' THEN o.value ELSE '{}' END,'$.zones') z ON z.type='text' WHERE z.value=?)))"
+        parameters = push(push(parameters,trim(zone)),trim(zone))
+    }
+    let rows := db_query(db,sql + " ORDER BY e.time DESC,e.id LIMIT 251",parameters)
+    mut events := []
+    for row in rows {
+        if len(events) == 250 { break }
+        events = push(events,row)
+    }
+    return json(200, {"events":events,"has_more":len(rows)>250})
 }
 
 func set_event_retention(db, req) {

@@ -371,6 +371,38 @@ async function recordingDeletionFixture(page) {
     await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     await page.getByRole('button', {name: 'Verify evidence'}).click();
     await page.getByText(/^Verified · /).waitFor();
+    await page.getByRole('img', {name: /retained frame marks by station receipt time/}).waitFor();
+    const zoomRequest = () => page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/v1/recordings' && url.searchParams.has('since') && url.searchParams.has('before');
+    });
+    const narrower = zoomRequest();
+    await page.getByRole('button', {name: 'Zoom in', exact: true}).click();
+    const narrowQuery = new URL((await narrower).url()).searchParams;
+    await page.getByLabel('Visible Timeline range').filter({hasText: 'Zoomed to'}).waitFor();
+    await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
+    const wider = zoomRequest();
+    await page.getByRole('button', {name: 'Zoom out', exact: true}).click();
+    const wideQuery = new URL((await wider).url()).searchParams;
+    assert.equal(Number(wideQuery.get('before')) - Number(wideQuery.get('since')),
+      2 * (Number(narrowQuery.get('before')) - Number(narrowQuery.get('since'))));
+    await page.getByRole('button', {name: 'Reset zoom'}).click();
+    await page.getByLabel('Visible Timeline range').filter({hasText: 'Using the selected date range'}).waitFor();
+    await page.getByText('Timeline events', {exact: true}).click();
+    await page.getByLabel('Event type').selectOption('motion');
+    await page.getByLabel('Zone name').fill('Near wall');
+    const filteredEvents = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/v1/events' && url.searchParams.get('kind') === 'motion' && url.searchParams.get('zone') === 'Near wall';
+    });
+    await page.getByRole('button', {name: 'Filter events'}).click();
+    assert.equal((await filteredEvents).status(), 200);
+    const eventMedia = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/v1/recordings/frame' && url.searchParams.get('id') === process.env.WATCHTOWER_EVIDENCE_FRAME;
+    });
+    await page.getByRole('button', {name: 'Open event recording'}).first().click();
+    assert.equal((await eventMedia).status(), 200);
     await page.getByText('Recording segments', {exact: true}).click();
     const segmentRequest = page.waitForResponse(response => new URL(response.url()).searchParams.has('segment_start'));
     await page.getByRole('button', {name: 'Open segment'}).first().click();

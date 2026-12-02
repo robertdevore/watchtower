@@ -44,6 +44,10 @@ fieldset { border: 1px solid var(--line); margin: .65rem 0; min-width: 0; }
 .stack { display: grid; gap: .7rem; }
 .player { max-width: 850px; }
 .player .feed { max-height: 58vh; }
+.timeline-axis { margin-block: .75rem; }
+.timeline-axis-track { height: .75rem; position: relative; overflow: hidden; border: 1px solid var(--line); background: var(--panel); }
+.timeline-axis-track span { position: absolute; inset-block: 0; width: 2px; background: var(--active); }
+.timeline-axis-dates { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
 .record { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
 .record h2 { margin-right: auto; }
 #message { color: #f1c999; }

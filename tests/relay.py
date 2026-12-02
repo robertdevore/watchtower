@@ -87,6 +87,9 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         assert grouped["segments"] and grouped["segments"][0]["segment_seconds"] == 30
         other_camera = local_request("/v1/evidence?id=" + other_frame, 200, key=admin)["frame"]["camera_id"]
         assert relayed("/v1/recordings?group=segments&camera=" + other_camera, 200, review["token"])["segments"] == []
+        filtered = relayed("/v1/events?kind=motion&zone=Near%20wall&camera=" + camera, 200, review["token"])["events"]
+        assert any(row["frame_id"] == frame and row["recording_received_at"] is not None for row in filtered)
+        assert relayed("/v1/events?kind=motion&camera=" + other_camera, 200, review["token"])["events"] == []
         relayed("/v1/recordings?group=segments&camera=" + camera, 403, live["token"])
         relayed("/v1/recordings/delete", 404, review["token"], {"id": frame, "confirm": True})
         relayed("/v1/recordings/bookmarks", 404, review["token"])
