@@ -45,14 +45,14 @@ Kujo runs the loopback API, SQLite transactions, pairing and scoped permissions,
 
 ## Measured source composition
 
-Counts are from the tracked source at `ff28995` under `src`, `tests`, `adapters`, `apps`, `ui`, and `scripts`, plus the `watchtower` launcher. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Extensionless tools are classified by their shebang, with the sourced `scripts/android-toolchain` counted as Bash. Generated files, dependency locks, documentation and suite specifications are excluded.
+Counts are from the tracked source at `e6f745c` under `src`, `tests`, `adapters`, `apps`, `ui`, and `scripts`, plus the `watchtower` launcher. Physical lines include comments and blanks. JavaScript includes browser code and the CommonJS fixture. Extensionless tools are classified by their shebang, with the sourced `scripts/android-toolchain` counted as Bash. Generated files, dependency locks, documentation and suite specifications are excluded.
 
 | Language | Files | Physical lines |
 | --- | ---: | ---: |
-| Kujo | 33 | 6,005 |
+| Kujo | 33 | 6,086 |
 | Go | 49 | 7,261 |
-| JavaScript | 6 | 3,917 |
-| Python | 19 | 4,905 |
+| JavaScript | 6 | 3,978 |
+| Python | 19 | 4,948 |
 | Java | 6 | 999 |
 | Bash | 9 | 817 |
 | Swift | 1 | 158 |
@@ -60,4 +60,4 @@ Counts are from the tracked source at `ff28995` under `src`, `tests`, `adapters`
 | SQL | 1 | 58 |
 | HTML | 1 | 38 |
 | XML | 1 | 16 |
-| **Total** | **127** | **24,304** |
+| **Total** | **127** | **24,489** |
