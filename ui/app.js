@@ -89,9 +89,13 @@ async function requestLiveFrame(camera, quality = 'full', cancellation) {
 }
 
 function current(id) { return credential && generation === id; }
-function clearImage(img) {
-  clearTimeout(liveFrameTimers.get(img));
+function cancelLiveExpiry(img) {
+  const expiry = liveFrameTimers.get(img);
+  if (expiry) expiry.owner.clearTimeout(expiry.timer);
   liveFrameTimers.delete(img);
+}
+function clearImage(img) {
+  cancelLiveExpiry(img);
   if (img.src.startsWith('blob:')) {
     URL.revokeObjectURL(img.src);
     urls.delete(img.src);
@@ -110,8 +114,21 @@ function paintLiveFrame(img, frame, expire) {
   const remaining = frame.deadline - performance.now();
   if (remaining <= 0) { expire(); return false; }
   paint(img, frame.blob);
-  liveFrameTimers.set(img, setTimeout(expire, Math.floor(remaining)));
+  return scheduleLiveExpiry(img, frame.deadline, expire);
+}
+function scheduleLiveExpiry(img, deadline, expire) {
+  cancelLiveExpiry(img);
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) { expire(); return false; }
+  const owner = img.ownerDocument.defaultView || window;
+  const timer = owner.setTimeout(expire, Math.floor(remaining));
+  liveFrameTimers.set(img, {owner, timer, deadline, expire});
   return true;
+}
+function moveLiveFeed(feed, img, destination) {
+  destination.replaceWith(feed);
+  const expiry = liveFrameTimers.get(img);
+  if (expiry) scheduleLiveExpiry(img, expiry.deadline, expiry.expire);
 }
 function retire() {
   generation++;
@@ -218,7 +235,7 @@ async function openPanel(selected, {focusContent = true} = {}) {
   if (focusContent && current(id) && document.activeElement === workspace) focusView();
 }
 
-function cameraBox(camera) {
+function cameraBox(camera, toggleFloating) {
   const card = element('article', undefined, 'card');
   const title = element('h2', camera.name);
   const status = element('span', '', 'badge');
@@ -236,6 +253,8 @@ function cameraBox(camera) {
   card.append(head, feed, health);
   const buttons = element('div', undefined, 'row');
   buttons.append(full);
+  const picture = action('Picture-in-picture', () => toggleFloating(camera.id));
+  if (window.documentPictureInPicture) buttons.append(picture);
   if (isAdministrator()) buttons.append(action('Save displayed frame', async () => {
     if (img.hidden) throw new Error('Wait for a fresh frame.');
     const a = element('a');
@@ -244,7 +263,7 @@ function cameraBox(camera) {
     a.click();
   }));
   card.append(buttons);
-  return {card, status, health, img, unavailable, full, time: 0, pending: null, fetchMs: null};
+  return {card, status, health, img, feed, unavailable, full, picture, camera, time: 0, pending: null, fetchMs: null};
 }
 
 function liveChoices(control, choices, selected) {
@@ -274,6 +293,8 @@ async function live(id) {
   const cards = new Map();
   let rows = null;
   let paused = false;
+  let floating = null;
+  let openingFloating = false;
   const pause = action('Pause live', () => {
     paused = !paused;
     pause.textContent = paused ? 'Resume live' : 'Pause live';
@@ -296,8 +317,52 @@ async function live(id) {
     card.fetchMs = null;
   }
 
+  function closeFloating() {
+    if (!floating) return;
+    const preview = floating;
+    preview.restore();
+    preview.window.close();
+  }
+
+  async function toggleFloating(cameraId) {
+    const card = cards.get(cameraId);
+    if (!card || openingFloating) return;
+    if (floating?.card === card) { closeFloating(); return; }
+    closeFloating();
+    openingFloating = true;
+    try {
+      const preview = await window.documentPictureInPicture.requestWindow({width: 480, height: 400});
+      if (!current(id) || cards.get(cameraId) !== card) { preview.close(); return; }
+      const sheet = element('link');
+      sheet.rel = 'stylesheet';
+      sheet.href = new URL('/app.css', location.href).href;
+      preview.document.head.append(sheet);
+      preview.document.title = 'Watchtower Live View';
+      preview.document.body.className = 'live-floating';
+      const heading = element('h1', card.camera.name);
+      if (card.camera.source === 'fixture') heading.append(element('small', 'Synthetic fixture'));
+      const slot = element('div');
+      preview.document.body.append(heading, slot);
+      const placeholder = element('p', 'Preview in picture-in-picture', 'feed');
+      card.feed.before(placeholder);
+      const restore = () => {
+        if (floating?.window !== preview) return;
+        floating = null;
+        moveLiveFeed(card.feed, card.img, placeholder);
+        card.picture.textContent = 'Picture-in-picture';
+        card.full.disabled = card.img.hidden;
+      };
+      preview.addEventListener('pagehide', restore, {once: true});
+      floating = {window: preview, card, restore};
+      moveLiveFeed(card.feed, card.img, slot);
+      card.picture.textContent = 'Return to Live View';
+      card.full.disabled = true;
+    } finally { openingFloating = false; }
+  }
+
   closeLiveView = () => {
     for (const card of cards.values()) conceal(card, 'No fresh footage');
+    closeFloating();
   };
 
   function updateDetails(card, camera) {
@@ -329,7 +394,7 @@ async function live(id) {
       card.fetchMs = frame.fetchMs;
       updateDetails(card, camera);
       card.unavailable.hidden = true;
-      card.full.disabled = false;
+      card.full.disabled = floating?.card === card;
       card.status.classList.add('fresh');
       card.status.textContent = camera.source === 'fixture' ? 'Synthetic fixture' : 'Live';
     } catch (error) {
@@ -356,6 +421,7 @@ async function live(id) {
     for (const [key, card] of cards) {
       if (visible.has(key)) continue;
       conceal(card, 'No fresh footage');
+      if (floating?.card === card) closeFloating();
       card.card.remove();
       cards.delete(key);
     }
@@ -365,7 +431,7 @@ async function live(id) {
     for (const camera of selected) {
       let card = cards.get(camera.id);
       if (!card) {
-        card = cameraBox(camera);
+        card = cameraBox(camera, toggleFloating);
         cards.set(camera.id, card);
         grid.append(card.card);
       }

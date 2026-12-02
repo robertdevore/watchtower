@@ -230,6 +230,82 @@ async function liveLayoutFixture(page) {
   assert.equal(await card.locator('h2').textContent(), first.name);
 }
 
+async function livePictureInPictureFixture(page) {
+  const camera = {id: 'P'.repeat(22), name: 'Floating fixture', state: 'active', source: 'fixture',
+    freshness: 'fresh', mode: 'continuous', width: 320, height: 240, last_at: 1, health: '{}'};
+  let cameras = [camera];
+  let firstPoll = true;
+  let initialFrame = true;
+  let frameRequests = 0;
+  const releasePoll = Promise.withResolvers();
+  await page.route(/\/v1\/cameras\?brief=1$/, async route => {
+    if (!firstPoll) await releasePoll.promise;
+    firstPoll = false;
+    await route.fulfill({json: {cameras}});
+  });
+  await page.route(/\/v1\/live\?camera=/, route => {
+    const remaining = initialFrame ? '2500' : '4000';
+    initialFrame = false;
+    frameRequests++;
+    return route.fulfill({
+      contentType: 'image/png', headers: {'X-Watchtower-Live-Remaining-Ms': remaining},
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'),
+    });
+  });
+
+  try {
+    await page.goto(process.env.WATCHTOWER_BROWSER_URL);
+    const token = page.getByLabel('Access token');
+    await token.fill(process.env.WATCHTOWER_TEST_TOKEN);
+    await token.press('Enter');
+    const card = page.locator('article').filter({hasText: camera.name});
+    const show = card.getByRole('button', {name: 'Picture-in-picture', exact: true});
+    await card.locator('img').waitFor({state: 'visible'});
+    await show.press('Enter');
+    await page.waitForFunction(() => {
+      const floating = window.documentPictureInPicture?.window;
+      return floating?.document.querySelector('img')?.naturalWidth === 1;
+    });
+    assert.equal(await card.locator('img').count(), 0);
+    assert.equal(await card.getByRole('button', {name: 'Full screen'}).isDisabled(), true);
+    assert.equal(await page.evaluate(() =>
+      window.documentPictureInPicture.window.document.querySelector('small').textContent), 'Synthetic fixture');
+    assert.equal(frameRequests, 1);
+    await page.waitForFunction(() => {
+      const doc = window.documentPictureInPicture.window.document;
+      return doc.querySelector('img').hidden && doc.querySelector('.feed span').textContent === 'No fresh footage';
+    });
+    await page.evaluate(() => window.documentPictureInPicture.window.close());
+    await show.waitFor();
+    assert.equal(await card.locator('img').isVisible(), false);
+
+    cameras = [{...camera, last_at: 2}];
+    releasePoll.resolve();
+    await card.locator('img').waitFor({state: 'visible'});
+    await show.press('Enter');
+    await page.waitForFunction(() => Boolean(window.documentPictureInPicture?.window?.document.querySelector('.feed')));
+    await page.getByRole('button', {name: 'Pause live'}).press('Enter');
+    await page.waitForFunction(() => {
+      const doc = window.documentPictureInPicture.window.document;
+      return doc.querySelector('img').hidden && doc.querySelector('.feed span').textContent === 'Preview paused';
+    });
+    cameras = [];
+    await card.waitFor({state: 'detached'});
+    assert.equal(await page.evaluate(() => Boolean(window.documentPictureInPicture.window)), false);
+
+    cameras = [{...camera, last_at: 3}];
+    await page.getByRole('button', {name: 'Resume live'}).press('Enter');
+    await card.locator('img').waitFor({state: 'visible'});
+    await show.press('Enter');
+    await page.waitForFunction(() => Boolean(window.documentPictureInPicture?.window?.document.querySelector('.feed')));
+    await page.locator('#signout').press('Enter');
+    await page.getByRole('heading', {name: 'Unlock Command'}).waitFor();
+    assert.equal(await page.evaluate(() => Boolean(window.documentPictureInPicture.window)), false);
+  } finally {
+    releasePoll.resolve();
+  }
+}
+
 async function recordingDeletionFixture(page) {
   const protectedFrame = {id: 'P'.repeat(22), received_at: 1000, protected: 1};
   const removableFrame = {id: 'R'.repeat(22), camera_id: 'A'.repeat(22), received_at: 2000, protected: 0};
@@ -347,6 +423,12 @@ async function historyPaginationFixture(page) {
     }
     const unexpected = [];
     page.on('pageerror', (error) => unexpected.push(error.message));
+    if (process.env.WATCHTOWER_LIVE_PIP_FIXTURE) {
+      await livePictureInPictureFixture(page);
+      assert.deepEqual(unexpected, []);
+      process.stdout.write('Native picture-in-picture open, freshness, pause, revoke and sign-out passed\n');
+      return;
+    }
     if (process.env.WATCHTOWER_LIVE_LAYOUT_FIXTURE) {
       await liveLayoutFixture(page);
       await page.close();

@@ -8,6 +8,8 @@ Use **Camera group** to filter the grid and **Live cameras** to switch between a
 
 Use **Live quality** to choose **Full detail** or **Compact (up to 320 × 240)** for the grid. Compact preserves the aspect ratio and sends the existing JPEG when it already fits the preview dimensions. It works over local Command and private Relay. The source resolution remains visible on each tile. **Save displayed frame** copies the selected preview. Use Timeline for the retained JPEG and evidence verification.
 
+On a browser with Document Picture-in-Picture support, use **Picture-in-picture** to move the selected camera preview into a floating window. The window uses the same feed and freshness deadline as the tile. Pausing or losing fresh footage clears the image. Returning to Live View restores the tile. Leaving Live View, signing out, or losing access to the selected camera closes the window. **Full screen** remains available from the camera tile. [Document Picture-in-Picture](https://developer.chrome.com/docs/web-platform/document-picture-in-picture/)
+
 ## Dashboard
 
 Operations shows the registered camera count, current receipt of fresh frames, active cameras with stale or no footage, and cameras whose latest fresh frame was retained. Alerts, recent events, health readings and candidate findings come from the local station. Network status identifies the loopback management interface and whether a LAN TLS gateway was configured. Live preview loads an authenticated frame for the selected camera and identifies synthetic sources.

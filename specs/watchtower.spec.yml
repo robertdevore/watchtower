@@ -4,6 +4,7 @@ version: "0.1.0"
 scope: "Kujo core, Android Camera2, TLS device boundary, Command Center, native JPEG and media adapters, deterministic local analysis."
 priority: "high"
 acceptance_criteria:
+  - "A supported browser can move one authorized live feed into picture-in-picture without a second frame request. The floating feed expires on the same deadline, clears on pause, and closes when access or the session ends."
   - "Live View switches between one authorized camera and a configurable responsive grid. Pause clears footage and stops image requests. Delayed requests for one camera leave other previews usable, and fetch time reflects the browser request."
   - "Local and Relay Live view can request a bounded, aspect-ratio-preserving compact preview with the same authorization, integrity and freshness controls as full-detail JPEGs."
   - "Administrator diagnostic receipts expose aggregate health and suggested checks while excluding camera identity, footage, configuration, network addresses and credentials."
