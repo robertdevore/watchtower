@@ -69,7 +69,7 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
     request("/v1/cameras", 200, {"id": camera, "mode": "continuous"}, admin)
 
     jobs = {
-        kind: create(kind, scope, options)
+        kind: create(kind, scope, options, enabled=int(kind != "backup"))
         for kind, scope, options in [
             ("camera-diagnostics", camera, {}),
             ("camera-health", camera, {}),
@@ -83,9 +83,11 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
         ]
     }
 
-    # Fixtures become due at the preceding minute. Production routes use the real clock.
+    # Keep the backup ineligible until the camera has an active manual window.
+    # The station's background runner can otherwise snapshot an earlier state.
     with sqlite3.connect(root / "state.sqlite") as database:
-        database.executemany("UPDATE workflows SET eligible_at=0 WHERE id=?", [(job,) for job in jobs.values()])
+        database.executemany("UPDATE workflows SET eligible_at=0 WHERE id=?",
+                             [(job,) for kind, job in jobs.items() if kind != "backup"])
     expected = set(jobs.values())
     for _ in range(5):
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -95,6 +97,9 @@ def verify_workflows(request, submit, root, env, admin, viewer, camera, frame, j
     with ThreadPoolExecutor(max_workers=2) as pool:
         request("/v1/cameras", 200, {"id": camera, "mode": "manual"}, admin)
         request("/v1/cameras", 200, {"id": camera, "action": "start-recording", "duration_minutes": 1}, admin)
+        enable(jobs["backup"], 1)
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("UPDATE workflows SET eligible_at=0 WHERE id=?", (jobs["backup"],))
         pending = [pool.submit(request, "/v1/backup-workflow-maintenance", 200, {}, admin) for _ in range(2)]
         for task in pending:
             assert task.result()["attempted"] <= 1
