@@ -34,6 +34,15 @@ fieldset { border: 1px solid var(--line); margin: .65rem 0; min-width: 0; }
 #unlock { max-width: 38rem; padding: 1rem 0; }
 .metrics { display: flex; flex-wrap: wrap; gap: .8rem 2rem; color: var(--muted); margin-bottom: 1.2rem; font-family: monospace; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 330px),1fr)); gap: 1rem; }
+.live-controls { align-items: end; margin-bottom: 1rem; }
+.live-controls label { margin: 0; }
+.live-grid[data-columns="1"], .live-grid[data-columns="2"], .live-grid[data-columns="3"] { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 720px) {
+  .live-grid[data-columns="2"], .live-grid[data-columns="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1040px) {
+  .live-grid[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .card, .record, .setting, .property { border: 1px solid var(--line); background: var(--panel); padding: .85rem; min-width: 0; }
 .card header { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
 .feed { aspect-ratio: 4 / 3; background: #101112; width: 100%; display: grid; place-items: center; color: var(--muted); margin: .65rem 0; }

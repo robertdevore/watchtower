@@ -16,7 +16,9 @@ let playbackTimer = null;
 let playbackRequest = 0;
 let liveGroup = '';
 let liveQuality = 'full';
-let liveCards = new Map();
+let liveCamera = '';
+let liveColumns = 'auto';
+let closeLiveView = null;
 const urls = new Set();
 const liveFrameTimers = new Map();
 
@@ -44,7 +46,7 @@ function focusView() {
   (heading || workspace).focus();
 }
 
-async function requestResponse(path, data, timeout = 5000) {
+async function requestResponse(path, data, timeout = 5000, cancellation) {
   const issued = credential;
   const headers = {'Authorization': 'Bearer ' + issued};
   if (data !== undefined) headers['Content-Type'] = data instanceof Blob ? data.type : 'application/json';
@@ -53,7 +55,7 @@ async function requestResponse(path, data, timeout = 5000) {
     method: data === undefined ? 'GET' : 'POST',
     body: data instanceof Blob || data === undefined ? data : JSON.stringify(data),
     cache: 'no-store',
-    signal: AbortSignal.timeout(timeout),
+    signal: cancellation ? AbortSignal.any([cancellation, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
     let code = 'request_failed';
@@ -72,17 +74,18 @@ async function request(path, data, binary = false) {
   return binary ? response.blob() : response.json();
 }
 
-async function requestLiveFrame(camera, quality = 'full') {
+async function requestLiveFrame(camera, quality = 'full', cancellation) {
   const started = performance.now();
   let path = 'live?camera=' + encodeURIComponent(camera);
   if (quality === 'compact') path += '&quality=compact';
-  const response = await requestResponse(path);
+  const response = await requestResponse(path, undefined, 5000, cancellation);
   if (quality === 'compact' && response.headers.get('X-Watchtower-Live-Quality') !== quality) {
     throw new Error('Compact preview unavailable');
   }
   const remaining = Number(response.headers.get('X-Watchtower-Live-Remaining-Ms'));
   if (!Number.isInteger(remaining) || remaining < 1 || remaining > 4000) throw new Error('Frame freshness unavailable');
-  return {blob: await response.blob(), deadline: started + remaining};
+  const blob = await response.blob();
+  return {blob, deadline: started + remaining, fetchMs: Math.round(performance.now() - started)};
 }
 
 function current(id) { return credential && generation === id; }
@@ -112,6 +115,8 @@ function paintLiveFrame(img, frame, expire) {
 }
 function retire() {
   generation++;
+  closeLiveView?.();
+  closeLiveView = null;
   playbackRequest++;
   clearTimeout(refreshTimer);
   clearTimeout(playbackTimer);
@@ -124,6 +129,10 @@ function retire() {
 function signOut(reason = '') {
   credential = '';
   profile = null;
+  liveCamera = '';
+  liveGroup = '';
+  liveQuality = 'full';
+  liveColumns = 'auto';
   resetCommandWorkspace();
   clearInterval(sessionTimer);
   clearInterval(alertTimer);
@@ -235,103 +244,173 @@ function cameraBox(camera) {
     a.click();
   }));
   card.append(buttons);
-  return {card, status, health, img, unavailable, full, time: 0};
+  return {card, status, health, img, unavailable, full, time: 0, pending: null, fetchMs: null};
+}
+
+function liveChoices(control, choices, selected) {
+  if (control.options.length !== choices.length ||
+      choices.some(([value, label], index) => control.options[index].value !== value || control.options[index].text !== label)) {
+    control.replaceChildren(...choices.map(([value, label]) => {
+      const option = element('option', label);
+      option.value = value;
+      return option;
+    }));
+  }
+  control.value = selected;
 }
 
 async function live(id) {
-  const title = element('h1', 'Live view');
   const meters = element('div', '', 'metrics');
-  const groups = element('select');
-  groups.setAttribute('aria-label', 'Camera group');
-  groups.addEventListener('change', () => { liveGroup = groups.value; });
-  const grid = element('div', undefined, 'grid');
-  const controls = element('div', undefined, 'row');
-  controls.append(groups);
+  const controls = element('div', undefined, 'row live-controls');
+  const groups = selectControl(controls, 'Camera group', []);
+  const cameras = selectControl(controls, 'Live cameras', []);
+  const columns = selectControl(controls, 'Grid columns', [['auto', 'Automatic'], ['1', 'One'], ['2', 'Two'], ['3', 'Three']]);
+  columns.value = liveColumns;
   const quality = selectControl(controls, 'Live quality', [['full', 'Full detail'], ['compact', 'Compact (up to 320 × 240)']]);
   quality.value = liveQuality;
-  workspace.append(title, meters, controls, grid);
-  liveCards = new Map();
+  const grid = element('div', undefined, 'grid live-grid');
+  const empty = element('p', 'Checking camera access', 'muted');
+  grid.append(empty);
+  const cards = new Map();
+  let rows = null;
+  let paused = false;
+  const pause = action('Pause live', () => {
+    paused = !paused;
+    pause.textContent = paused ? 'Resume live' : 'Pause live';
+    render();
+  });
+  controls.append(pause);
+  workspace.append(element('h1', 'Live view'), meters, controls, grid);
 
-  const conceal = (card, text) => {
+  function conceal(card, text, badge = 'Unavailable') {
+    card.pending?.abort();
+    card.pending = null;
     clearImage(card.img);
     card.unavailable.hidden = false;
     card.unavailable.textContent = text;
     card.status.classList.remove('fresh');
-    card.status.textContent = 'Unavailable';
+    card.status.textContent = badge;
     card.health.textContent = '';
     card.full.disabled = true;
     card.time = 0;
+    card.fetchMs = null;
+  }
+
+  closeLiveView = () => {
+    for (const card of cards.values()) conceal(card, 'No fresh footage');
   };
+
+  function updateDetails(card, camera) {
+    let report = {};
+    try { report = JSON.parse(camera.health) ?? {}; } catch {}
+    const details = ['Source ' + camera.width + ' × ' + camera.height, 'Mode ' + camera.mode];
+    if (report.battery_percent >= 0) details.push('Battery ' + report.battery_percent + '%');
+    if (camera.receipt_age_ms != null) details.push('Receipt age at poll ' + (camera.receipt_age_ms / 1000).toFixed(1) + ' s');
+    if (card.fetchMs != null) details.push('Last frame fetch ' + card.fetchMs + ' ms');
+    if (camera.indexed_frames_5s != null) details.push((camera.indexed_frames_5s / 5).toFixed(1) + ' indexed FPS (5 s)');
+    if (camera.last_recorded != null) details.push(camera.last_recorded ? 'Latest frame retained' : 'Latest frame temporary');
+    if (camera.recent_motion === 1) details.push('Motion observed in last 4 s');
+    card.health.textContent = details.join(' · ');
+  }
+
+  async function updateCard(card, camera) {
+    if (paused) { conceal(card, 'Preview paused', 'Paused'); return; }
+    if (camera.freshness !== 'fresh') { conceal(card, 'No fresh footage'); return; }
+    updateDetails(card, camera);
+    if (card.time === camera.last_at || card.pending) return;
+
+    const pending = new AbortController();
+    card.pending = pending;
+    try {
+      const frame = await requestLiveFrame(camera.id, liveQuality, pending.signal);
+      if (!current(id) || card.pending !== pending) return;
+      if (!paintLiveFrame(card.img, frame, () => conceal(card, 'No fresh footage'))) return;
+      card.time = camera.last_at;
+      card.fetchMs = frame.fetchMs;
+      updateDetails(card, camera);
+      card.unavailable.hidden = true;
+      card.full.disabled = false;
+      card.status.classList.add('fresh');
+      card.status.textContent = camera.source === 'fixture' ? 'Synthetic fixture' : 'Live';
+    } catch (error) {
+      if (current(id) && card.pending === pending) conceal(card, 'Frame unavailable');
+    } finally {
+      if (card.pending === pending) card.pending = null;
+    }
+  }
+
+  function render() {
+    grid.dataset.columns = liveCamera ? '1' : liveColumns;
+    columns.disabled = Boolean(liveCamera);
+    if (!rows) return;
+    const names = [...new Set(rows.map(camera => camera.group_name).filter(Boolean))];
+    if (!names.includes(liveGroup)) liveGroup = '';
+    liveChoices(groups, [['', 'All groups'], ...names.map(name => [name, name])], liveGroup);
+    const eligible = rows.filter(camera => camera.state === 'active' && (!liveGroup || camera.group_name === liveGroup));
+    const options = eligible.map(camera => [camera.id, camera.name]);
+    if (liveCamera && !eligible.some(camera => camera.id === liveCamera)) options.push([liveCamera, 'Selected camera unavailable']);
+    liveChoices(cameras, [['', 'All active cameras'], ...options], liveCamera);
+    const selected = eligible.filter(camera => !liveCamera || camera.id === liveCamera);
+    meters.textContent = rows.length + ' registered · ' + rows.filter(camera => camera.freshness === 'fresh').length + ' receiving frames';
+    const visible = new Set(selected.map(camera => camera.id));
+    for (const [key, card] of cards) {
+      if (visible.has(key)) continue;
+      conceal(card, 'No fresh footage');
+      card.card.remove();
+      cards.delete(key);
+    }
+    empty.hidden = selected.length > 0;
+    empty.textContent = liveCamera ? 'Selected camera unavailable.' : 'No active cameras in this group.';
+
+    for (const camera of selected) {
+      let card = cards.get(camera.id);
+      if (!card) {
+        card = cameraBox(camera);
+        cards.set(camera.id, card);
+        grid.append(card.card);
+      }
+      void updateCard(card, camera);
+    }
+  }
+
+  groups.addEventListener('change', () => {
+    liveGroup = groups.value;
+    liveCamera = '';
+    render();
+  });
+  cameras.addEventListener('change', () => {
+    liveCamera = cameras.value;
+    render();
+  });
+  columns.addEventListener('change', () => {
+    liveColumns = columns.value;
+    render();
+  });
   quality.addEventListener('change', () => {
     liveQuality = quality.value;
-    for (const card of liveCards.values()) conceal(card, 'Waiting for selected quality');
+    for (const card of cards.values()) conceal(card, 'Waiting for selected quality');
+    render();
   });
-  const update = async () => {
+
+  async function update() {
     if (!current(id)) return;
     try {
-      const {cameras: rows} = await request('cameras?brief=1');
+      const result = await request('cameras?brief=1');
       if (!current(id)) return;
-      const names = [...new Set(rows.map((c) => c.group_name).filter(Boolean))];
-      groups.replaceChildren(...[['', 'All groups'], ...names.map((name) => [name, name])].map(([value, label]) => {
-        const option = element('option', label);
-        option.value = value;
-        return option;
-      }));
-      if (!names.includes(liveGroup)) liveGroup = '';
-      groups.value = liveGroup;
-      const selected = rows.filter((c) => c.state === 'active' && (!liveGroup || c.group_name === liveGroup));
-      meters.textContent = rows.length + ' registered · ' + rows.filter((c) => c.freshness === 'fresh').length + ' receiving frames';
-      const visible = new Set(selected.map((c) => c.id));
-      for (const [key, card] of liveCards) {
-        if (visible.has(key)) continue;
-        clearImage(card.img);
-        card.card.remove();
-        liveCards.delete(key);
-      }
-      if (!selected.length) grid.replaceChildren(element('p', 'No active cameras in this group.', 'muted'));
-      else for (const empty of grid.querySelectorAll(':scope > p')) empty.remove();
-
-      await Promise.all(selected.map(async (camera) => {
-        let card = liveCards.get(camera.id);
-        if (!card) {
-          card = cameraBox(camera);
-          liveCards.set(camera.id, card);
-          grid.append(card.card);
-        }
-        if (camera.freshness !== 'fresh') { conceal(card, 'No fresh footage'); return; }
-        const report = JSON.parse(camera.health);
-        const details = ['Source ' + camera.width + ' × ' + camera.height, 'Mode ' + camera.mode];
-        if (report.battery_percent >= 0) details.push('Battery ' + report.battery_percent + '%');
-        if (camera.receipt_age_ms != null) details.push('Receipt age at poll ' + (camera.receipt_age_ms / 1000).toFixed(1) + ' s');
-        if (camera.indexed_frames_5s != null) details.push((camera.indexed_frames_5s / 5).toFixed(1) + ' indexed FPS (5 s)');
-        if (camera.last_recorded != null) details.push(camera.last_recorded ? 'Latest frame retained' : 'Latest frame temporary');
-        if (camera.recent_motion === 1) details.push('Motion observed in last 4 s');
-        card.health.textContent = details.join(' · ');
-        if (card.time === camera.last_at) return;
-        const selectedQuality = liveQuality;
-        try {
-          const frame = await requestLiveFrame(camera.id, selectedQuality);
-          if (!current(id) || selectedQuality !== liveQuality) return;
-          if (!paintLiveFrame(card.img, frame, () => conceal(card, 'No fresh footage'))) return;
-          card.time = camera.last_at;
-          card.unavailable.hidden = true;
-          card.full.disabled = false;
-          card.status.classList.add('fresh');
-          card.status.textContent = camera.source === 'fixture' ? 'Synthetic fixture' : 'Live';
-        } catch (error) {
-          if (current(id) && selectedQuality === liveQuality) conceal(card, 'Frame unavailable');
-        }
-      }));
-      if (current(id)) message();
+      rows = result.cameras;
+      render();
+      message();
     } catch (error) {
       if (current(id)) {
-        for (const card of liveCards.values()) conceal(card, 'Connection unavailable');
+        rows = null;
+        for (const card of cards.values()) conceal(card, 'Connection unavailable');
+        if (!cards.size) empty.textContent = 'Connection unavailable.';
         message(error.message);
       }
     } finally {
       if (current(id)) refreshTimer = setTimeout(update, 500);
     }
-  };
+  }
   await update();
 }
 

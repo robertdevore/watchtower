@@ -154,6 +154,82 @@ async function liveQualityFixture(page) {
   }
 }
 
+async function liveLayoutFixture(page) {
+  const first = {id: 'A'.repeat(22), name: 'North fixture', group_name: 'North', state: 'active',
+    source: 'fixture', freshness: 'fresh', mode: 'continuous', width: 640, height: 360, last_at: 1, health: '{}'};
+  const second = {...first, id: 'B'.repeat(22), name: 'South fixture', group_name: 'South'};
+  const third = {...first, id: 'C'.repeat(22), name: 'North entry'};
+  const fourth = {...second, id: 'D'.repeat(22), name: 'South entry'};
+  const releaseFirst = Promise.withResolvers();
+  let cameras = [first, second, third];
+  const requested = [];
+  await page.route(/\/v1\/cameras\?brief=1$/, route => route.fulfill({json: {cameras}}));
+  await page.route(/\/v1\/live\?camera=/, async route => {
+    const camera = new URL(route.request().url()).searchParams.get('camera');
+    const initial = !requested.includes(camera);
+    requested.push(camera);
+    if (camera === first.id && initial) await releaseFirst.promise;
+    return route.fulfill({
+      contentType: 'image/png', headers: {'X-Watchtower-Live-Remaining-Ms': '4000'},
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'),
+    });
+  });
+
+  await page.goto(process.env.WATCHTOWER_BROWSER_URL);
+  const token = page.getByLabel('Access token');
+  await token.fill(process.env.WATCHTOWER_TEST_TOKEN);
+  await token.press('Enter');
+  const grid = page.locator('.live-grid');
+  const card = grid.locator('article');
+  const single = page.getByRole('combobox', {name: 'Live cameras'});
+  const group = page.getByRole('combobox', {name: 'Camera group'});
+  const columns = page.getByRole('combobox', {name: 'Grid columns'});
+  try {
+    await grid.locator('img:visible').nth(1).waitFor();
+    assert.equal(await card.filter({hasText: first.name}).locator('img').isVisible(), false);
+  } finally {
+    releaseFirst.resolve();
+  }
+  await grid.locator('img:visible').nth(2).waitFor();
+  assert.equal(await card.count(), 3);
+  await columns.selectOption('3');
+  const renderedColumns = () => grid.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length);
+  assert.equal(await renderedColumns(), 3);
+  await page.setViewportSize({width: 640, height: 800});
+  assert.equal(await renderedColumns(), 1);
+
+  await group.selectOption('North');
+  assert.equal(await card.count(), 2);
+  await single.selectOption(first.id);
+  assert.equal(await card.count(), 1);
+  assert.equal(await columns.isDisabled(), true);
+  assert.equal(await card.locator('h2').textContent(), first.name);
+  assert.match(await card.locator('small').textContent(), /Last frame fetch \d+ ms/);
+  await single.selectOption(third.id);
+  await card.locator('img').waitFor({state: 'visible'});
+  assert.equal(await card.locator('h2').textContent(), third.name);
+
+  await page.getByRole('button', {name: 'Pause live'}).press('Enter');
+  assert.equal(await card.locator('img').isVisible(), false);
+  assert.equal(await card.getByText('Preview paused', {exact: true}).isVisible(), true);
+  const pausedRequests = requested.length;
+  cameras = [first, second, {...third, last_at: 2}, fourth];
+  await page.getByText('4 registered', {exact: false}).waitFor();
+  assert.equal(requested.length, pausedRequests);
+  await page.getByRole('button', {name: 'Resume live'}).press('Enter');
+  await card.locator('img').waitFor({state: 'visible'});
+  assert.deepEqual(requested.slice(pausedRequests), [third.id]);
+
+  cameras = [first, second];
+  await grid.getByText('Selected camera unavailable.', {exact: true}).waitFor();
+  assert.equal(await card.count(), 0);
+  assert.equal(await single.inputValue(), third.id);
+  assert.deepEqual(requested.slice(pausedRequests), [third.id]);
+  await single.selectOption('');
+  await card.locator('img').waitFor({state: 'visible'});
+  assert.equal(await card.locator('h2').textContent(), first.name);
+}
+
 async function recordingDeletionFixture(page) {
   const protectedFrame = {id: 'P'.repeat(22), received_at: 1000, protected: 1};
   const removableFrame = {id: 'R'.repeat(22), camera_id: 'A'.repeat(22), received_at: 2000, protected: 0};
@@ -271,6 +347,19 @@ async function historyPaginationFixture(page) {
     }
     const unexpected = [];
     page.on('pageerror', (error) => unexpected.push(error.message));
+    if (process.env.WATCHTOWER_LIVE_LAYOUT_FIXTURE) {
+      await liveLayoutFixture(page);
+      await page.close();
+      for (const fixture of [liveQualityFixture, liveFreshnessFixture]) {
+        const livePage = await browser.newPage({viewport: {width: 1260, height: 860}});
+        livePage.on('pageerror', (error) => unexpected.push(error.message));
+        await fixture(livePage);
+        await livePage.close();
+      }
+      assert.deepEqual(unexpected, []);
+      process.stdout.write('Browser switching, responsive grid, pause, quality and live freshness passed\n');
+      return;
+    }
     if (process.env.WATCHTOWER_LIVE_QUALITY_FIXTURE) {
       await liveQualityFixture(page);
       assert.deepEqual(unexpected, []);

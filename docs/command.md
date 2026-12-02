@@ -4,6 +4,8 @@ Use **Workspace layout** after signing in. Operations opens the dashboard. Live 
 
 In Live view, administrators can see the latest frame's station receipt age at the time of the poll, indexed frames per second over the preceding five seconds, whether the station retained the latest frame, and whether it observed motion in the preceding four seconds. The frame rate counts frames still indexed during the sample window. The age measures time since receipt at the station. It excludes camera encoding, network transit and browser rendering. Live view and the dashboard preview clear footage when its frame-specific freshness interval expires, including during a stalled refresh. Live view also clears the associated indicators.
 
+Use **Camera group** to filter the grid and **Live cameras** to switch between all active cameras and a single camera. **Grid columns** can fit cards automatically or use one, two, or three columns, with fewer columns on narrow screens. A single-camera view stays focused if that camera becomes unavailable. **Pause live** clears the displayed images and pauses image requests while the station continues to check camera availability. **Resume live** loads the latest fresh images. **Last frame fetch** measures the browser's request and JPEG download in milliseconds, including station handling.
+
 Use **Live quality** to choose **Full detail** or **Compact (up to 320 × 240)** for the grid. Compact preserves the aspect ratio and sends the existing JPEG when it already fits the preview dimensions. It works over local Command and private Relay. The source resolution remains visible on each tile. **Save displayed frame** copies the selected preview. Use Timeline for the retained JPEG and evidence verification.
 
 ## Dashboard
