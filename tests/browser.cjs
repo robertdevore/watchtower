@@ -268,11 +268,15 @@ async function recordingDeletionFixture(page) {
       assert.equal(await page.locator('.command-sync-grid article').count(), 2);
       await page.getByRole('button', {name: 'Timeline', exact: true}).click();
       await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
-      await page.getByLabel('Camera', {exact: true}).selectOption({label: 'File fixture'});
+      await page.locator('#workspace select').filter({
+        has: page.locator('option', {hasText: /^File fixture$/}),
+      }).selectOption({label: 'File fixture'});
       await page.getByRole('button', {name: 'Load recordings'}).click();
       await page.getByText('Timeline events', {exact: true}).click();
       await page.getByRole('heading', {name: 'Motion review fixture'}).waitFor();
-      const closedFinding = page.locator('article').filter({hasText: /^Elevated motion · Café \+ freight/});
+      const closedFinding = page.locator('article').filter({
+        has: page.getByRole('heading', {name: 'Elevated motion · Café + freight', exact: true}),
+      });
       await closedFinding.getByText(/^Inference for a closed UTC hour/).waitFor();
       const citedFinding = page.waitForResponse(response => {
         const url = new URL(response.url());
