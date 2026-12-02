@@ -44,6 +44,9 @@ Watchtower commands
   onvif-media2-snapshot MEDIA_ENDPOINT AUTH_FILE PROFILE --confirm  Resolve a Media2 snapshot URI
   adapter CONFIG           Run an enrolled FFmpeg or snapshot source
   export ID DIRECTORY      Export a verified JPEG and evidence manifest
+  evidence-bundle create FILE FRAME [FRAME...] --confirm
+  evidence-bundle verify FILE [--sha256 SHA256]
+  evidence-bundle extract FILE FRAME NEW_JPEG --sha256 SHA256
   clip CAMERA FROM TO MP4   Convert a contiguous UTC-millisecond range to MP4
   segment-clip CAMERA START SECONDS MP4  Export a contiguous recording segment
   status | doctor          Read service diagnostics
@@ -154,6 +157,19 @@ HELP
         ;;
     gateway-info)
         openssl x509 -in "$WATCHTOWER_DATA/device.crt" -noout -sha256 -fingerprint
+        ;;
+    evidence-bundle)
+        bundle_options=(--allow-fs-read)
+        case "${1:-}" in
+            create)
+                export KUJO_ALLOW_PRIVATE_NETWORK_DESTINATIONS=1
+                bundle_options+=(--allow-fs-write --allow-clock --allow-env-read --allow-net-client)
+                ;;
+            verify) ;;
+            extract) bundle_options+=(--allow-fs-write) ;;
+            *) echo 'Use watchtower evidence-bundle create|verify|extract.' >&2; exit 2 ;;
+        esac
+        exec "$runtime" run --isolated-imports --untrusted "${bundle_options[@]}" src/evidence_bundle.kujo -- "$@"
         ;;
     exchange)
         exchange_options=(--allow-fs-read)

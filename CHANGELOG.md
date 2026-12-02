@@ -12,6 +12,7 @@
 - Added verified offline backups and restoration, a recording-volume consistency check, and playback checksum validation.
 - Added configurable local alerts, maintenance windows, cooldowns, status and false-positive feedback, and daily summaries.
 - Added ten manual report types, daily or weekly local schedules, export redaction and printable, CSV, JSON, Markdown and PackWrite formats.
+- Added private multi-frame evidence bundles with offline checksum verification and JPEG extraction.
 - Added authenticated report, JPEG, and selected MP4 clip exchange, verified Citadel file import, and scoped Overwatch correlation.
 - Added administrator-approved local workflows with calendar recording and pause policies, execution history, evidence sampling, and bounded private backups.
 - Added Cartographer floor plans, interactive property drawing, camera and sensor placements, and scoped observation layers.

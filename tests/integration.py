@@ -86,6 +86,67 @@ def fixture(pattern):
         "-frames:v", "1", "-f", "mjpeg", "-", stdout=subprocess.PIPE,
     ).stdout
 
+def verify_evidence_bundle(env, root, exports, frame, stored, prior_id, prior_bytes, provenance):
+    bundle = exports / "selected-evidence.json"
+    output = exports / "selected-evidence.jpg"
+    offline = dict(env, WATCHTOWER_DATA=str(root / "uninitialized"), WATCHTOWER_PORT=str(port()))
+
+    def bundle_command(*args, station=False, success=True):
+        result = subprocess.run(["./watchtower", "evidence-bundle", *map(str, args)], cwd=ROOT,
+                                env=env if station else offline, capture_output=True, text=True)
+        assert (result.returncode == 0) == success, (result.stdout, result.stderr)
+        document = json.loads(result.stdout)
+        assert (document.get("verified") is True) if success else "error" in document
+        return document
+
+    bundle_command("create", bundle, frame, success=False)
+    bundle_command("create", bundle, frame, frame, "--confirm", station=True, success=False)
+    bundle_command("create", bundle, frame, "z" * 22, "--confirm", station=True, success=False)
+    assert not bundle.exists()
+    created = bundle_command("create", bundle, frame, prior_id, "--confirm", station=True)
+    assert created["frame_ids"] == [frame, prior_id] and bundle.stat().st_mode & 0o777 == 0o600
+    published = bundle.read_bytes()
+    checksum = hashlib.sha256(published).hexdigest()
+    assert created["file_sha256"] == checksum
+    assert bundle_command("verify", bundle) == created
+    assert bundle_command("verify", bundle, "--sha256", checksum) == created
+    bundle_command("verify", bundle, "--sha256", "0" * 64, success=False)
+    bundle_command("verify", bundle, "--sha256", "", success=False)
+    bundle_command("create", bundle, prior_id, "--confirm", station=True, success=False)
+    assert bundle.read_bytes() == published
+
+    envelope = json.loads(published)
+    payload = json.loads(envelope["payload_json"])
+    first, second = payload["frames"]
+    assert first["evidence"]["provenance"] == provenance
+    assert first["evidence"]["events"] and first["evidence"]["exports"]
+    assert base64.b64decode(first["jpeg_base64"], validate=True) == stored
+    assert base64.b64decode(second["jpeg_base64"], validate=True) == prior_bytes
+    assert bundle_command("extract", bundle, "z" * 22, output, "--sha256", checksum, success=False)["error"] == "evidence_frame_not_in_bundle"
+    bundle_command("extract", bundle, prior_id, output, success=False)
+    assert not output.exists()
+    receipt = bundle_command("extract", bundle, prior_id, output, "--sha256", checksum)
+    assert receipt["jpeg_sha256"] == hashlib.sha256(prior_bytes).hexdigest()
+    assert output.read_bytes() == prior_bytes and output.stat().st_mode & 0o777 == 0o600
+    bundle_command("extract", bundle, frame, output, "--sha256", checksum, success=False)
+    assert output.read_bytes() == prior_bytes
+    linked = exports / "linked-evidence.json"
+    linked.symlink_to(bundle)
+    bundle_command("verify", linked, success=False)
+    bundle_command("extract", bundle, frame, linked, "--sha256", checksum, success=False)
+    assert linked.is_symlink() and bundle.read_bytes() == published
+
+    changed = exports / "altered-evidence.json"
+    first["jpeg_base64"] = second["jpeg_base64"]
+    envelope["payload_json"] = json.dumps(payload)
+    changed.write_text(json.dumps(envelope))
+    assert bundle_command("verify", changed, success=False)["error"] == "evidence_payload_checksum_mismatch"
+    envelope["payload_sha256"] = hashlib.sha256(envelope["payload_json"].encode()).hexdigest()
+    changed.write_text(json.dumps(envelope))
+    assert bundle_command("verify", changed, success=False)["error"] == "evidence_frame_checksum_mismatch"
+    assert not Path(offline["WATCHTOWER_DATA"]).exists()
+
+
 def main():
     black = fixture("color=black:s=320x240")
     motion = fixture("color=black:s=320x240,drawbox=x=16:y=32:w=140:h=140:c=white:t=fill")
@@ -965,6 +1026,7 @@ def run(service, root, core, gateway, env, black, motion):
     lineage = request("/v1/command/evidence?id=" + frame, 200, key=admin)
     assert lineage["provenance"] == provenance
     assert lineage["exports"][0]["kind"] == "normalized_jpeg" and lineage["exports"][0]["sha256"] == manifest["frame"]["digest"]
+    verify_evidence_bundle(env, root, exports, frame, stored, blacks["id"], previous, provenance)
     clip = exports / "clip.mp4"
     start_at = str(recordings[-1]["received_at"])
     end_at = str(recordings[0]["received_at"] + 1)

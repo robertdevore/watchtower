@@ -1,0 +1,145 @@
+from admin import admin_credential
+from client import station_request
+from exchange_protocol import exchange_digest, exchange_id
+
+let bundle_schema := "watchtower.evidence-bundle/v1"
+let bundle_limit := 8388608
+let frame_limit := 1048576
+let selection_limit := 4
+
+func absolute_file(path) {
+    if !starts_with(path,"/") || ends_with(path,"/") { throw("absolute_file_path_required") }
+    return regex_replace(path,"^/","")
+}
+
+func publish(path, content) {
+    let relative := absolute_file(path)
+    if write_file_atomic_beneath("/",relative,content,false) != true { throw("evidence_file_publish_failed") }
+    mut parent := regex_replace(relative,"(^|/)[^/]+$","")
+    if parent == "" { parent = "." }
+    if sync_directory_beneath("/",parent) != true { throw("evidence_file_directory_sync_failed_after_publish") }
+}
+
+func station(base, token, path) {
+    match station_request(base,token,"GET",path,"",6000) {
+        case Ok(response): {
+            if response["_status"] != 200 { throw("station_evidence_unavailable") }
+            return response
+        }
+        case Err(error): { throw("local_service_unavailable") }
+    }
+}
+
+func verify_frame(evidence, jpeg) {
+    if type_of(evidence) != "dict" || evidence["schema"] != "watchtower.evidence/v1" ||
+       evidence["kind"] != "normalized_jpeg" || evidence["verified"] != true || type_of(evidence["frame"]) != "dict" ||
+       type_of(evidence["events"]) != "array" || type_of(evidence["exports"]) != "array" ||
+       has_key(evidence,"provenance") == 0 {
+        throw("invalid_evidence_manifest")
+    }
+    let frame := evidence["frame"]
+    if !exchange_id(frame["id"]) || !exchange_id(frame["camera_id"]) || !exchange_digest(frame["digest"]) ||
+       type_of(frame["bytes"]) != "int" || frame["bytes"] < 1 || frame["bytes"] > frame_limit ||
+       type_of(frame["captured_at"]) != "int" || type_of(frame["received_at"]) != "int" ||
+       type_of(jpeg) != "string" || byte_length(jpeg) > 1398104 || !starts_with(jpeg,"/9j/") {
+        throw("invalid_evidence_frame")
+    }
+    let data := decode_base64(jpeg)
+    if len(data) != frame["bytes"] || sha256(data) != frame["digest"] { throw("evidence_frame_checksum_mismatch") }
+    return data
+}
+
+func verify_bundle(text, expected, selected) {
+    let checksum := sha256(text)
+    if expected != "" && (!exchange_digest(expected) || checksum != expected) {
+        throw("evidence_bundle_checksum_mismatch")
+    }
+    let envelope := parse_json(text)
+    if type_of(envelope) != "dict" || len(keys(envelope)) != 3 || envelope["schema"] != bundle_schema ||
+       !exchange_digest(envelope["payload_sha256"]) || type_of(envelope["payload_json"]) != "string" {
+        throw("invalid_evidence_bundle")
+    }
+    let payload_text := envelope["payload_json"]
+    if sha256(payload_text) != envelope["payload_sha256"] { throw("evidence_payload_checksum_mismatch") }
+    let payload := parse_json(payload_text)
+    if type_of(payload) != "dict" || len(keys(payload)) != 2 || type_of(payload["created_at"]) != "int" ||
+       payload["created_at"] < 1 || type_of(payload["frames"]) != "array" ||
+       len(payload["frames"]) < 1 || len(payload["frames"]) > selection_limit {
+        throw("invalid_evidence_bundle_payload")
+    }
+    mut ids := []
+    mut extracted := null
+    for item in payload["frames"] {
+        if type_of(item) != "dict" || len(keys(item)) != 2 { throw("invalid_evidence_bundle_item") }
+        let data := verify_frame(item["evidence"],item["jpeg_base64"])
+        let id := item["evidence"]["frame"]["id"]
+        if contains(ids,id) { throw("duplicate_evidence_frame") }
+        ids = push(ids,id)
+        if id == selected { extracted = data }
+    }
+    return {"receipt":{"schema":bundle_schema,"verified":true,"file_sha256":checksum,
+        "created_at":payload["created_at"],"frame_ids":ids},"selected":extracted}
+}
+
+func create_bundle(destination, ids) {
+    absolute_file(destination)
+    if file_exists(destination) { throw("new_evidence_destination_required") }
+    mut unique_ids := []
+    for id in ids {
+        if !exchange_id(id) { throw("invalid_evidence_frame_id") }
+        if contains(unique_ids,id) { throw("duplicate_evidence_frame") }
+        unique_ids = push(unique_ids,id)
+    }
+    let token := admin_credential(env("WATCHTOWER_DATA"))
+    let base := "http://127.0.0.1:" + env("WATCHTOWER_PORT")
+    mut frames := []
+    for id in ids {
+        let evidence := parse_json(station(base,token,"/v1/evidence?id=" + id)["_body"])
+        if evidence["verified"] != true || evidence["frame"]["id"] != id { throw("station_evidence_unverified") }
+        let jpeg := station(base,token,"/v1/export/frame?id=" + id)["_body_bytes"]
+        frames = push(frames,{"evidence":evidence,"jpeg_base64":encode_base64(jpeg)})
+    }
+    let payload := to_json({"created_at":current_timestamp(),"frames":frames})
+    let text := to_json({"schema":bundle_schema,"payload_sha256":sha256(payload),"payload_json":payload}) + "\n"
+    if byte_length(text) > bundle_limit { throw("evidence_bundle_too_large") }
+    let result := verify_bundle(text,"","")
+    publish(destination,text)
+    return result["receipt"]
+}
+
+func run(command) {
+    let count := len(command)
+    let action := command[0]
+    if action == "create" && count >= 4 && count <= selection_limit + 3 && command[count-1] == "--confirm" {
+        mut ids := []
+        for index in range(2,count-1) { ids = push(ids,command[index]) }
+        return create_bundle(command[1],ids)
+    }
+    if action == "verify" && (count == 2 || (count == 4 && command[2] == "--sha256")) {
+        mut expected := ""
+        if count == 4 {
+            expected = command[3]
+            if !exchange_digest(expected) { throw("invalid_evidence_bundle_checksum") }
+        }
+        return verify_bundle(read_file_beneath("/",absolute_file(command[1]),bundle_limit),expected,"")["receipt"]
+    }
+    if action == "extract" && count == 6 && command[4] == "--sha256" {
+        if !exchange_id(command[2]) || !exchange_digest(command[5]) { throw("invalid_evidence_selection") }
+        let result := verify_bundle(read_file_beneath("/",absolute_file(command[1]),bundle_limit),command[5],command[2])
+        let data := result["selected"]
+        if data == null { throw("evidence_frame_not_in_bundle") }
+        publish(command[3],data)
+        return {"verified":true,"file_sha256":result["receipt"]["file_sha256"],"frame_id":command[2],
+            "jpeg_sha256":sha256(data),"bytes":len(data)}
+    }
+    throw("invalid_evidence_bundle_arguments")
+}
+
+try {
+    print(to_json(run(args())))
+} except error {
+    let code := error.message
+    if regex_match(code,"^[a-z][a-z0-9_]{1,80}$") { print(to_json({"error":code})) }
+    else { print(to_json({"error":"evidence_bundle_failed"})) }
+    exit(1)
+}
