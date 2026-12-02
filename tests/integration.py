@@ -947,7 +947,8 @@ def run(service, root, core, gateway, env, black, motion):
     assert capabilities["event_stream"] == {"listen": env["WATCHTOWER_EVENT_STREAM"], "path": "/v1/events/stream"}
     operations = {(op["method"], op["path"]) for op in capabilities["operations"]}
     assert len(operations) == len(capabilities["operations"])
-    assert {("GET", "/v1/pairing"), ("POST", "/v1/pairing"), ("POST", "/v1/properties/floor-plan"), ("POST", "/v1/maintenance"),
+    assert {("GET", "/v1/pairing"), ("POST", "/v1/pairing"), ("GET", "/v1/cameras/inspect"),
+            ("POST", "/v1/properties/floor-plan"), ("POST", "/v1/maintenance"),
             ("GET", "/v1/capabilities"), ("GET", "/v1/diagnostics")} <= operations
     assert not any(path.startswith("/v1/device/") or path.startswith("/_") for method, path in operations)
     cli_capabilities = command("./watchtower", "capabilities", env=env, capture_output=True, text=True)
@@ -1008,6 +1009,19 @@ def run(service, root, core, gateway, env, black, motion):
     assert len(devices) == 1
     device = devices[0]
     camera, key = device["camera_id"], device["credential"]
+    inspection = "/v1/cameras/inspect?id="
+    request(inspection + camera, 401)
+    request(inspection + camera, 401, key=key)
+    request(inspection + camera, 404, key=admin, lan=True)
+    unavailable = request(inspection + "z" * 22, 404, key=admin)
+    assert request(inspection + "invalid", 404, key=admin) == unavailable == {"error": "camera_unavailable"}
+    description = request(inspection + camera, 200, key=admin)
+    assert description["camera"]["state"] == "pending" and description["camera"]["id"] == camera
+    assert request("/v1/cameras", 200, key=admin)["cameras"] == [description["camera"]]
+    assert key not in json.dumps(description) and hashlib.sha256(key.encode()).hexdigest() not in json.dumps(description)
+    assert json.loads(command("./watchtower", "camera-inspect", camera, env=env, capture_output=True, text=True).stdout) == description
+    invalid_camera = subprocess.run(["./watchtower", "camera-inspect", "bad"], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert invalid_camera.returncode == 2 and json.loads(invalid_camera.stdout) == {"error": "expected_camera_id"}
     page = request("/v1/pairing", 200, key=admin)
     assert page["available_tickets"] == 0 and page["next_expiry_at"] is None
     assert page["pending_cameras"] == [{"id": camera, "name": payload["name"], "source": "fixture"}]
@@ -1026,6 +1040,7 @@ def run(service, root, core, gateway, env, black, motion):
 
     submit(1, black, 403)
     request("/v1/cameras", 200, {"id": camera, "action": "approve"}, admin)
+    assert request(inspection + camera, 200, key=admin)["camera"]["state"] == "active"
     page = request("/v1/pairing", 200, key=admin)
     assert page["pending_cameras"] == [] and page["activity"][0]["action"] == "approve"
     assert json.loads(command("./watchtower", "pair-status", env=env, capture_output=True, text=True).stdout) == page
@@ -1387,6 +1402,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/reports", 401, {"kind": "motion"}, key=review["token"])
     request("/v1/pairing", 401, {}, review["token"])
     request("/v1/pairing", 401, key=review["token"])
+    request(inspection + camera, 401, key=review["token"])
     request("/v1/viewer-sessions", 401, {}, review["token"])
     assert request("/v1/recordings/frame?id=" + frame, 200, key=review["token"]) == stored
     visible_events = request("/v1/events", 200, key=review["token"])["events"]
@@ -1744,6 +1760,7 @@ def run(service, root, core, gateway, env, black, motion):
     print("Configured segment boundaries stayed stable and exact archival selection exported")
 
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
+    assert request(inspection + camera, 404, key=admin) == {"error": "camera_unavailable"}
     assert any(row["action"] == "revoke" and row["camera_id"] == camera
                for row in request("/v1/pairing", 200, key=admin)["activity"])
     request(recording_inspect + frame, 404, key=review["token"])

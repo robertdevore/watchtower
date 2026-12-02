@@ -61,6 +61,7 @@ Watchtower commands
   pair                     Create a five-minute enrollment ticket
   pair-status [BEFORE_ID]  Read pending cameras and recent enrollment activity
   cameras | camera JSON    List or configure cameras
+  camera-inspect ID        Read one camera's configuration and current state
   zones CAMERA_ID          Read current zone schedule and sample diagnostics
   recordings | events     Read recent recordings or events
   recording ID | event ID  Inspect one retained recording or observation

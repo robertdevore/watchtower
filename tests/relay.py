@@ -127,6 +127,7 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         relayed("/v1/export/frame?id=" + frame, 404, review["token"])
         relayed("/v1/viewer-sessions", 404, admin)
         relayed("/v1/pairing", 404, review["token"])
+        relayed("/v1/cameras/inspect?id=" + camera, 404, review["token"])
         relayed("/v1/cameras", 404, admin, {})
         relayed("/v1/device/status", 404, device, {})
         relayed("/_relay/v1/session", 404, review["token"])

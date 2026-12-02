@@ -12,6 +12,7 @@ Management requests carry the installation's administrator bearer credential and
 | Enrollment ticket | POST `/v1/pairing` |
 | Availability and enrollment history | GET `/v1/pairing` |
 | Camera list and configuration | GET and POST `/v1/cameras` |
+| One camera's administrator configuration and state | GET `/v1/cameras/inspect?id=ID` |
 | Current JPEG | GET `/v1/live?camera=ID` |
 | Recording metadata | GET `/v1/recordings?camera=ID&since=MS&before=MS` |
 | One retained recording's metadata | GET `/v1/recordings/inspect?id=ID` |
@@ -39,6 +40,8 @@ Live quality defaults to `full`. The optional `quality=compact` returns a JPEG w
 Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. Flat recording lists and event lists return up to 251 frames or 250 events respectively, newest first with ascending IDs at equal timestamps. When `has_more` is true, pass `next_cursor` as `cursor` on the same endpoint with the same filters. The cursor is a timestamp and ID boundary, so equal timestamps and deletion of the boundary row do not cause skipped results. Malformed cursors return HTTP 400. Camera POST uses `{id, action}` with approve, disable, enable, revoke or rotate, or setting fields such as name, group, mode, masks and zones. Rotation returns a new device credential to the one administrator request and invalidates the previous credential. The Android app currently supports replacement pairing through its enrollment screen. Evidence protection uses `{id, protected: 1}` or `0`. Acknowledgement uses `{id}`.
 
 For camera configuration, `retention_hours` accepts an integer from 1 to 8,760, or `null` to inherit the station setting. Omitting it preserves the camera's existing policy. The full administrator camera list returns the stored override. The byte quota and protected-recording behavior apply across all cameras.
+
+Run `./watchtower camera-inspect ID` or use the administrator inspection route to read one pending, active or disabled camera. The `camera` object uses the fields from the full administrator camera list. A malformed, unknown or revoked ID returns HTTP 404. The response excludes credentials and is available only on the loopback administrator interface.
 
 GET `/v1/events` accepts optional `camera`, `kind`, `zone`, `since` and exclusive `before` filters. `kind` is the exact event identifier, such as `motion` or `camera_stale`. `zone` matches the exact observation zone, including a zone in an object observation. The station applies camera grants and filters before the 250-result limit and reports `has_more` when further matches exist. `recording_received_at` is the station receipt timestamp for the linked retained JPEG, or null when it is unavailable.
 

@@ -7,6 +7,7 @@
 - Added role-scoped API discovery for local and Relay clients.
 - Added exact recording and event inspection to the local API, CLI, and scoped Relay API.
 - Added pairing status and enrollment history to Command, the CLI, and the local administrator API.
+- Added administrator inspection of individual cameras by ID.
 - Added a responsive Evidence graph connecting camera capture, retained recordings, linked events, and prepared exports.
 - Added labeled motion evaluation for exposure, shadows, precipitation, vibration and repeated motion.
 - Added offline evidence bundles for manual and scheduled reports with optional selected recordings.

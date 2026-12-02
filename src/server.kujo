@@ -397,9 +397,17 @@ func status(db, req) {
         "recording_mode": row["mode"], "last_upload": last_upload})
 }
 
-func camera_rows(db) {
+func camera_rows(db, id) {
     let now := current_timestamp()
-    return db_query(db, "SELECT id,name,group_name,tags,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,retention_hours,segment_seconds,last_at,last_motion,health,width,height,outage,CASE WHEN manual_until>? THEN manual_until END AS manual_recording_until,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' ORDER BY group_name,name,id", [now, now - 4000])
+    return db_query(db, "SELECT id,name,group_name,tags,source,state,mode,masks,zones,exclusions,schedule_start,schedule_end,retention_hours,segment_seconds,last_at,last_motion,health,width,height,outage,CASE WHEN manual_until>? THEN manual_until END AS manual_recording_until,CASE WHEN state='active' AND last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM cameras WHERE state<>'revoked' AND (?='' OR id=?) ORDER BY group_name,name,id", [now, now - 4000,id,id])
+}
+
+func camera_inspect(db, req) {
+    let id := field(req["query"],"id","")
+    if !valid_id(id) { return problem(404,"camera_unavailable") }
+    let rows := camera_rows(db,id)
+    if len(rows) == 0 { return problem(404,"camera_unavailable") }
+    return json(200,{"camera":rows[0]})
 }
 
 func cameras(db, req, session) {
@@ -410,7 +418,7 @@ func cameras(db, req, session) {
             let rows := db_query(db, "SELECT c.id,c.name,c.group_name,c.source,c.state,c.mode,c.last_at,c.health,c.width,c.height,CASE WHEN c.state='active' AND c.last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness, CASE WHEN c.last_at>0 THEN max(0,?-c.last_at) END AS receipt_age_ms, CASE WHEN c.state='active' AND c.last_at>=? THEN (SELECT count(*) FROM frames WHERE camera_id=c.id AND received_at>? AND received_at<=?) END AS indexed_frames_5s, CASE WHEN c.last_motion>0 AND c.last_motion>=? THEN 1 ELSE 0 END AS recent_motion, f.recorded AS last_recorded FROM cameras c LEFT JOIN frames f ON f.id=c.last_frame WHERE c.state<>'revoked' ORDER BY c.group_name,c.name,c.id", [fresh_since, at, fresh_since, at-5000, at, fresh_since])
             return json(200, {"cameras": rows})
         }
-        return json(200, {"cameras": camera_rows(db)})
+        return json(200, {"cameras": camera_rows(db,"")})
     }
     let rows := db_query(db, "SELECT c.id,c.name,c.group_name,c.source,c.state,c.mode,c.last_at,c.width,c.height,'{}' AS health,CASE WHEN c.state='active' AND c.last_at>=? THEN 'fresh' ELSE 'unavailable' END AS freshness FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND c.state<>'revoked' ORDER BY c.group_name,c.name,c.id", [current_timestamp() - 4000, session["id"]])
     return json(200, {"cameras": rows})
@@ -2740,6 +2748,7 @@ let administrator_api := [
     ["GET", "/v1/pairing", pairing_status, "read"],
     ["POST", "/v1/pairing", ticket, "write"],
     ["POST", "/v1/cameras", configuration, "write"],
+    ["GET", "/v1/cameras/inspect", camera_inspect, "read"],
     ["GET", "/v1/camera-discovery", discovery_interfaces, "read"],
     ["POST", "/v1/camera-discovery", camera_discovery, "read"],
     ["GET", "/v1/camera-adapters", adapters_catalog, "read"],

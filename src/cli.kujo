@@ -233,6 +233,7 @@ let routes := {
     "pair": ["POST", "/v1/pairing"],
     "pair-status": ["GET", "/v1/pairing"],
     "cameras": ["GET", "/v1/cameras"],
+    "camera-inspect": ["GET", "/v1/cameras/inspect"],
     "adapter-capabilities": ["GET", "/v1/camera-adapters"],
     "zones": ["GET", "/v1/zones"],
     "camera": ["POST", "/v1/cameras"],
@@ -286,8 +287,9 @@ if action == "pair-status" {
         invalid("invalid_pairing_cursor")
     }
     if len(command)==2 { target += "?before=" + command[1] }
-} else if contains(["recording","event"],action) {
+} else if contains(["camera-inspect","recording","event"],action) {
     if len(command) != 2 || len(command[1]) != 22 || !regex_match(command[1],"^[A-Za-z0-9_-]+$") {
+        if action == "camera-inspect" { invalid("expected_camera_id") }
         invalid("expected_" + action + "_id")
     }
     target += "?id=" + command[1]
