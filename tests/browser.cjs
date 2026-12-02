@@ -419,11 +419,11 @@ async function historyPaginationFixture(page) {
     assert.equal(verification.status(), 200, 'The selected fixture recording must be readable');
     assert.equal((await verification.json()).verified, true, 'The selected fixture recording must match its stored digest');
     await page.getByText('SHA-256 verified', {exact: true}).waitFor();
-    await page.getByText('Capture provenance', {exact: true}).click();
+    await page.getByText('Capture provenance', {exact: true}).press('Enter');
     await page.getByText(/^Retained at capture · motion mode/).waitFor();
     await page.getByText(/^Near wall · Motion threshold 25/).waitFor();
     const exportHistory = page.locator('details').filter({has: page.getByText('Prepared exports', {exact: true})});
-    await exportHistory.locator('summary').click();
+    await exportHistory.locator('summary').press('Enter');
     await exportHistory.getByText(/^Normalized JPEG ·/).first().waitFor();
     await page.getByRole('button', {name: 'Zones', exact: true}).click();
     await page.getByRole('img', {name: 'Synthetic evaluation region diagram'}).waitFor();
