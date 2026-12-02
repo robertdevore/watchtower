@@ -1339,6 +1339,50 @@ func viewer_frame(db, id, session_id) {
     return one(db, "SELECT * FROM frames WHERE id=? AND recorded=1 AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked'))", [id, session_id, session_id])
 }
 
+func export_clip(db, req, session) {
+    let selection := read_json_limited(req,1024)
+    let first_id := field(selection,"first_frame","")
+    let last_id := field(selection,"last_frame","")
+    if !valid_id(first_id) || !valid_id(last_id) || first_id == last_id { return problem(400,"invalid_clip_selection") }
+    let viewer := session["id"]
+    let first := viewer_frame(db,first_id,viewer)
+    let last := viewer_frame(db,last_id,viewer)
+    if first == null || last == null || first["camera_id"] != last["camera_id"] { return problem(404,"clip_selection_unavailable") }
+    let camera := first["camera_id"]
+    let start := first["received_at"]
+    let end := last["received_at"]
+    if end <= start || end - start > 60000 { return problem(400,"invalid_clip_duration") }
+    if !media_online() { return problem(503,"media_volume_unavailable") }
+    let frames := db_query(db,"SELECT id,received_at,bytes,digest FROM frames WHERE camera_id=? AND recorded=1 AND received_at BETWEEN ? AND ? ORDER BY received_at,id LIMIT 251",[camera,start,end])
+    if len(frames)<2 || len(frames)>250 || frames[0]["id"] != first_id || frames[len(frames)-1]["id"] != last_id {
+        return problem(409,"clip_selection_changed_or_too_large")
+    }
+    mut previous := null
+    mut total := 0
+    for frame in frames {
+        let at := frame["received_at"]
+        if previous != null && (at <= previous || at - previous > 5000) { return problem(409,"clip_recording_gap") }
+        previous = at
+        total += frame["bytes"]
+    }
+    if total > 33554432 { return problem(413,"clip_source_too_large") }
+    let conversion := spawn_process(["build/watchtower-native","browser-clip",root],
+        {"stdin":to_json(frames),"timeout_ms":30000,"max_output_bytes":8388608,"inherit_env":true})
+    if !conversion.success || conversion.stdout_truncated {
+        let reason := trim(conversion.stderr)
+        if reason == "clip_render_busy" { return problem(429,reason) }
+        if reason == "clip_output_too_large" { return problem(413,reason) }
+        return problem(409,"clip_render_failed")
+    }
+    if viewer != "" && one(db,"SELECT 1 AS allowed FROM viewer_sessions s JOIN viewer_cameras v ON v.session_id=s.id JOIN cameras c ON c.id=v.camera_id WHERE s.id=? AND s.digest=? AND s.role='export' AND s.expires_at>? AND c.id=? AND c.state<>'revoked'",
+        [viewer,sha256(bearer(req)),current_timestamp(),camera]) == null { return problem(401,"session_required") }
+    let media := decode_base64(conversion.stdout)
+    let digest := sha256(media)
+    audit(db,camera,"clip_exported:" + digest + ":" + first_id + ":" + last_id)
+    return headers(set_headers(http_response(200,media),{"Content-Type":"video/mp4","Content-Disposition":"attachment; filename=watchtower-clip.mp4",
+        "X-Watchtower-Clip-SHA256":digest,"X-Watchtower-Clip-Frames":to_string(len(frames))}))
+}
+
 func evidence(db, req, session) {
     let id := field(req["query"], "id", "")
     if !valid_id(id) { return problem(400, "invalid_frame") }
@@ -2513,6 +2557,7 @@ server = server.route("GET", "/v1/session", viewer_route(current_session, ""))
 server = server.route("GET", "/v1/viewer-sessions", admin_route(list_sessions, false))
 server = server.route("POST", "/v1/viewer-sessions", admin_route(manage_sessions, true))
 server = server.route("GET", "/v1/export/frame", viewer_route(historical, "exports"))
+server = server.route("POST", "/v1/export/clip", viewer_route(export_clip, "exports"))
 server = server.route("POST", "/v1/pairing", admin_route(ticket, true))
 server = server.route("GET", "/v1/cameras", viewer_route(cameras, ""))
 server = server.route("POST", "/v1/cameras", admin_route(configuration, true))

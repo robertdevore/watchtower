@@ -87,6 +87,7 @@ func TestRelayRoutesUseOnlyScopedUpstream(t *testing.T) {
 		{"POST", "/v1/cameras", peer, authority, "", "{}", 404},
 		{"POST", "/v1/device/claim", peer, authority, "", "{}", 404},
 		{"GET", "/v1/export/frame?id=frame", peer, authority, "", "", 404},
+		{"POST", "/v1/export/clip", peer, authority, "", "{}", 404},
 	} {
 		r := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
 		r.Host = test.host

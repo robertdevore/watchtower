@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import base64
+import fcntl
 import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -893,6 +894,42 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/session", 401, key=key)
     review = viewer("Review operator", "review", [camera])
     export = viewer("Evidence operator", "export", [camera])
+    clip_path = "/v1/export/clip"
+    clip_selection = {"first_frame": recordings[-1]["id"], "last_frame": recordings[0]["id"]}
+    request(clip_path, 401, clip_selection)
+    request(clip_path, 403, clip_selection, review["token"])
+    request(clip_path, 404, clip_selection, admin, lan=True)
+    request(clip_path, 404, {**clip_selection, "last_frame": "z" * 22}, export["token"])
+    request(clip_path, 400, {"first_frame": clip_selection["last_frame"], "last_frame": clip_selection["first_frame"]}, admin)
+    with (root / "spool" / ".browser-clip.lock").open("a") as lock:
+        os.fchmod(lock.fileno(), 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert request(clip_path, 429, clip_selection, export["token"])["error"] == "clip_render_busy"
+    clip_headers = {}
+    web_clip = request(clip_path, 200, clip_selection, export["token"], response_headers=clip_headers)
+    clip_digest = hashlib.sha256(web_clip).hexdigest()
+    assert clip_headers["x-watchtower-clip-sha256"] == clip_digest
+    assert clip_headers["x-watchtower-clip-frames"] == str(len(recordings)) and web_clip[4:8] == b"ftyp"
+    assert clip_headers["content-disposition"] == "attachment; filename=watchtower-clip.mp4"
+    with sqlite3.connect(root / "state.sqlite") as database:
+        audit_action = f"clip_exported:{clip_digest}:{clip_selection['first_frame']}:{clip_selection['last_frame']}"
+        assert database.execute("SELECT camera_id FROM audit WHERE action=?", (audit_action,)).fetchone() == (camera,)
+        latest_id = clip_selection["last_frame"]
+        old_received = recordings[0]["received_at"]
+        database.execute("UPDATE frames SET received_at=? WHERE id=?", (old_received + 6000, latest_id))
+    try:
+        assert request(clip_path, 409, clip_selection, admin)["error"] == "clip_recording_gap"
+    finally:
+        with sqlite3.connect(root / "state.sqlite") as database:
+            database.execute("UPDATE frames SET received_at=? WHERE id=?", (old_received, latest_id))
+    source = root / "media" / (clip_selection["first_frame"] + ".jpg")
+    original_jpeg = source.read_bytes()
+    try:
+        source.write_bytes(b"x" + original_jpeg[1:])
+        assert request(clip_path, 409, clip_selection, export["token"])["error"] == "clip_render_failed"
+    finally:
+        source.write_bytes(original_jpeg)
+    assert not (root / "spool" / ".watchtower-browser-clip").exists()
     bookmarks_path = "/v1/recordings/bookmarks"
     request(bookmarks_path, 401, key=review["token"])
     request(bookmarks_path, 401, {"id": frame, "action": "save", "label": "Private"}, review["token"])
@@ -1219,6 +1256,8 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/analyst", 404, {"question": "What about last 24 hours?", "context": {"intent": "activity", "period": "today", "camera_id": adapter_id}}, review["token"])
     adapter_frames = request("/v1/recordings?camera=" + adapter_id, 200, key=admin)["frames"]
     assert len(adapter_frames) >= 3, adapter_frames
+    foreign_clip = {"first_frame": adapter_frames[1]["id"], "last_frame": adapter_frames[0]["id"]}
+    request(clip_path, 404, foreign_clip, export["token"])
     def refresh_relay_frame():
         sequence = request("/v1/device/status", 200, {}, key, lan=True)["sequence"]
         submit(sequence + 1, black)

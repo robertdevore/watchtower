@@ -43,7 +43,7 @@ function focusView() {
   (heading || workspace).focus();
 }
 
-async function requestResponse(path, data) {
+async function requestResponse(path, data, timeout = 5000) {
   const issued = credential;
   const headers = {'Authorization': 'Bearer ' + issued};
   if (data !== undefined) headers['Content-Type'] = data instanceof Blob ? data.type : 'application/json';
@@ -52,7 +52,7 @@ async function requestResponse(path, data) {
     method: data === undefined ? 'GET' : 'POST',
     body: data instanceof Blob || data === undefined ? data : JSON.stringify(data),
     cache: 'no-store',
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
     let code = 'request_failed';
@@ -540,6 +540,10 @@ async function recordings(id) {
   const bookmarkList = element('div', undefined, 'stack');
   const bookmarkEditor = element('div', undefined, 'row');
   const bookmarkLabel = bookmarks ? input(bookmarkEditor, 'Bookmark label') : null;
+  const clipControls = profile.exports ? element('div', undefined, 'row') : null;
+  let clipStart = null;
+  let clipEnd = null;
+  let resetClip = null;
   let bookmarkRequest = 0;
   let filters = '';
   function setDisplayedFrame(frame) {
@@ -610,6 +614,44 @@ async function recordings(id) {
         urls.delete(url);
       }, 30000);
     }));
+  if (clipControls) {
+    const status = element('output');
+    status.setAttribute('aria-label', 'Clip selection');
+    const download = action('Download MP4 clip', async () => {
+      if (!clipStart || !clipEnd) return;
+      const response = await requestResponse('export/clip', {first_frame: clipStart.id, last_frame: clipEnd.id}, 35000);
+      const blob = await response.blob();
+      if (current(id)) downloadReport(blob, 'watchtower-clip.mp4');
+    });
+    resetClip = () => {
+      clipStart = null;
+      clipEnd = null;
+      update();
+    };
+    const clear = action('Clear clip selection', resetClip);
+    const last = action('Set clip end', () => {
+      if (!clipStart || !displayedFrame) return;
+      clipEnd = displayedFrame;
+      update();
+    });
+    function update() {
+      const duration = clipEnd && clipEnd.received_at - clipStart.received_at;
+      download.hidden = !(duration > 0 && duration <= 60000);
+      clear.hidden = !clipStart;
+      last.disabled = !clipStart;
+      status.textContent = !clipStart ? 'Choose the first and last frame to export an MP4 derivative.'
+        : !clipEnd ? 'Clip starts at ' + localTime(clipStart.received_at)
+          : duration <= 0 || duration > 60000 ? 'Choose a later frame within 60 seconds.'
+            : 'Selected clip · ' + (duration / 1000).toFixed(3) + ' seconds';
+    }
+    clipControls.append(action('Set clip start', () => {
+      if (!displayedFrame) return;
+      clipStart = displayedFrame;
+      clipEnd = null;
+      update();
+    }), last, clear, download, status);
+    update();
+  }
   if (isAdministrator()) {
     protectionButton = action('Protect frame', async () => {
       const frame = displayedFrame;
@@ -650,6 +692,7 @@ async function recordings(id) {
     controls.append(protectionButton, deleteButton);
   }
   player.append(time, feed, controls, evidence);
+  if (clipControls) player.append(clipControls);
   if (bookmarks) player.append(bookmarkEditor);
   player.hidden = true;
   function recordingFilters() {
@@ -819,6 +862,7 @@ async function recordings(id) {
   eventPanel.addEventListener('toggle', () => loadEvents().catch(error => { if (current(id)) message(error.message); }));
   async function load(selection = null, preferredFrame = '') {
     stopPlayback();
+    resetClip?.();
     const serial = ++playbackRequest;
     clearImage(img);
     setDisplayedFrame(null);

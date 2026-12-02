@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
 const {readFile} = require('node:fs/promises');
 const {chromium} = require(process.env.WATCHTOWER_PLAYWRIGHT);
 
@@ -392,6 +393,22 @@ async function recordingDeletionFixture(page) {
     await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     await page.getByRole('button', {name: 'Verify evidence'}).click();
     await page.getByText(/^Verified · /).waitFor();
+    const frameImage = page.getByRole('img', {name: 'Historical recording'});
+    const initialImage = await frameImage.getAttribute('src');
+    await page.getByRole('button', {name: 'Set clip start'}).click();
+    await page.getByLabel('Recorded frame').press('ArrowRight');
+    await page.waitForFunction(previous => document.querySelector('img[alt="Historical recording"]').src !== previous, initialImage);
+    await page.getByRole('button', {name: 'Set clip end'}).click();
+    const clipResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/export/clip');
+    const clipDownload = page.waitForEvent('download');
+    await page.getByRole('button', {name: 'Download MP4 clip'}).click();
+    const clip = await clipResponse;
+    assert.equal(clip.status(), 200);
+    const file = await clipDownload;
+    assert.equal(file.suggestedFilename(), 'watchtower-clip.mp4');
+    const bytes = await readFile(await file.path());
+    assert.equal(bytes.subarray(4, 8).toString(), 'ftyp');
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), clip.headers()['x-watchtower-clip-sha256']);
     await page.getByRole('img', {name: /retained frame marks by station receipt time/}).waitFor();
     const zoomRequest = () => page.waitForResponse(response => {
       const url = new URL(response.url());
@@ -591,6 +608,7 @@ async function recordingDeletionFixture(page) {
     await page.getByRole('heading', {name: /^Historical ·/}).waitFor();
     assert.equal(await page.getByRole('button', {name: 'Verify evidence'}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Download frame'}).count(), 0);
+    assert.equal(await page.getByRole('button', {name: 'Set clip start'}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Delete displayed frame'}).count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Save bookmark'}).count(), 0);
     await page.getByRole('button', {name: 'Events', exact: true}).click();

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -27,7 +29,64 @@ var frameID = regexp.MustCompile(`^[a-zA-Z0-9_-]{22}$`)
 
 const ffmpegSandboxFailure = 125
 
+const browserClipLimit = 6 << 20
+
+func browserClip(root string) error {
+	spool := filepath.Join(root, "spool")
+	if err := privateDirectory(spool); err != nil {
+		return err
+	}
+	fd, err := syscall.Open(filepath.Join(spool, ".browser-clip.lock"),
+		syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
+	}
+	lock := os.NewFile(uintptr(fd), "browser clip lock")
+	defer lock.Close()
+	info, err := lock.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return errors.New("unsafe browser clip lock")
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return errors.New("clip_render_busy")
+		}
+		return err
+	}
+
+	// The lock makes it safe to remove scratch space left by an interrupted render.
+	work := filepath.Join(spool, ".watchtower-browser-clip")
+	if err := os.RemoveAll(work); err != nil {
+		return err
+	}
+	if err := os.Mkdir(work, 0700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	destination := filepath.Join(work, "clip.mp4")
+	if err := renderClip(filepath.Join(root, "media"), destination, 25*time.Second); err != nil {
+		return err
+	}
+	info, err = os.Stat(destination)
+	if err != nil {
+		return err
+	}
+	if info.Size() <= 0 || info.Size() > browserClipLimit {
+		return errors.New("clip_output_too_large")
+	}
+	data, err := os.ReadFile(destination)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(os.Stdout, base64.StdEncoding.EncodeToString(data))
+	return err
+}
+
 func clip(root, destination string) error {
+	return renderClip(root, destination, 90*time.Second)
+}
+
+func renderClip(root, destination string, timeout time.Duration) error {
 	sandbox := os.Getenv("WATCHTOWER_CLIP_SANDBOX")
 	if sandbox != "" && sandbox != "required" {
 		return errors.New("WATCHTOWER_CLIP_SANDBOX must be unset or required")
@@ -74,7 +133,7 @@ func clip(root, destination string) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	process := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
 		"-safe", "1", "-f", "concat", "-protocol_whitelist", "file,pipe", "-i", "frames.txt",

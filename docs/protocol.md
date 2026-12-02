@@ -61,7 +61,9 @@ An administrator creates a grant with `POST /v1/viewer-sessions`:
 {"action":"create","label":"Workshop review","role":"review","hours":8,"cameras":["<camera-id>"]}
 ```
 
-Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET /v1/recordings/frame`, `GET /v1/events`, and `POST /v1/analyst`. Export adds `GET /v1/evidence` and `GET /v1/export/frame?id=ID`. Registry and list responses are scoped to assigned cameras. Direct lookups outside the scope return 404. Missing, expired, replaced, or revoked tokens return 401. Valid viewer tokens with insufficient role for a scoped route return 403. Management routes require administrator credentials.
+Roles are `live`, `review`, and `export`. Review adds `GET /v1/recordings`, `GET /v1/recordings/frame`, `GET /v1/events`, and `POST /v1/analyst`. Export adds `GET /v1/evidence`, `GET /v1/export/frame?id=ID`, and `POST /v1/export/clip`. Registry and list responses are scoped to assigned cameras. Direct lookups outside the scope return 404. Missing, expired, replaced, or revoked tokens return 401. Valid viewer tokens with insufficient role for a scoped route return 403. Management routes require administrator credentials.
+
+POST `{"first_frame":"ID","last_frame":"ID"}` to `/v1/export/clip` with a local administrator or scoped export credential. Both endpoints must be retained recordings from the same camera in ascending station receipt order. The range includes both endpoints, spans at most 60 seconds, and accepts 2–250 checksum-verified JPEGs totaling at most 32 MiB. Gaps over five seconds reject the export. The station renders one browser clip at a time and returns 429 while busy. A successful response is a private `video/mp4` attachment of up to 6 MiB with `X-Watchtower-Clip-SHA256` and `X-Watchtower-Clip-Frames`. Station audit history records the derivative checksum and both source frame IDs. The Relay and device gateway leave this route unavailable.
 
 Successful live and historical JPEG responses include `X-Watchtower-Frame` with the identifier of the returned frame. This identifies the frame even when successive JPEGs contain identical bytes.
 
