@@ -343,7 +343,16 @@ async function recordingDeletionFixture(page) {
     await page.getByRole('heading', {name: 'Intelligence', exact: true}).waitFor();
     await page.getByRole('button', {name: 'Evidence', exact: true}).click();
     await page.getByRole('heading', {name: 'Evidence lineage'}).waitFor();
+    const evidenceFrame = process.env.WATCHTOWER_EVIDENCE_FRAME;
+    if (evidenceFrame) await page.getByLabel('Retained evidence').selectOption(evidenceFrame);
+    const evidenceResponse = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/v1/evidence' && (!evidenceFrame || url.searchParams.get('id') === evidenceFrame);
+    });
     await page.getByRole('button', {name: 'Verify selected evidence'}).click();
+    const verification = await evidenceResponse;
+    assert.equal(verification.status(), 200, 'The selected fixture recording must be readable');
+    assert.equal((await verification.json()).verified, true, 'The selected fixture recording must match its stored digest');
     await page.getByText('SHA-256 verified', {exact: true}).waitFor();
     await page.getByRole('button', {name: 'Zones', exact: true}).click();
     await page.getByRole('img', {name: 'Synthetic evaluation region diagram'}).waitFor();
