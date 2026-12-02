@@ -164,7 +164,9 @@ The local ARM64 bundles were built from `8ce7b38b47e8` with Go 1.27.4. The macOS
 
 Run `env KUJO_MODULE_PATH=. kujo run tests/motion_scenarios.kujo` to reproduce the fixture results. The suite calls the same 16 × 12 luminance comparison, zone filters and temporal reducer used during capture. It checks stationary scenes, low sensor noise, uniform exposure changes, clear localized motion and exclusions. A separate sequence checks minimum event duration and cooldown during two bursts of motion.
 
-With the default luminance threshold of 25 and minimum changed area of 8%, the detector identified one of two labeled motion cases and rejected seven of ten cases labeled as having no target motion. The low-contrast moving patch was missed. A localized shadow, dense simulated precipitation and a one-cell global camera shift triggered motion. These counts describe the constructed luminance patterns. Field detection accuracy remains unmeasured. [Deterministic JSON receipt](benchmarks/synthetic-motion-scenarios.json)
+At `0504707`, with the default luminance threshold of 25 and minimum changed area of 8%, the detector identified one of two labeled motion cases and rejected seven of ten cases labeled as having no target motion. The low-contrast moving patch was missed. A localized shadow, dense simulated precipitation and a one-cell global camera shift triggered motion. These counts describe the constructed luminance patterns. Field detection accuracy remains unmeasured. [Deterministic JSON receipt](benchmarks/synthetic-motion-scenarios.json)
+
+Strict Spec validation passed. Eval `eval-715edc58-5f83-4080-a2bf-2e19a11a2a86` passed all seventeen checks. Eight Eval artifact checksums verified, and the captured challenge results match the checked-in receipt.
 
 ## Measurements
 
