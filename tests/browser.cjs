@@ -321,6 +321,14 @@ async function recordingDeletionFixture(page) {
   let frames = [removableFrame, protectedFrame];
   let bookmark = null;
   const deletions = [];
+  await page.addInitScript(() => {
+    window.fixtureConfirmation = false;
+    window.fixturePrompts = [];
+    window.confirm = message => {
+      window.fixturePrompts.push(message);
+      return window.fixtureConfirmation;
+    };
+  });
   await page.route(/\/v1\/recordings(?:\?|$)/, route => route.fulfill({json: {frames}}));
   await page.route(/\/v1\/recordings\/frame\?id=/, route => route.fulfill({
     contentType: 'image/png',
@@ -361,10 +369,10 @@ async function recordingDeletionFixture(page) {
   assert.equal(params.get('before'), '2001');
   assert.equal(params.get('camera'), removableFrame.camera_id);
   await remove.waitFor();
-  page.once('dialog', dialog => dialog.dismiss());
   await remove.click();
   assert.deepEqual(deletions, []);
-  page.once('dialog', dialog => dialog.accept());
+  assert.match((await page.evaluate(() => window.fixturePrompts))[0], /^Permanently delete the displayed recording from /);
+  await page.evaluate(() => { window.fixtureConfirmation = true; });
   await remove.click();
   await page.getByText('Recording removed from playback. File removal is queued.', {exact: true}).waitFor();
   assert.deepEqual(deletions, [{id: removableFrame.id, confirm: true}]);
@@ -372,9 +380,12 @@ async function recordingDeletionFixture(page) {
   assert.equal(await remove.count(), 0);
   await page.getByText('Recording unavailable.', {exact: true}).waitFor();
   assert.equal(await open.count(), 0);
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', {name: 'Remove bookmark'}).click();
   await page.getByText('No bookmarks in this range.').waitFor();
+  const prompts = await page.evaluate(() => window.fixturePrompts);
+  assert.equal(prompts.length, 3);
+  assert.equal(prompts[1], prompts[0]);
+  assert.equal(prompts[2], 'Remove the bookmark “Fixture bookmark”?');
 }
 
 async function historyPaginationFixture(page) {
