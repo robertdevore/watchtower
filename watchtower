@@ -62,6 +62,7 @@ Watchtower commands
   cameras | camera JSON    List or configure cameras
   zones CAMERA_ID          Read current zone schedule and sample diagnostics
   recordings | events     Read recent recordings or events
+  recording ID | event ID  Inspect one retained recording or observation
   segments CAMERA [FROM TO]  List recording segments and their UTC timestamps
   delete-recording ID --confirm  Delete one unprotected recorded frame
   acknowledge JSON         Acknowledge an event

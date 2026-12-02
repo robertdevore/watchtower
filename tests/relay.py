@@ -87,6 +87,7 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         live_operations = {("GET", path) for path in ("/v1/session", "/v1/capabilities", "/v1/cameras", "/v1/live")}
         review_operations = live_operations | {
             ("GET", "/v1/recordings"), ("GET", "/v1/recordings/frame"), ("GET", "/v1/events"), ("POST", "/v1/analyst"),
+            ("GET", "/v1/recordings/inspect"), ("GET", "/v1/events/inspect"),
         }
         for advertised, allowed in ((live_caps, live_operations), (review_caps, review_operations)):
             assert advertised["transport"] == "relay" and advertised["event_stream"] is None
@@ -105,6 +106,15 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         assert relayed("/v1/recordings?group=segments&camera=" + other_camera, 200, review["token"])["segments"] == []
         filtered = relayed("/v1/events?kind=motion&zone=Near%20wall&camera=" + camera, 200, review["token"])["events"]
         assert any(row["frame_id"] == frame and row["recording_received_at"] is not None for row in filtered)
+        linked = next(row for row in filtered if row["frame_id"] == frame)
+        event_path = "/v1/events/inspect?id=" + linked["id"]
+        frame_path = "/v1/recordings/inspect?id="
+        assert relayed(event_path, 200, review["token"]) == {"event": linked}
+        assert relayed(frame_path + frame, 200, review["token"])["recording"]["digest"] == hashlib.sha256(footage).hexdigest()
+        relayed(event_path, 403, live["token"])
+        relayed(frame_path + frame, 403, live["token"])
+        relayed(frame_path + other_frame, 404, review["token"])
+        relayed("/v1/events/inspect?id=" + "z" * 22, 404, review["token"])
         assert relayed("/v1/events?kind=motion&camera=" + other_camera, 200, review["token"])["events"] == []
         relayed("/v1/recordings?group=segments&camera=" + camera, 403, live["token"])
         relayed("/v1/recordings/delete", 404, review["token"], {"id": frame, "confirm": True})
@@ -133,6 +143,7 @@ def verify_relay(cwd, directory, env, local_request, viewer, *, admin, device, c
         assert relayed("/v1/session", 200, rotated["token"])["recordings"]
         local_request("/v1/viewer-sessions", 200, {"action": "revoke", "id": review["id"]}, admin)
         relayed("/v1/session", 401, rotated["token"])
+        relayed(event_path, 401, rotated["token"])
     finally:
         if relay.poll() is None:
             relay.terminate()

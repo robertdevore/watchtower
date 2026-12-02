@@ -1184,11 +1184,36 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/session", 401, key=key)
     review = viewer("Review operator", "review", [camera])
     export = viewer("Evidence operator", "export", [camera])
+    recording_inspect = "/v1/recordings/inspect?id="
+    event_inspect = "/v1/events/inspect?id="
+    event_id = events[0]["id"]
+    for path, selected in ((recording_inspect, frame), (event_inspect, event_id)):
+        request(path + selected, 401)
+        request(path + selected, 401, key=key)
+        request(path + selected, 403, key=live["token"])
+        request(path + selected, 404, key=admin, lan=True)
+        missing = request(path + "z" * 22, 404, key=review["token"])
+        assert request(path + "invalid", 404, key=review["token"]) == missing
+    info = request(recording_inspect + frame, 200, key=admin)
+    assert info["recording"]["protected"] == 1 and info["recording"]["digest"] == hashlib.sha256(stored).hexdigest()
+    assert request(recording_inspect + frame, 200, key=review["token"]) == info
+    assert json.loads(request(recording_inspect + redacted["id"], 200, key=admin)["recording"]["masks"]) == [[0, 0, 1000, 1000]]
+    assert request(recording_inspect + redacted["id"], 200, key=export["token"])["recording"]["masks"] == "[]"
+    observation = request(event_inspect + event_id, 200, key=admin)
+    assert observation["event"]["frame_id"] == frame and observation["event"]["footage_available"] == 1
+    assert request(event_inspect + event_id, 200, key=review["token"]) == observation
+    for name, selected, expected in (("recording", frame, info), ("event", event_id, observation)):
+        assert json.loads(command("./watchtower", name, selected, env=env, capture_output=True, text=True).stdout) == expected
+        for arguments in ((), ("invalid",), (selected, "extra")):
+            failed = subprocess.run(["./watchtower", name, *arguments], cwd=ROOT, env=env, capture_output=True, text=True)
+            assert failed.returncode == 2 and json.loads(failed.stdout) == {"error": f"expected_{name}_id"}
+        missing = subprocess.run(["./watchtower", name, "z" * 22], cwd=ROOT, env=env, capture_output=True, text=True)
+        assert missing.returncode == 1 and "unavailable" in json.loads(missing.stdout)["error"]
     request("/v1/capabilities", 401, key=key)
     live_operations = {("GET", path) for path in ("/v1/session", "/v1/capabilities", "/v1/cameras", "/v1/live")}
     review_operations = live_operations | {
         ("GET", "/v1/recordings"), ("GET", "/v1/recordings/frame"), ("GET", "/v1/events"),
-        ("GET", "/v1/events/feed"), ("POST", "/v1/analyst"),
+        ("GET", "/v1/recordings/inspect"), ("GET", "/v1/events/inspect"), ("GET", "/v1/events/feed"), ("POST", "/v1/analyst"),
     }
     export_operations = review_operations | {("GET", "/v1/export/frame"), ("POST", "/v1/export/clip"), ("GET", "/v1/evidence")}
     for role, credential, expected in (("live", live, live_operations), ("review", review, review_operations),
@@ -1589,6 +1614,7 @@ def run(service, root, core, gateway, env, black, motion):
     request("/v1/analyst", 404, {"question": "What about last 24 hours?", "context": {"intent": "activity", "period": "today", "camera_id": adapter_id}}, review["token"])
     adapter_frames = request("/v1/recordings?camera=" + adapter_id, 200, key=admin)["frames"]
     assert len(adapter_frames) >= 3, adapter_frames
+    request(recording_inspect + adapter_frames[0]["id"], 404, key=review["token"])
     foreign_clip = {"first_frame": adapter_frames[1]["id"], "last_frame": adapter_frames[0]["id"]}
     request(clip_path, 404, foreign_clip, export["token"])
     def refresh_relay_frame():
@@ -1680,6 +1706,8 @@ def run(service, root, core, gateway, env, black, motion):
     print("Configured segment boundaries stayed stable and exact archival selection exported")
 
     request("/v1/cameras", 200, {"id": camera, "action": "revoke"}, admin)
+    request(recording_inspect + frame, 404, key=review["token"])
+    request(event_inspect + event_id, 404, key=review["token"])
     request("/v1/device/status", 401, {}, key, True)
     unavailable = request("/v1/event-correlations?property=" + correlation_property, 200, key=admin)
     assert all(group["state"] == "mapping_unavailable" and group["pairs"] == [] for group in unavailable["groups"])

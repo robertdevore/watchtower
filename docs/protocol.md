@@ -13,11 +13,13 @@ Management requests carry the installation's administrator bearer credential and
 | Camera list and configuration | GET and POST `/v1/cameras` |
 | Current JPEG | GET `/v1/live?camera=ID` |
 | Recording metadata | GET `/v1/recordings?camera=ID&since=MS&before=MS` |
+| One retained recording's metadata | GET `/v1/recordings/inspect?id=ID` |
 | Exact normalized JPEG | GET `/v1/recordings/frame?id=ID` |
 | Confirmed removal of a retained frame | POST `/v1/recordings/delete` |
 | Private Timeline bookmarks | GET and POST `/v1/recordings/bookmarks` |
 | Private Timeline alert and finding history | GET `/v1/recordings/context` |
 | Observations and alert acknowledgement | GET `/v1/events?since=MS&before=MS`, POST `/v1/events/ack` |
+| One observation | GET `/v1/events/inspect?id=ID` |
 | Frame verification and protection | GET `/v1/evidence?id=ID`, POST `/v1/evidence` |
 | Properties | GET and POST `/v1/properties` |
 | Activity briefing | GET `/v1/intelligence?since=MS` |
@@ -36,6 +38,8 @@ Times are Unix epoch milliseconds. `since` is inclusive and `before` exclusive. 
 For camera configuration, `retention_hours` accepts an integer from 1 to 8,760, or `null` to inherit the station setting. Omitting it preserves the camera's existing policy. The full administrator camera list returns the stored override. The byte quota and protected-recording behavior apply across all cameras.
 
 GET `/v1/events` accepts optional `camera`, `kind`, `zone`, `since` and exclusive `before` filters. `kind` is the exact event identifier, such as `motion` or `camera_stale`. `zone` matches the exact observation zone, including a zone in an object observation. The station applies camera grants and filters before the 250-result limit and reports `has_more` when further matches exist. `recording_received_at` is the station receipt timestamp for the linked retained JPEG, or null when it is unavailable.
+
+Use the inspect routes to retrieve a known recording or event ID without paging. They return a single `recording` or `event` object with the same fields as its list entry. The local administrator and camera-scoped review and export viewers can inspect records within their grants, including through Relay for viewers. An invalid, missing or out-of-scope ID returns HTTP 404. A viewer receives the same mask and retention redaction as in the lists. Recording metadata comes from the index. Use the JPEG or evidence verification route to check the stored bytes. The local CLI forms are `./watchtower recording ID` and `./watchtower event ID`.
 
 Administrator-only `GET /v1/recordings/context` accepts optional `camera`, exact `zone`, `since` and exclusive `before`. Alerts are placed by `opened_at` and include their current state and most recently linked retained recording. Findings contain a saved baseline comparison for an overlapping UTC hour or a provisional current-hour comparison when the range includes the evaluation time. The station retains closed comparisons for its existing 31-day window. Each list has a 50-result limit with its own `has_more` flag. A recording citation provides both its ID and station receipt timestamp, or nulls when no footage is retained.
 

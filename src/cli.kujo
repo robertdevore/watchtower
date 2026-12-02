@@ -236,8 +236,10 @@ let routes := {
     "zones": ["GET", "/v1/zones"],
     "camera": ["POST", "/v1/cameras"],
     "recordings": ["GET", "/v1/recordings"],
+    "recording": ["GET", "/v1/recordings/inspect"],
     "delete-recording": ["POST", "/v1/recordings/delete"],
     "events": ["GET", "/v1/events"],
+    "event": ["GET", "/v1/events/inspect"],
     "alerts": ["GET", "/v1/alerts"],
     "alert": ["POST", "/v1/alerts"],
     "alert-rules": ["GET", "/v1/alert-rules"],
@@ -278,7 +280,12 @@ if has_key(routes, action) == 0 {
 let route := routes[action]
 mut target := route[1]
 mut body := "{}"
-if action == "delete-recording" {
+if contains(["recording","event"],action) {
+    if len(command) != 2 || len(command[1]) != 22 || !regex_match(command[1],"^[A-Za-z0-9_-]+$") {
+        invalid("expected_" + action + "_id")
+    }
+    target += "?id=" + command[1]
+} else if action == "delete-recording" {
     if len(command) != 3 || command[2] != "--confirm" { invalid("recording_delete_confirmation_required") }
     body = to_json({"id":command[1],"confirm":true})
 } else if len(command) > 1 {

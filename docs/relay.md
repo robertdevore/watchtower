@@ -15,6 +15,8 @@ On the private network, the viewer opens `https://station.example.internal:8782`
 
 Relay checks the socket peer against the configured CIDR and checks the requested host. Viewer authentication, camera grants and revocation are enforced by the station on each request. Live grants allow masked live frames. Review and export grants allow review and linked retained playback on Relay. Protected evidence verification, dedicated export, station administration, and camera enrollment are available through their original local surfaces. A revoked or rotated viewer token loses future Relay access. Previously viewed media remains with the viewer.
 
+A review or export viewer can inspect a known recording or event ID with the same camera scope as the listing routes. Discover the available paths with the viewer credential. [Local API](protocol.md)
+
 ## Transport options
 
 Relay has no hosted service fee. The operator supplies the transport and certificates. Network operators can observe connection endpoints, timing, and transfer volumes.

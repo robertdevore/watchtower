@@ -1209,6 +1209,29 @@ func history_page(rows, key, timestamp, limit) {
     return result
 }
 
+let recording_metadata := "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames"
+let viewer_recording_scope := " AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked'))"
+let event_metadata := "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available,CASE WHEN f.recorded=1 THEN f.received_at END AS recording_received_at,CASE WHEN ?='' THEN r.hours END AS retention_hours FROM events e LEFT JOIN frames f ON e.frame_id=f.id AND e.camera_id=f.camera_id LEFT JOIN event_recording_retention r ON r.event_id=e.id"
+let viewer_event_scope := " AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=e.camera_id AND c.state<>'revoked'))"
+
+func recording_inspect(db, req, session) {
+    let id := field(req["query"],"id","")
+    if !valid_id(id) { return problem(404,"recording_unavailable") }
+    let viewer := session["id"]
+    let row := one(db,recording_metadata + " WHERE recorded=1 AND id=?" + viewer_recording_scope,[viewer,id,viewer,viewer])
+    if row == null { return problem(404,"recording_unavailable") }
+    return json(200,{"recording":row})
+}
+
+func event_inspect(db, req, session) {
+    let id := field(req["query"],"id","")
+    if !valid_id(id) { return problem(404,"event_unavailable") }
+    let viewer := session["id"]
+    let row := one(db,event_metadata + " WHERE e.id=?" + viewer_event_scope,[viewer,id,viewer,viewer])
+    if row == null { return problem(404,"event_unavailable") }
+    return json(200,{"event":row})
+}
+
 func segmented_recordings(db, req, session, catalogue) {
     let query := req["query"]
     let camera := field(query,"camera","")
@@ -1233,7 +1256,7 @@ func segmented_recordings(db, req, session, catalogue) {
     let start := int_query(query,"segment_start",-1)
     let seconds := int_query(query,"segment_seconds",0)
     if start < 0 || !bounded_int(seconds,5,30) { return problem(400,"invalid_recording_segment") }
-    let rows := db_query(db, "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames INDEXED BY recording_segments WHERE recorded=1 AND camera_id=? AND " + segment_key + "=? AND segment_seconds=? AND received_at>=? AND received_at<? ORDER BY received_at DESC,id LIMIT 251", [viewer,camera,start,seconds,int_query(query,"since",0),page(req)])
+    let rows := db_query(db, recording_metadata + " INDEXED BY recording_segments WHERE recorded=1 AND camera_id=? AND " + segment_key + "=? AND segment_seconds=? AND received_at>=? AND received_at<? ORDER BY received_at DESC,id LIMIT 251", [viewer,camera,start,seconds,int_query(query,"since",0),page(req)])
     return json(200,{"frames":rows,"limit":limit})
 }
 
@@ -1250,7 +1273,7 @@ func recordings(db, req, session) {
     if cursor == null { return problem(400,"invalid_history_cursor") }
     let upper := page(req)
     let before := min(upper,field(cursor,"time",upper) + 1)
-    mut sql := "SELECT id,camera_id,received_at,captured_at,digest,bytes,protected,CASE WHEN ?='' THEN masks ELSE '[]' END AS masks FROM frames WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked'))"
+    mut sql := recording_metadata + " WHERE recorded=1 AND (?='' OR camera_id=?) AND received_at<? AND received_at>=?" + viewer_recording_scope
     let viewer := session["id"]
     mut parameters := [viewer,camera,camera,before,int_query(query,"since",0),viewer,viewer]
     if has_key(cursor,"time") != 0 {
@@ -1282,7 +1305,7 @@ func event_list(db, req, session) {
     let upper := page(req)
     let before := min(upper,field(cursor,"time",upper) + 1)
     let viewer := session["id"]
-    mut sql := "SELECT e.id,e.camera_id,e.time,e.frame_id,e.kind,e.detail,e.acknowledged,coalesce(f.recorded,0) AS footage_available,CASE WHEN f.recorded=1 THEN f.received_at END AS recording_received_at,CASE WHEN ?='' THEN r.hours END AS retention_hours FROM events e LEFT JOIN frames f ON e.frame_id=f.id AND e.camera_id=f.camera_id LEFT JOIN event_recording_retention r ON r.event_id=e.id WHERE e.time<? AND e.time>=? AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=e.camera_id AND c.state<>'revoked'))"
+    mut sql := event_metadata + " WHERE e.time<? AND e.time>=?" + viewer_event_scope
     mut parameters := [viewer,before,int_query(query,"since",0),viewer,viewer]
     if camera != "" {
         sql += " AND e.camera_id=?"
@@ -1431,7 +1454,7 @@ func acknowledge(db, req) {
 }
 
 func viewer_frame(db, id, session_id) {
-    return one(db, "SELECT * FROM frames WHERE id=? AND recorded=1 AND (?='' OR EXISTS(SELECT 1 FROM viewer_cameras v JOIN cameras c ON c.id=v.camera_id WHERE v.session_id=? AND v.camera_id=frames.camera_id AND c.state<>'revoked'))", [id, session_id, session_id])
+    return one(db, "SELECT * FROM frames WHERE id=? AND recorded=1" + viewer_recording_scope, [id, session_id, session_id])
 }
 
 func export_clip(db, req, session) {
@@ -2677,9 +2700,11 @@ let viewer_api := [
     ["GET", "/v1/cameras", cameras, "", true],
     ["GET", "/v1/live", live, "", true],
     ["GET", "/v1/recordings", recordings, "recordings", true],
+    ["GET", "/v1/recordings/inspect", recording_inspect, "recordings", true],
     ["GET", "/v1/recordings/frame", historical, "recordings", true],
     ["POST", "/v1/analyst", ask_analyst, "recordings", true],
     ["GET", "/v1/events", event_list, "recordings", true],
+    ["GET", "/v1/events/inspect", event_inspect, "recordings", true],
     ["GET", "/v1/events/feed", event_feed, "recordings", false],
     ["GET", "/v1/evidence", evidence, "exports", false]
 ]
