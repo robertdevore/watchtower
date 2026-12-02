@@ -9,7 +9,7 @@ import (
 )
 
 func TestGatewayHealthLifetimeAndCounters(t *testing.T) {
-	directory, err := os.MkdirTemp("/tmp", "watchtower-health-")
+	directory, err := os.MkdirTemp("", "wt-health-")
 	if err != nil {
 		t.Fatal(err)
 	}
