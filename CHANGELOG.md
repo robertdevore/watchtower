@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-preview.1
+
+The first tagged source preview includes a 43-second demo of Live view, motion events, Timeline verification, alerts, and property coverage.
+
+- Added a clickable demo and local setup guide to the README.
+- Verified the walkthrough with generated camera scenes in Chromium.
+- Physical Android testing, the MDOT reuse audit, and field acceptance remain open.
+
 ## 0.1.0 development build
 
 - Added a Kujo control plane and native Android Camera2 app with separate TLS ingress, single-use enrollment, administrator approval and device revocation.

@@ -112,7 +112,7 @@ Watchtower commands
   version                  Print the version
 HELP
         ;;
-    version) echo 'Watchtower 0.1.0-dev' ;;
+    version) echo 'Watchtower 0.1.0-preview.1' ;;
     dashboard) printf 'http://127.0.0.1:%s/\n' "$WATCHTOWER_PORT" ;;
     preflight) exec scripts/preflight "$@" ;;
     report-pack) exec scripts/report-pack "$@" ;;
