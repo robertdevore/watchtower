@@ -6,6 +6,8 @@
 
 Watchtower is a camera station that runs on your computer. Watch and record feeds from cameras you control, review motion events, and verify stored frames. Open Command in a local browser. A separate Android app can send footage to the station.
 
+The current release is a source preview. The station runs locally, and the demo needs no camera hardware. The Android app is available as source. [Release status](docs/verification.md)
+
 ## Watch the demo
 
 This 43-second walkthrough shows live camera views, a motion event, Timeline verification, an alert, and a property map. The driveway and workshop scenes use generated images. Watchtower processed and recorded them during the demo.
@@ -16,9 +18,11 @@ https://github.com/user-attachments/assets/62bf4bd8-80c1-4e57-966d-1f4be5dda57f
 
 ## Run locally
 
-Install Kujo 1.10.0, Go 1.23 or newer, Bash, and OpenSSL. The core source install passed on Intel macOS and Ubuntu 24.04 x86-64. Install FFmpeg to run the demo, use file, RTSP, or webcam adapters, or export H.264 clips. Run `./watchtower preflight media` to check the optional encoders.
+Install [Kujo 1.10.0](https://github.com/kujolang/kujo/releases/tag/v1.10.0), Go 1.23 or newer, Bash, and OpenSSL. The core source install passed on Intel macOS and Ubuntu 24.04 x86-64. Install FFmpeg to run the demo, use file, RTSP, or webcam adapters, or export H.264 clips. Run `./watchtower preflight media` to check the optional encoders.
 
 ```sh
+git clone --branch v0.1.0-preview.1 https://github.com/robertdevore/watchtower.git
+cd watchtower
 ./watchtower preflight station
 scripts/build-native
 ./watchtower init
