@@ -4,7 +4,7 @@
 
 1. Run `scripts/demo` from the checkout. Open the printed Command URL and use the token file from the temporary demo directory to sign in.
 2. Open **Live view** and select the **Synthetic fixture** group. Show both labeled camera feeds and their freshness. The pattern changes every few seconds.
-3. Open **Events** and choose an observed motion event. Review its recorded frame in **Timeline** and use **Verify evidence** to check the original stored bytes. Open **Alerts** to show the local motion notices.
+3. Open **Events** and select **Show frame** on a motion event. Note its time. In **Timeline**, expand **Timeline events**, find the matching motion event and select **Open event recording**. Use **Verify evidence** to check the stored frame. Choose **Return to recording results** to scrub the wider recording history. Open **Alerts** to show the local motion notices.
 4. Open **Properties** and select **Synthetic workshop**. Show both camera placements and their estimated coverage.
 5. For deterministic object-event and baseline evidence, run `python3 tests/perimeter_inference.py` and `KUJO_MODULE_PATH=. kujo run tests/intelligence.kujo`. Keep the object and baseline examples labeled as fixtures.
 6. Stop the demo with Ctrl+C. The generated footage and local state stay in its private demo directory.
