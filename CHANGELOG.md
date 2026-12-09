@@ -1,14 +1,8 @@
 # Changelog
 
-## 0.1.0-preview.1
+## 0.1.0
 
-The first tagged source preview includes a 43-second demo of Live view, motion events, Timeline verification, alerts, and property coverage.
-
-- Added a clickable demo and local setup guide to the README.
-- Verified the walkthrough with generated camera scenes in Chromium.
-- Physical Android testing, the MDOT reuse audit, and field acceptance remain open.
-
-## 0.1.0 development build
+The first public release includes the station and Android app source. The README plays a 43-second demo of live cameras, motion events, Timeline verification, alerts, and property coverage. Physical Android testing, the MDOT reuse audit, and field acceptance remain open.
 
 - Added a Kujo control plane and native Android Camera2 app with separate TLS ingress, single-use enrollment, administrator approval and device revocation.
 - Added live views, timestamped frame storage, motion zones, privacy masks, recording rules, historical playback, evidence verification and export.
