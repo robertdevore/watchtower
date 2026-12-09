@@ -10,11 +10,11 @@ Watchtower 0.1.0 is available as a source release. The station runs locally, and
 
 ## Watch the demo
 
-Press play below to watch the 43-second walkthrough. It shows live camera views, a motion event, Timeline verification, an alert, and a property map. The driveway and workshop scenes use generated images. Watchtower processed and recorded them during the demo.
+Press play below to watch the 35-second walkthrough. It shows live camera views, a motion event, Timeline verification, an alert, and a property map. The driveway and workshop scenes use generated images. Watchtower processed and recorded them during the demo.
 
-https://github.com/user-attachments/assets/62bf4bd8-80c1-4e57-966d-1f4be5dda57f
+https://github.com/user-attachments/assets/a3022b5c-c00a-4104-8339-bdbde657b51d
 
-[Download the 1080p MP4](https://github.com/robertdevore/watchtower/releases/download/v0.1.0/watchtower-demo.mp4) · [Demo guide](docs/demo.md)
+[Download the 1080p MP4](https://github.com/robertdevore/watchtower/releases/download/v0.1.0/watchtower-demo-benefits.mp4) · [Demo guide](docs/demo.md)
 
 ## Run locally
 
