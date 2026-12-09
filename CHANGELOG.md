@@ -4,6 +4,7 @@
 
 The first public release includes the station and Android app source. The README plays a 43-second demo of live cameras, motion events, Timeline verification, alerts, and property coverage. Physical Android testing, the MDOT reuse audit, and field acceptance remain open.
 
+- Updated the native networking dependencies to `golang.org/x/net` 0.55.0 and `golang.org/x/sys` 0.45.0. The source build now requires Go 1.25 or newer.
 - Added a Kujo control plane and native Android Camera2 app with separate TLS ingress, single-use enrollment, administrator approval and device revocation.
 - Added live views, timestamped frame storage, motion zones, privacy masks, recording rules, historical playback, evidence verification and export.
 - Added role-scoped API discovery for local and Relay clients.

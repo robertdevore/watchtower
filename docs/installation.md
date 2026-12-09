@@ -4,7 +4,7 @@ The source build runs a Kujo station, a small native media and TLS adapter, and 
 
 ## Station
 
-Install Kujo 1.10.0, Go 1.25 or newer, Bash, and OpenSSL for a source build of this branch. Watchtower 0.1.0 requires Go 1.23 or newer. The first build can fetch the Go dependencies pinned by `adapters/native/go.sum`. Prepare the runtime, compiler, sources, and module cache in advance for an offline build. The installed station runs locally without fetching dependencies.
+Install Kujo 1.10.0, Go 1.25 or newer, Bash, and OpenSSL. The first build can fetch the Go dependencies pinned by `adapters/native/go.sum`. Prepare the runtime, compiler, sources, and module cache in advance for an offline build. The installed station runs locally without fetching dependencies.
 
 ```sh
 ./watchtower preflight station
