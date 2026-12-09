@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/a3022b5c-c00a-4104-8339-bdbde657b51d
 
 ## Run locally
 
-Install [Kujo 1.10.0](https://github.com/kujolang/kujo/releases/tag/v1.10.0), Go 1.23 or newer, Bash, and OpenSSL. The core source install passed on Intel macOS and Ubuntu 24.04 x86-64. Install FFmpeg to run the demo, use file, RTSP, or webcam adapters, or export H.264 clips. Run `./watchtower preflight media` to check the optional encoders.
+Install [Kujo 1.10.0](https://github.com/kujolang/kujo/releases/tag/v1.10.0), Bash, and OpenSSL. Use Go 1.23 or newer for the tagged release below and Go 1.25 or newer for the current branch. The core source install passed on Intel macOS and Ubuntu 24.04 x86-64. Install FFmpeg to run the demo, use file, RTSP, or webcam adapters, or export H.264 clips. Run `./watchtower preflight media` to check the optional encoders.
 
 ```sh
 git clone --branch v0.1.0 https://github.com/robertdevore/watchtower.git

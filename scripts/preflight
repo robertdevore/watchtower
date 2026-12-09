@@ -39,7 +39,7 @@ case "$profile" in
         if [[ $profile == station ]]; then
             require go
             go_version=$(go version) || fail 'Could not run Go.'
-            version_at_least Go "$go_version" 'go([0-9]+)\.([0-9]+)' 1 23
+            version_at_least Go "$go_version" 'go([0-9]+)\.([0-9]+)' 1 25
         else
             [[ -x build/watchtower-native ]] || fail 'The installed native adapter is missing. Unpack the station bundle again.'
             build/watchtower-native camera-adapters >/dev/null || fail 'The installed native adapter could not run on this host.'
